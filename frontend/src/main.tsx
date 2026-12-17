@@ -29,6 +29,14 @@ import {
   MessageCircleQuestion,
   ListChecks,
   BellRing,
+  ChevronRight,
+  MessageCircle,
+  LifeBuoy,
+  Accessibility,
+  Info,
+  Coffee,
+  Toilet,
+  ArrowRight,
 } from "lucide-react";
 import {
   request,
@@ -47,7 +55,8 @@ import { AssistantReply } from "./AssistantReply";
 import { Settings } from "./Settings";
 import "./style.css";
 
-const usable = (s: State) => !s.alert && ["ok", "tight"].includes(s.plan.status);
+const usable = (s: State) =>
+  !s.alert && ["ok", "tight"].includes(s.plan.status);
 const stopAt = (s: State) => s.plan.steps.at(-1)?.end ?? s.now;
 const icons: Record<string, typeof Plane> = {
   bag: Luggage,
@@ -57,84 +66,139 @@ const icons: Record<string, typeof Plane> = {
   checkin: ClipboardList,
   border: TicketCheck,
 };
+type Tab = "trip" | "ask" | "map" | "help";
+
 const logo = (
-  <svg viewBox="0 0 40 40" className="logo" aria-hidden="true">
-    <rect width="40" height="40" rx="12" fill="#205df6" />
-    <path d="M6 20 34 7 22 34l-4-11 10-10-13 9z" fill="white" />
-    <path d="m8 31 7-7m-4 10 4-5" stroke="#a2daff" strokeWidth="2.5" strokeLinecap="round" />
-  </svg>
+  <span className="logo" aria-hidden="true">
+    <PlaneTakeoff size={23} strokeWidth={2.5} />
+  </span>
 );
 
-function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
+const tabs = [
+  { id: "trip", name: "My trip", Icon: TicketCheck },
+  { id: "ask", name: "Ask", Icon: MessageCircle },
+  { id: "map", name: "Map", Icon: Map },
+  { id: "help", name: "Airport help", Icon: LifeBuoy },
+] as const;
+
+function Header({
+  s,
+  send,
+  tab,
+  navigate,
+}: {
+  s: State;
+  send: Send;
+  tab: Tab;
+  navigate: (tab: Tab) => void;
+}) {
+  return (
+    <header className="app-header">
+      <div className="wrap header-inner">
+        <button className="brand" onClick={() => navigate("trip")}>
+          {logo}
+          <span>
+            GateMate<small>Yuntu · Airport departures</small>
+          </span>
+        </button>
+        <nav className="app-nav" aria-label="Main navigation">
+          {tabs.map(({ id, name, Icon }) => (
+            <button
+              key={id}
+              className={tab === id ? "chosen" : ""}
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => navigate(id)}
+            >
+              <Icon /> <span>{name}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="controls">
+          <span className="sim">
+            <i />
+            Simulation
+          </span>
+          <a className="watch" href="/demo">
+            <CirclePlay size={18} /> <span>Watch demo</span>
+          </a>
+          <button
+            className="plain reset"
+            aria-label="Reset"
+            onClick={() => send("reset")}
+          >
+            <RotateCcw /> <span>Reset</span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function TripOverview({
+  s,
+  g,
+  t,
+  edit,
+  navigate,
+  preview,
+  locate,
+}: {
+  s: State;
+  g: Geometry;
+  t: number;
+  edit: () => void;
+  navigate: (tab: Tab) => void;
+  preview: () => void;
+  locate: (id: string) => void;
+}) {
   const p = s.preview || s.profile,
     f = s.flight;
   const deadline = s.plan.first_late || "scan",
     margin = s.plan.margins_s?.[deadline];
   const deadlineName =
-    deadline === "bag" ? "Bag drop" : deadline === "checkin" ? "Check-in" : "Gate";
+    deadline === "bag"
+      ? "Bag drop"
+      : deadline === "checkin"
+        ? "Check-in"
+        : "Gate";
+  const step = s.plan.steps.find(
+    (e) => !s.done.includes(e.task) && (s.mode === "plan" || e.end > t),
+  );
+  const okay = usable(s);
+  const title = s.boarded
+    ? "You're on board"
+    : !okay
+      ? "Check your timing"
+      : s.plan.status === "tight"
+        ? "Your timing is tight"
+        : "You're on time";
   return (
-    <>
-      <header>
-        <div className="wrap">
-          <div className="brand">
-            {logo}Yuntu<span>Airport departures</span>
+    <div className="journey-overview">
+      <section className="section ticket" aria-label="Flight information">
+        <div className="ticket-top">
+          <div className="flight">
+            <PlaneTakeoff size={19} />
+            <strong>{f.number}</strong>
+            <small>{f.airline}</small>
           </div>
-          <nav>
-            {[Route, Map, Navigation].map((Icon, i) => {
-              const id = (["plan", "preview", "live"] as const)[i];
-              return (
-                <button
-                  key={id}
-                  className={s.mode === id ? "chosen" : ""}
-                  disabled={s.mode === "live" && id !== "live"}
-                  onClick={() => s.mode !== id && send(id)}
-                >
-                  <Icon />
-                  {stages[id]}
-                </button>
-              );
-            })}
-          </nav>
-          <div className="controls">
-            <span className="sim">
-              <i />
-              Simulation
-            </span>
-            <a className="watch" href="/demo">
-              <CirclePlay size={18} />
-              Watch demo
-            </a>
-            <button className="plain" onClick={() => send("reset")}>
-              <RotateCcw />
-              Reset
-            </button>
+          <span className="ticket-date">{s.date.replaceAll("-", ".")}</span>
+        </div>
+        <div className="cities">
+          <div>
+            <small>FROM</small>
+            <strong>{s.catalog.airport}</strong>
+            <span>{s.catalog.terminal}</span>
+          </div>
+          <div className="air">
+            <Plane />
+          </div>
+          <div>
+            <small>TO</small>
+            <strong>{f.destination}</strong>
+            <span>{f.requires_border ? "International" : "Domestic"}</span>
           </div>
         </div>
-      </header>
-      <div className="wrap">
-        <section className="section ticket">
-          <div className="flight">
-            <i>
-              <PlaneTakeoff />
-            </i>
-            <div>
-              <strong>{f.number}</strong>
-              <small>{s.date.replaceAll("-", ".")}</small>
-            </div>
-          </div>
-          <div className="cities">
-            <div>
-              {s.catalog.airport}
-              <small>{s.catalog.terminal}</small>
-            </div>
-            <div className="air">
-              <Plane />
-            </div>
-            <div>
-              {f.destination}
-              <small>{f.airline}</small>
-            </div>
-          </div>
+        <div className="ticket-stats">
           <div className="stat">
             <small>Departure</small>
             <b>{f.departure}</b>
@@ -149,7 +213,11 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
           </div>
           <div className="stat">
             <small>{deadlineName} buffer</small>
-            <b className={s.plan.status === "ok" && !s.alert ? "green" : "orange"}>
+            <b
+              className={
+                s.plan.status === "ok" && !s.alert ? "green" : "orange"
+              }
+            >
               {margin == null || s.alert ? (
                 "—"
               ) : (
@@ -160,13 +228,101 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
               )}
             </b>
           </div>
-          <button disabled={s.boarded || !!s.proposal} onClick={edit}>
-            <SlidersHorizontal />
-            Edit trip
+        </div>
+        <button
+          className="edit-trip"
+          disabled={s.boarded || !!s.proposal}
+          onClick={edit}
+        >
+          <SlidersHorizontal /> Edit trip <ChevronRight className="trailing" />
+        </button>
+      </section>
+      <section
+        className={
+          "trip-status section " +
+          (!okay || s.plan.status === "tight" ? "status-warning" : "")
+        }
+        aria-live="polite"
+      >
+        <div className="status-heading">
+          <span className="status-icon">
+            {okay ? <CheckCircle2 /> : <AlertTriangle />}
+          </span>
+          <div>
+            <h2>{title}</h2>
+            <p>
+              {s.boarded
+                ? "Have a great flight!"
+                : s.alert ||
+                  (!okay
+                    ? "Review your settings before continuing."
+                    : `Estimated gate scan at ${s.plan.times.scan}`)}
+            </p>
+          </div>
+        </div>
+        {!s.boarded && okay && step && (
+          <div className="next-card">
+            <div>
+              <small>{s.mode === "plan" ? "First step" : "Next step"}</small>
+              <strong>{step.label}</strong>
+              <span>
+                {g.nodes[step.dst]?.floor_id} · {step.dst} ·{" "}
+                {clock(step.arrival)} arrival
+              </span>
+            </div>
+            <button
+              className="plain"
+              onClick={() => locate(step.dst)}
+              aria-label="View route on map"
+            >
+              <ArrowRight />
+            </button>
+          </div>
+        )}
+        <div className="trip-meta">
+          <Clock3 size={16} />{" "}
+          {s.mode === "plan"
+            ? "Airport start " + p.start
+            : "Simulated time " + clock(t)}{" "}
+          <span>·</span> {p.step_free ? "Step-free" : "Standard route"}
+        </div>
+        {!s.boarded && (
+          <button
+            className="primary overview-cta"
+            disabled={!okay || !!s.proposal}
+            onClick={s.mode === "plan" ? preview : () => navigate("map")}
+          >
+            {s.mode === "plan" ? <Play /> : <Navigation />}
+            {s.mode === "plan" ? "Preview route" : "Continue on map"}{" "}
+            <ChevronRight className="trailing" />
           </button>
-        </section>
-      </div>
-    </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ModeControls({ s, send }: { s: State; send: Send }) {
+  return (
+    <div className="mode-switch" role="group" aria-label="Journey mode">
+      {(
+        [
+          ["plan", Route],
+          ["preview", Map],
+          ["live", Navigation],
+        ] as const
+      ).map(([id, Icon]) => (
+        <button
+          key={id}
+          className={s.mode === id ? "selected" : ""}
+          aria-pressed={s.mode === id}
+          disabled={(s.mode === "live" && id !== "live") || !!s.proposal}
+          onClick={() => s.mode !== id && send(id)}
+        >
+          <Icon /> {stages[id]}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -199,20 +355,14 @@ function Timeline({
   const at = activeAt(plan, t),
     planMode = s.mode === "plan";
   const [drag, seek] = useState<number>();
-  const row = useRef<HTMLDivElement>(null);
   const current = steps.find((x) => x.end > t);
-  useEffect(() => {
-    if (!planMode && row.current) {
-      const b = row.current.querySelector<HTMLElement>(".current");
-      if (b)
-        row.current.scrollTo({
-          left: b.offsetLeft - row.current.clientWidth / 2 + b.clientWidth / 2,
-          behavior: "smooth",
-        });
-    }
-  }, [current?.task, planMode]);
   const list = [
-    { task: "origin", label: g.facilities[p.origin].name, end: first, dst: p.origin },
+    {
+      task: "origin",
+      label: g.facilities[p.origin].name,
+      end: first,
+      dst: p.origin,
+    },
     ...steps,
   ];
   const disabled = !!s.proposal || !usable(s) || s.boarded;
@@ -236,17 +386,22 @@ function Timeline({
         </button>
       </div>
       {steps.length && !s.alert ? (
-        <div ref={row} className="track">
+        <div className="track">
           {list.map((e, i) => {
             const Icon =
-              icons[e.task] || facilityIcons[g.facilities[e.dst]?.type] || PersonStanding;
+              icons[e.task] ||
+              facilityIcons[g.facilities[e.dst]?.type] ||
+              PersonStanding;
             const done = !planMode && e.end <= t;
             return (
               <div
                 key={e.task}
                 className={
-                  (done ? "past " : current?.task === e.task && !planMode ? "current " : "") +
-                  (plan.first_late === e.task ? "miss" : "")
+                  (done
+                    ? "past "
+                    : current?.task === e.task && !planMode
+                      ? "current "
+                      : "") + (plan.first_late === e.task ? "miss" : "")
                 }
               >
                 <b>{clock(e.end)}</b>
@@ -257,8 +412,11 @@ function Timeline({
           })}
         </div>
       ) : (
-        <p className="warning">{s.alert || "No available route. Check your trip settings."}</p>
+        <p className="warning">
+          {s.alert || "No available route. Check your trip settings."}
+        </p>
       )}
+      <ModeControls s={s} send={send} />
       <div className="playback">
         {planMode ? (
           <>
@@ -304,7 +462,9 @@ function Timeline({
                         ? stageName[at.kind] +
                           " · " +
                           at.label +
-                          (at.kind === "queue" ? " · " + minutes(at.end - t) + " min left" : "")
+                          (at.kind === "queue"
+                            ? " · " + minutes(at.end - t) + " min left"
+                            : "")
                         : ""}
             </span>
             {s.mode === "preview" ? (
@@ -331,14 +491,21 @@ function Timeline({
             ) : (
               <progress value={t - first} max={end - first || 1} />
             )}
-            <select value={speed} aria-label="Speed" onChange={(e) => rate(+e.target.value)}>
+            <select
+              value={speed}
+              aria-label="Speed"
+              onChange={(e) => rate(+e.target.value)}
+            >
               {[30, 60, 180, 300, 600].map((v) => (
                 <option key={v} value={v}>
                   {v}×
                 </option>
               ))}
             </select>
-            <button disabled={disabled || t >= end} onClick={() => send("next")}>
+            <button
+              disabled={disabled || t >= end}
+              onClick={() => send("next")}
+            >
               <SkipForward />
               Next stop
             </button>
@@ -349,7 +516,15 @@ function Timeline({
   );
 }
 
-function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) {
+function Details({
+  s,
+  g,
+  close,
+}: {
+  s: State;
+  g: Geometry;
+  close: () => void;
+}) {
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => modal.current?.showModal(), []);
   return (
@@ -363,7 +538,10 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
           <X />
         </button>
       </div>
-      <p>All times are local. Wait estimates reflect when you expect to join each line.</p>
+      <p>
+        All times are local. Wait estimates reflect when you expect to join each
+        line.
+      </p>
       {s.plan.steps.map((e) => (
         <article key={e.task}>
           <strong>
@@ -371,13 +549,14 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
           </strong>
           <b>{clock(e.end, true)}</b>
           <p>
-            {clock(e.arrival, true)} arrival · Travel {minutes(e.move)} min · Queue{" "}
-            {minutes(e.wait)} min · Service {minutes(e.service)} min
+            {clock(e.arrival, true)} arrival · Travel {minutes(e.move)} min ·
+            Queue {minutes(e.wait)} min · Service {minutes(e.service)} min
             {!!e.stay && " · Stay " + minutes(e.stay) + " min"}
           </p>
           {e.end - e.start - e.move - e.stay > e.service + e.wait && (
             <small>
-              Wait for opening · {minutes(e.end - e.start - e.move - e.stay - e.service - e.wait)}{" "}
+              Wait for opening ·{" "}
+              {minutes(e.end - e.start - e.move - e.stay - e.service - e.wait)}{" "}
               min
             </small>
           )}
@@ -394,14 +573,24 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
   );
 }
 
-function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
+function Guidance({
+  s,
+  send,
+  g,
+  visible,
+}: {
+  s: State;
+  g: Geometry;
+  send: Send;
+  visible: boolean;
+}) {
   const p = s.preview || s.profile,
     plan = s.plan;
-  const offer = s.proposal || s.live_candidate;
   const alts = plan.alternatives;
   const [faster, other] = [...alts].sort((a, b) => a.end - b.end);
   const late = plan.first_late;
-  const title = late === "bag" ? "Bag drop" : late === "checkin" ? "Check-in" : "Gate";
+  const title =
+    late === "bag" ? "Bag drop" : late === "checkin" ? "Check-in" : "Gate";
   const [text, input] = useState("");
   const [pending, setPending] = useState("");
   const tools: Record<string, string> = {
@@ -418,8 +607,7 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [s.messages.at(-1)?.text, s.mode, s.proposal, pending]);
-  const live = s.mode === "live";
+  }, [s.messages.at(-1)?.text, s.mode, s.proposal, pending, visible]);
   const ask = async (text: string) => {
     if (pending) return;
     setPending(text);
@@ -435,7 +623,7 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
         <i>
           <Sparkles />
         </i>
-        <h2>Yuntu Assistant</h2>
+        <h2>GateMate Assistant</h2>
         <small className={s.provider ? "blue" : ""}>
           {pending
             ? "Working…"
@@ -472,8 +660,8 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
             {s.alert ||
               (late ? (
                 <>
-                  {late === "scan" ? "Your gate scan" : title} would finish at {plan.times[late]},{" "}
-                  {minutes(-plan.margins_s[late])} min late.
+                  {late === "scan" ? "Your gate scan" : title} would finish at{" "}
+                  {plan.times[late]}, {minutes(-plan.margins_s[late])} min late.
                 </>
               ) : plan.reason_codes.includes("SEARCH_LIMIT") ? (
                 "Search limit reached. Try specifying a location or the order of your stops."
@@ -485,7 +673,11 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
           </div>
         ) : (
           <>
-            <div className={"summary " + (plan.status === "tight" ? "dangerText" : "")}>
+            <div
+              className={
+                "summary " + (plan.status === "tight" ? "dangerText" : "")
+              }
+            >
               <h3>
                 {plan.status === "ok" ? <CheckCircle2 /> : <AlertTriangle />}
                 {plan.status === "ok" ? "You're on time" : "Tight timing"}
@@ -497,9 +689,12 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                   Use <strong>{g.facilities[plan.security].name}</strong>.{" "}
                 </>
               )}
-              Expect your pass to be scanned at <strong>{plan.times.scan}</strong> and to board at{" "}
+              Expect your pass to be scanned at{" "}
+              <strong>{plan.times.scan}</strong> and to board at{" "}
               {plan.times.board}.
-              {plan.status === "tight" && <> Your target buffer is {p.buffer} min.</>}
+              {plan.status === "tight" && (
+                <> Your target buffer is {p.buffer} min.</>
+              )}
             </div>
             {!s.done.includes("security") && alts.length > 0 && (
               <div className="comparison">
@@ -507,7 +702,9 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                 {alts.map((a) => (
                   <div
                     key={a.security}
-                    className={"choice " + (a.security === plan.security ? "best" : "")}
+                    className={
+                      "choice " + (a.security === plan.security ? "best" : "")
+                    }
                   >
                     <span>
                       <ShieldCheck />
@@ -527,22 +724,30 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
               </div>
             )}
             {plan.steps
-              .filter((st) => st.activity_ids.length && !s.done.includes(st.task))
+              .filter(
+                (st) => st.activity_ids.length && !s.done.includes(st.task),
+              )
               .map((st) => {
-                const Icon = facilityIcons[g.facilities[st.dst].type] || PersonStanding;
+                const Icon =
+                  facilityIcons[g.facilities[st.dst].type] || PersonStanding;
                 return (
                   <div className="tip" key={st.task}>
                     <Icon />
                     <div>
                       <b>
-                        {clock(st.arrival)} – {clock(st.end)} · {st.label} {st.dst}
+                        {clock(st.arrival)} – {clock(st.end)} · {st.label}{" "}
+                        {st.dst}
                       </b>
                       <p>
                         {minutes(st.stay)} min stay
                         {st.activity_ids.length > 1
-                          ? " (" + st.activity_ids.length + " activities together)"
+                          ? " (" +
+                            st.activity_ids.length +
+                            " activities together)"
                           : ""}
-                        .{st.leave_by && " Leave by " + st.leave_by + " to keep your buffer."}
+                        .
+                        {st.leave_by &&
+                          " Leave by " + st.leave_by + " to keep your buffer."}
                       </p>
                     </div>
                   </div>
@@ -568,7 +773,9 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
               );
             })}
             {plan.search?.limited && (
-              <p className="warning">Search limit reached. Showing the best route found.</p>
+              <p className="warning">
+                Search limit reached. Showing the best route found.
+              </p>
             )}
           </>
         )}
@@ -584,16 +791,81 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
         {pending && (
           <>
             <div className="bubble user">{pending}</div>
-            <div className="bubble">{s.provider || "Yuntu"} is working on your request…</div>
+            <div className="bubble">
+              {s.provider || "GateMate"} is working on your request…
+            </div>
           </>
         )}
       </div>
+      <div className="suggestions chat-prompts">
+        <button
+          disabled={!!pending}
+          onClick={() => ask("What should I bring to bag drop?")}
+        >
+          <MessageCircleQuestion /> Bag drop
+        </button>
+        <button
+          disabled={!!pending}
+          onClick={() => ask("Where can I ask for wheelchair assistance?")}
+        >
+          <Accessibility /> Special assistance
+        </button>
+        <button
+          disabled={!!pending}
+          onClick={() => ask("How much time do I have before boarding?")}
+        >
+          <Clock3 /> Timing
+        </button>
+      </div>
+      <form
+        className="chat"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim() && !pending) {
+            ask(text);
+            input("");
+          }
+        }}
+      >
+        <input
+          aria-label="Ask GateMate"
+          value={text}
+          maxLength={500}
+          placeholder="Ask about your trip or add a stop…"
+          onChange={(e) => input(e.target.value)}
+        />
+        <button
+          className="primary"
+          disabled={!text.trim() || !!pending}
+          aria-label="Send"
+        >
+          <ArrowUp />
+        </button>
+      </form>
+    </aside>
+  );
+}
+
+function JourneyActions({ s, send, g }: { s: State; send: Send; g: Geometry }) {
+  const offer = s.proposal || s.live_candidate;
+  const live = s.mode === "live";
+  return (
+    <section className="section journey-actions">
+      <h2>
+        <BellRing /> {offer ? "Review changes" : "Simulation controls"}
+      </h2>
+      <p className="muted">
+        {offer
+          ? "Review the new timing before applying it."
+          : "Try changes to your simulated journey."}
+      </p>
       <div className="suggestions">
         {offer ? (
           <div className="proposal">
             <strong>
               <BellRing />
-              {s.gate} · Scan at {offer.times.scan} · {offer.activities.length} stops
+              {s.gate} · Scan at {offer.times.scan} · {offer.activities.length}{" "}
+              stops
             </strong>
             <div className="actions">
               <button onClick={() => send("decline")}>Keep current plan</button>
@@ -613,7 +885,9 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
               <RotateCcw />
               Back to plan
             </button>
-            {usable(s) && <button onClick={() => send("accept")}>Use this plan</button>}
+            {usable(s) && (
+              <button onClick={() => send("accept")}>Use this plan</button>
+            )}
           </>
         ) : (
           <>
@@ -652,45 +926,115 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                 </option>
                 {Object.keys(g.facilities).map((id) => (
                   <option key={id} value={id}>
-                    {s.closed.includes(id) ? "Reopen" : "Close"} {g.facilities[id].name} {id}
+                    {s.closed.includes(id) ? "Reopen" : "Close"}{" "}
+                    {g.facilities[id].name} {id}
                   </option>
                 ))}
               </select>
-            ) : (
-              <button onClick={() => ask("What should I bring to bag drop?")}>
-                <MessageCircleQuestion />
-                Bag drop
-              </button>
-            )}
+            ) : null}
           </>
         )}
       </div>
-      <form
-        className="chat"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (text.trim() && !pending) {
-            ask(text);
-            input("");
-          }
-        }}
-      >
-        <input
-          aria-label="Ask Yuntu"
-          value={text}
-          maxLength={500}
-          placeholder="Ask about your trip or add a stop…"
-          onChange={(e) => input(e.target.value)}
-        />
-        <button className="primary" disabled={!text.trim() || !!pending} aria-label="Send">
-          <ArrowUp />
-        </button>
-      </form>
-    </aside>
+    </section>
+  );
+}
+
+function Help({
+  s,
+  g,
+  locate,
+  navigate,
+}: {
+  s: State;
+  g: Geometry;
+  locate: (id: string) => void;
+  navigate: (tab: Tab) => void;
+}) {
+  const groups = [
+    {
+      title: "Accessibility & assistance",
+      Icon: Accessibility,
+      types: ["access", "elevator", "family"],
+    },
+    { title: "Restrooms", Icon: Toilet, types: ["wc"] },
+    {
+      title: "Food & charging",
+      Icon: Coffee,
+      types: ["food", "coffee", "charge"],
+    },
+  ];
+  const [group, select] = useState(groups[0].title);
+  const active = groups.find((x) => x.title === group)!;
+  const facilities = Object.entries(g.facilities).filter(([, f]) =>
+    active.types.includes(f.type),
+  );
+  return (
+    <section className="help-panel section">
+      <div className="help-intro">
+        <LifeBuoy />
+        <div>
+          <h2>Find help at the airport</h2>
+          <p>
+            Explore services on the simulated terminal map. Contact airport
+            staff for actual assistance.
+          </p>
+        </div>
+      </div>
+      <div className="help-tabs" role="group" aria-label="Service category">
+        {groups.map(({ title, Icon }) => (
+          <button
+            key={title}
+            className={group === title ? "selected" : ""}
+            aria-pressed={group === title}
+            onClick={() => select(title)}
+          >
+            <Icon /> {title}
+          </button>
+        ))}
+      </div>
+      <div className="facility-list">
+        {facilities.map(([id, f]) => {
+          const Icon = facilityIcons[f.type] || Info;
+          return (
+            <button
+              className="facility-card"
+              key={id}
+              onClick={() => locate(id)}
+            >
+              <span className="facility-icon">
+                <Icon />
+              </span>
+              <span>
+                <strong>
+                  {f.name} · {id}
+                </strong>
+                <small>
+                  {f.floor_id} ·{" "}
+                  {s.unavailable.includes(id)
+                    ? "Unavailable"
+                    : f.open_at + " – " + f.close_at}
+                </small>
+              </span>
+              <ChevronRight className="trailing" />
+            </button>
+          );
+        })}
+        {!facilities.length && <p>No matching facilities in this terminal.</p>}
+      </div>
+      <button className="primary" onClick={() => navigate("ask")}>
+        <MessageCircle /> Ask GateMate about airport services
+      </button>
+    </section>
   );
 }
 
 function App() {
+  const [tab, setTab] = useState<Tab>("trip");
+  const [focus, setFocus] = useState<{ id: string; sequence: number }>();
+  const navigate = (next: Tab) => {
+    setTab(next);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
   const [s, update] = useState<State>(),
     [g, geometry] = useState<Geometry>();
   const [error, warn] = useState(""),
@@ -709,7 +1053,9 @@ function App() {
     const id = localStorage.getItem("rbcc-journey-en-v1");
     Promise.all([
       request("map"),
-      id ? request("journeys/" + id).catch(() => request("journeys", {})) : request("journeys", {}),
+      id
+        ? request("journeys/" + id).catch(() => request("journeys", {}))
+        : request("journeys", {}),
     ])
       .then(([data, journey]) => {
         geometry(data);
@@ -756,7 +1102,10 @@ function App() {
     const start = performance.now(),
       target = Math.min(s.now + Math.round(speed * 0.4), stopAt(s));
     const handle = window.setInterval(() => {
-      const now = Math.min(target, s.now + ((performance.now() - start) * speed) / 1000);
+      const now = Math.min(
+        target,
+        s.now + ((performance.now() - start) * speed) / 1000,
+      );
       tick(now);
       if (now === target) {
         clearInterval(handle);
@@ -784,13 +1133,125 @@ function App() {
   };
   const close = () => open("");
   const t = playing ? time : s.now;
+  const locate = (id: string) => {
+    if (g.facilities[id])
+      setFocus((old) => ({ id, sequence: (old?.sequence || 0) + 1 }));
+    navigate("map");
+  };
+  const lastReminded = s.reminded.at(-1);
+  const leaveReminder =
+    s.mode === "live" &&
+    s.reminder &&
+    lastReminded &&
+    !s.done.includes(lastReminded)
+      ? [...s.messages]
+          .reverse()
+          .find(
+            (m) =>
+              m.role === "assistant" && m.text.includes(" now and head to "),
+          )?.text
+      : undefined;
+  const pendingChange = s.proposal || s.live_candidate;
   return (
     <>
-      <Header s={s} send={send} edit={() => popup("edit")} />
-      <main className="wrap">
-        <Terminal s={s} g={g} t={t} />
-        <Timeline {...{ s, g, t, send, playing, play, speed, rate }} show={() => popup("detail")} />
-        <Guidance s={s} g={g} send={send} />
+      <Header s={s} send={send} tab={tab} navigate={navigate} />
+      <main className={"wrap workspace view-" + tab}>
+        <div className="page-title">
+          <div>
+            <h1>
+              {
+                {
+                  trip: "Your airport journey",
+                  ask: "How can we help?",
+                  map: "Find your way",
+                  help: "Airport services",
+                }[tab]
+              }
+            </h1>
+            <p>
+              {
+                {
+                  trip: "Know what to do next, all the way to your gate.",
+                  ask: "Ask a question or change your journey.",
+                  map: "Explore your route through the terminal.",
+                  help: "Find facilities and assistance in the terminal.",
+                }[tab]
+              }
+            </p>
+          </div>
+          <span className="simulation-label">
+            <Info size={15} /> Simulated airport & flight data
+          </span>
+        </div>
+        {(s.alert || leaveReminder || pendingChange) && (
+          <div className="journey-alert" role="status">
+            <BellRing />
+            <div>
+              <strong>
+                {s.alert
+                  ? "Journey alert"
+                  : leaveReminder
+                    ? "Time to leave"
+                    : "Plan update available"}
+              </strong>
+              <p>
+                {s.alert ||
+                  leaveReminder ||
+                  "Review the new route and timing in Simulation controls."}
+              </p>
+            </div>
+            {pendingChange && (
+              <button
+                onClick={() => {
+                  if (tab === "help") navigate("trip");
+                  window.requestAnimationFrame(() =>
+                    document
+                      .querySelector(".journey-actions")
+                      ?.scrollIntoView({ block: "center" }),
+                  );
+                }}
+              >
+                Review
+              </button>
+            )}
+          </div>
+        )}
+        <div className="workspace-content">
+          <div className="trip-column">
+            <TripOverview
+              {...{ s, g, t, navigate, locate }}
+              edit={() => popup("edit")}
+              preview={() => {
+                navigate("map");
+                send("preview").then(() => {
+                  if (
+                    state.current?.mode === "preview" &&
+                    usable(state.current)
+                  )
+                    play(true);
+                });
+              }}
+            />
+            <Timeline
+              {...{ s, g, t, send, playing, play, speed, rate }}
+              show={() => popup("detail")}
+            />
+          </div>
+          <div className="map-column">
+            <div className="map-panel">
+              <Terminal s={s} g={g} t={t} focus={focus} />
+              {tab === "trip" && (
+                <button className="map-link" onClick={() => navigate("map")}>
+                  <Map /> Explore airport map{" "}
+                  <ChevronRight className="trailing" />
+                </button>
+              )}
+            </div>
+            <JourneyActions s={s} g={g} send={send} />
+          </div>
+          <Guidance s={s} g={g} send={send} visible={tab === "ask"} />
+          <Help s={s} g={g} navigate={navigate} locate={locate} />
+        </div>
       </main>
       {error && (
         <div className="toast" role="alert">

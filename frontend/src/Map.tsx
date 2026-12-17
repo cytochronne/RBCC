@@ -77,13 +77,25 @@ function at(points: number[][], progress: number) {
   let left = progress * lengths.reduce((a, b) => a + b, 0);
   for (let i = 0; i < lengths.length; i++) {
     if (lengths[i] > 0 && left <= lengths[i])
-      return points[i].map((x, j) => x + ((points[i + 1][j] - x) * left) / lengths[i]);
+      return points[i].map(
+        (x, j) => x + ((points[i + 1][j] - x) * left) / lengths[i],
+      );
     left -= lengths[i];
   }
   return points.at(-1)!;
 }
 
-export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number }) {
+export default function Terminal({
+  s,
+  g,
+  t,
+  focus,
+}: {
+  s: State;
+  g: Geometry;
+  t: number;
+  focus?: { id: string; sequence: number };
+}) {
   const [manual, level] = useState<string | null>(null);
   const [picked, pick] = useState("");
   const [full, expand] = useState(false);
@@ -92,12 +104,18 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
   const drag = useRef<number[]>();
   const plan = s.plan;
   const seg = activeAt(plan, t);
-  const floors = Object.fromEntries([...g.floors].reverse().map((f) => [f.floor_id, f.name]));
-  const node = seg?.src || plan.steps.at(-1)?.dst || (s.preview || s.profile).origin;
+  const floors = Object.fromEntries(
+    [...g.floors].reverse().map((f) => [f.floor_id, f.name]),
+  );
+  const node =
+    seg?.src || plan.steps.at(-1)?.dst || (s.preview || s.profile).origin;
   const here = g.nodes[node].floor_id;
   const floor = manual || (s.mode === "plan" ? g.nodes[s.gate].floor_id : here);
   const factor = g.metres_per_unit;
-  const xy = (id: string) => [g.nodes[id].x_m / factor, g.nodes[id].y_m / factor];
+  const xy = (id: string) => [
+    g.nodes[id].x_m / factor,
+    g.nodes[id].y_m / factor,
+  ];
   const points = (e: Segment) => {
     const edge = g.edges.find((x) => x.edge_id === e.edge_id);
     if (!edge) return [xy(e.src)];
@@ -124,6 +142,13 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
     }
   }, [here]);
   useEffect(() => {
+    if (focus && g.facilities[focus.id]) {
+      level(g.facilities[focus.id].floor_id);
+      reset();
+      pick(focus.id);
+    }
+  }, [focus, g]);
+  useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         expand(false);
@@ -149,7 +174,10 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
     };
   }, [g, floor]);
   const route = plan.events.filter(
-    (e) => e.edge_id && g.nodes[e.src].floor_id === floor && g.nodes[e.dst].floor_id === floor,
+    (e) =>
+      e.edge_id &&
+      g.nodes[e.src].floor_id === floor &&
+      g.nodes[e.dst].floor_id === floor,
   );
   const pieces = route.map((e) => points(e));
   const changeZoom = (delta: number) => {
@@ -172,7 +200,11 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           {s.plan.status === "late" ? "Late route" : "Your route"} <b />
           Facilities
         </div>
-        <button className="plain" aria-label="Toggle full map" onClick={() => expand(!full)}>
+        <button
+          className="plain"
+          aria-label="Toggle full map"
+          onClick={() => expand(!full)}
+        >
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
@@ -193,7 +225,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           onPointerDown={(e) => {
             if (zoom > 1) {
               drag.current = [e.clientX, e.clientY, ...pan];
-              if (e.target === e.currentTarget) e.currentTarget.setPointerCapture(e.pointerId);
+              if (e.target === e.currentTarget)
+                e.currentTarget.setPointerCapture(e.pointerId);
             }
           }}
           onPointerUp={() => (drag.current = undefined)}
@@ -202,7 +235,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
             if (drag.current && e.buttons) {
               const [x, y, a, b] = drag.current,
                 k = 1204 / zoom / e.currentTarget.clientWidth;
-              const bound = (v: number, l: number) => Math.min(l, Math.max(-l, v));
+              const bound = (v: number, l: number) =>
+                Math.min(l, Math.max(-l, v));
               move([
                 bound(a + (x - e.clientX) * k, 602 * (1 - 1 / zoom)),
                 bound(b + (y - e.clientY) * k, 333 * (1 - 1 / zoom)),
@@ -225,7 +259,9 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                 <polyline
                   points={p.join(" ")}
                   fill="none"
-                  stroke={route[i].end <= t && !overview ? "#8baed9" : "#2161f3"}
+                  stroke={
+                    route[i].end <= t && !overview ? "#8bb7b6" : "#087e83"
+                  }
                   strokeWidth="7"
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -243,7 +279,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                             " " +
                             (y + p[j][1]) / 2 +
                             ") rotate(" +
-                            (Math.atan2(y - p[j][1], x - p[j][0]) * 180) / Math.PI +
+                            (Math.atan2(y - p[j][1], x - p[j][0]) * 180) /
+                              Math.PI +
                             ")"
                           }
                           d="M-4 -4L1 0 -4 4"
@@ -263,10 +300,18 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               const gate = f.type === "gate",
                 sec = f.type === "security";
               const active =
-                id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
+                id === s.gate ||
+                id === picked ||
+                plan.steps.some((st) => st.dst === id);
               const off = s.unavailable.includes(id) || s.waits[id] === null;
               const coffee = f.type === "coffee" || f.type === "food";
-              const color = off ? "#8a96a7" : active ? "#1858e6" : coffee ? "#ad622f" : "#455e79";
+              const color = off
+                ? "#8a96a7"
+                : active
+                  ? "#075e63"
+                  : coffee
+                    ? "#ad622f"
+                    : "#455e79";
               const compact = hideLabels.includes(id);
               const label = gate ? id : f.type === "wc" ? "WC" : f.name;
               const w = sec
@@ -279,7 +324,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               const bg = off
                 ? "#e0e6ee"
                 : active
-                  ? "#215ff0"
+                  ? "#087e83"
                   : coffee
                     ? "#fff2da"
                     : sec
@@ -311,7 +356,13 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                     strokeWidth="1.8"
                     fill={bg}
                   />
-                  <I size={20} x={-w / 2 + 8} y={-10} color={fg} strokeWidth={2.2} />
+                  <I
+                    size={20}
+                    x={-w / 2 + 8}
+                    y={-10}
+                    color={fg}
+                    strokeWidth={2.2}
+                  />
                   {!compact && (
                     <text
                       x="12"
@@ -353,8 +404,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               }
               pointerEvents="none"
             >
-              <circle r="34" fill="#235af5" opacity=".15" />
-              <circle r="22" fill="#0b338e" stroke="#fff" strokeWidth="4" />
+              <circle r="34" fill="#087e83" opacity=".15" />
+              <circle r="22" fill="#13545a" stroke="#fff" strokeWidth="4" />
               <PersonStanding x={-15} y={-15} size={30} color="white" />
             </g>
           )}
@@ -394,7 +445,11 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
         </div>
         {selected && (
           <div className="details">
-            <button className="plain" onClick={() => pick("")} title="Close details">
+            <button
+              className="plain"
+              onClick={() => pick("")}
+              title="Close details"
+            >
               <X />
             </button>
             <strong>
@@ -404,8 +459,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               {selected.eligibility}. {selected.description}
             </p>
             <small>
-              {s.unavailable.includes(picked) ? "Unavailable · " : ""}Hours {selected.open_at} –{" "}
-              {selected.close_at}
+              {s.unavailable.includes(picked) ? "Unavailable · " : ""}Hours{" "}
+              {selected.open_at} – {selected.close_at}
             </small>
             {s.waits[picked] !== undefined && (
               <p>
@@ -420,7 +475,8 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
             )}
             {visits.map((visit) => (
               <b key={visit.task}>
-                Arrive at {clock(visit.arrival)} · Wait {minutes(visit.wait)} min
+                Arrive at {clock(visit.arrival)} · Wait {minutes(visit.wait)}{" "}
+                min
                 {!!visit.stay && " · Stay " + minutes(visit.stay) + " min"}
               </b>
             ))}

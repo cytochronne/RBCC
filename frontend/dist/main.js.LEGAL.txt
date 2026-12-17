@@ -51,6 +51,7 @@ lucide-react/dist/esm/createLucideIcon.js:
 lucide-react/dist/esm/icons/accessibility.js:
 lucide-react/dist/esm/icons/alarm-clock-plus.js:
 lucide-react/dist/esm/icons/armchair.js:
+lucide-react/dist/esm/icons/arrow-right.js:
 lucide-react/dist/esm/icons/arrow-up-down.js:
 lucide-react/dist/esm/icons/arrow-up-right.js:
 lucide-react/dist/esm/icons/arrow-up.js:
@@ -59,6 +60,7 @@ lucide-react/dist/esm/icons/briefcase.js:
 lucide-react/dist/esm/icons/car.js:
 lucide-react/dist/esm/icons/check.js:
 lucide-react/dist/esm/icons/chevron-down.js:
+lucide-react/dist/esm/icons/chevron-right.js:
 lucide-react/dist/esm/icons/circle-check.js:
 lucide-react/dist/esm/icons/circle-play.js:
 lucide-react/dist/esm/icons/clipboard-list.js:
@@ -67,6 +69,7 @@ lucide-react/dist/esm/icons/coffee.js:
 lucide-react/dist/esm/icons/door-open.js:
 lucide-react/dist/esm/icons/footprints.js:
 lucide-react/dist/esm/icons/info.js:
+lucide-react/dist/esm/icons/life-buoy.js:
 lucide-react/dist/esm/icons/list-checks.js:
 lucide-react/dist/esm/icons/locate-fixed.js:
 lucide-react/dist/esm/icons/luggage.js:
@@ -74,6 +77,7 @@ lucide-react/dist/esm/icons/map-pin.js:
 lucide-react/dist/esm/icons/map.js:
 lucide-react/dist/esm/icons/maximize.js:
 lucide-react/dist/esm/icons/message-circle-question.js:
+lucide-react/dist/esm/icons/message-circle.js:
 lucide-react/dist/esm/icons/minimize.js:
 lucide-react/dist/esm/icons/minus.js:
 lucide-react/dist/esm/icons/navigation.js:
