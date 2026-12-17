@@ -1,6 +1,8 @@
 """Launch the local demo and open it when ready."""
 
 import argparse
+import asyncio
+import sys
 import threading
 import time
 import webbrowser
@@ -26,7 +28,7 @@ def verify_deepseek():
     print(f"Checking DeepSeek ({settings[1]}) with a synthetic request...", flush=True)
     probe = Tools(fresh("startup", revision=1))
     try:
-        model_turn(probe, "你好，请简短问好。", settings, httpx.post)
+        model_turn(probe, "Please say hello in a few words.", settings, httpx.post)
     except httpx.HTTPStatusError as exc:
         raise SystemExit(
             f"DeepSeek returned HTTP {exc.response.status_code}. Demo not started."
@@ -63,6 +65,18 @@ def open_when_ready(url):
         time.sleep(0.2)
 
 
+def run_server(port):
+    config = uvicorn.Config("backend.main:app", host="127.0.0.1", port=port)
+    server = uvicorn.Server(config)
+    if sys.platform == "win32":
+        # Seeking cancels in-flight video ranges. The Windows proactor can raise
+        # WinError 10054 on shutdown of those sockets even after successful seeks.
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            runner.run(server.serve())
+    else:
+        server.run()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--port", type=int, default=8766)
@@ -81,7 +95,7 @@ def main():
         verify_deepseek()
     if not args.no_browser:
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-    uvicorn.run("backend.main:app", host="127.0.0.1", port=args.port)
+    run_server(args.port)
 
 
 if __name__ == "__main__":

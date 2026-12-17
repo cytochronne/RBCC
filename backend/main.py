@@ -20,7 +20,7 @@ from .runtime import ModelError
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
-app = FastAPI(title="云途 · 出发助手", version="0.1.0")
+app = FastAPI(title="Yuntu | Airport departures", version="0.1.0")
 
 
 def connect():
@@ -41,10 +41,10 @@ def load(jid):
     with closing(connect()) as db:
         row = db.execute("SELECT state FROM journeys WHERE id=?", (jid,)).fetchone()
     if row is None:
-        raise HTTPException(404, "行程不存在")
+        raise HTTPException(404, "Trip not found.")
     state = json.loads(row[0])
     if "activities" not in state["profile"]:
-        raise HTTPException(409, "旧版行程已保留，请在新版地图中新建行程")
+        raise HTTPException(409, "Your older trip is saved. Start a new trip on the current map.")
     return state
 
 
@@ -95,7 +95,7 @@ def read(jid: str):
 @app.post("/api/journeys/{jid}/commands")
 def execute(jid: str, command: Command):
     state = load(jid)
-    conflict = HTTPException(409, "行程已更新，已重新读取，请重试")
+    conflict = HTTPException(409, "The trip changed. Please retry with the latest version.")
     if command.revision != state["revision"]:
         raise conflict
     previous = state["plan"]["plan_version"], state["done"], state["reminder"]
@@ -104,14 +104,16 @@ def execute(jid: str, command: Command):
     except ModelError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     except httpx.TimeoutException as exc:
-        raise HTTPException(504, "模型请求超时，请重试。") from exc
+        raise HTTPException(504, "The model request timed out. Please retry.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(502, f"模型服务返回 HTTP {exc.response.status_code}。") from exc
+        raise HTTPException(
+            502, f"The model service returned HTTP {exc.response.status_code}."
+        ) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(502, "无法连接模型服务。") from exc
+        raise HTTPException(502, "Could not connect to the model service.") from exc
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(
-            422, str(e) if type(e) is ValueError else "请检查行程条件和时间范围"
+            422, str(e) if type(e) is ValueError else "Check your trip settings and time range."
         ) from e
     with closing(connect()) as db, db:
         result = db.execute(
@@ -141,7 +143,10 @@ def base_map():
 
 @app.get("/demo")
 def demo_video():
-    return FileResponse(ROOT / "demo/Yuntu-ZH-EN.mp4", media_type="video/mp4")
+    return FileResponse(WEB / "demo.html")
+
+
+app.mount("/demo", StaticFiles(directory=ROOT / "demo"), name="demo_media")
 
 
 @app.get("/")

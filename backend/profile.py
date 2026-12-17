@@ -43,22 +43,22 @@ class Activity(BaseModel):
     @model_validator(mode="after")
     def validate_activity(self):
         if self.id in STAGES or self.id == "origin":
-            raise ValueError("活动编号不能与必办手续重名")
+            raise ValueError("Use a unique stop ID.")
         if self.facility_id:
             station = STOPS.get(self.facility_id)
             if not station or self.type and station["type"] != self.type:
-                raise ValueError(f"{self.facility_id} 不是匹配的服务点")
+                raise ValueError(f"{self.facility_id} is not a matching location.")
             self.type = station["type"]
         if self.type not in TYPES:
-            raise ValueError("请选择机场目录里的设施类型或编号")
+            raise ValueError("Choose a type or location from the airport directory.")
         if self.min_duration_min is None:
             self.min_duration_min = self.duration_min
         if self.max_duration_min is None:
             self.max_duration_min = self.duration_min
         if not self.min_duration_min <= self.duration_min <= self.max_duration_min <= 1440:
-            raise ValueError("请核对最短、期望和最长停留时间")
+            raise ValueError("Check the minimum, preferred and maximum duration.")
         if self.time_window and self.time_window.start >= self.time_window.end:
-            raise ValueError("时间窗结束时刻须晚于开始时刻")
+            raise ValueError("The time window must end after it starts.")
         return self
 
 
@@ -83,22 +83,22 @@ class Profile(BaseModel):
     @classmethod
     def resolve_flight(cls, flight):
         if flight not in FLIGHT_IDS:
-            raise ValueError("请选择航班目录中的航班")
+            raise ValueError("Choose a flight from the schedule.")
         return FLIGHT_IDS[flight]
 
     @model_validator(mode="after")
     def validate_profile(self):
         if self.origin not in ORIGINS or self.scenario not in CAT["scenarios"]:
-            raise ValueError("出发位置或客流场景不在机场目录中")
+            raise ValueError("Unknown starting point or traffic scenario.")
         if not CAT["start"] <= self.start <= CAT["end"]:
-            raise ValueError("出发时刻超出当前模拟日")
+            raise ValueError("The arrival time falls outside the simulated day.")
         ids = {a.id for a in self.activities}
         if len(ids) != len(self.activities):
-            raise ValueError("每次活动都需要独立的编号")
+            raise ValueError("Each stop needs its own ID.")
         for a in self.activities:
             missing = set(a.before + a.after) - ids - STAGES
             if missing:
-                raise ValueError("未知前置或后续任务 " + ", ".join(sorted(missing)))
+                raise ValueError("Unknown step " + ", ".join(sorted(missing)))
         return self
 
 

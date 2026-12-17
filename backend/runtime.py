@@ -11,9 +11,9 @@ from .tools import definitions
 PROMPT = Path(__file__).with_name("prompts") / "system.md"
 MAX_ROUNDS, TIME_BUDGET = 6, 25
 REPAIR = (
-    "上一条模型输出格式错误，已丢弃，未执行其中的操作。"
-    "请根据已有工具结果继续。需要调用工具时必须通过原生 tool_calls 字段发起，"
-    "不要重复执行已成功的操作。content 只能包含给旅客的自然语言，禁止输出工具标记或调用参数。"
+    "The previous completion was malformed and discarded. None of its operations ran. "
+    "Continue using the existing results. Use native tool_calls for tools. Do not repeat "
+    "successful actions. Only write traveler-facing English in content, without tool markup."
 )
 
 
@@ -36,7 +36,7 @@ def model_turn(tools, text, settings, post):
     while turn <= limit:
         left = deadline - monotonic()
         if left <= 0:
-            raise ModelError("模型调用超时，请重试。", 504)
+            raise ModelError("The model timed out. Try again.", 504)
         response = post(
             url,
             headers={"Authorization": "Bearer " + key},
@@ -54,7 +54,9 @@ def model_turn(tools, text, settings, post):
         content = message.get("content")
         if needs_repair(content, calls):
             if repaired:
-                raise ModelError("模型未能正确调用工具，本次操作未保存，请重试。")
+                raise ModelError(
+                    "The model could not complete the tool request. Nothing was saved. Try again."
+                )
             repaired = True
             # Retry just this completion. Never parse or execute text as tool calls.
             messages[0] = {"role": "system", "content": messages[0]["content"] + "\n\n" + REPAIR}
@@ -63,7 +65,7 @@ def model_turn(tools, text, settings, post):
             continue
         if not calls:
             if not content or not content.strip():
-                raise ModelError("模型没有返回回复，请重试。")
+                raise ModelError("No reply received. Please try again.")
             return content
         if turn == limit:
             break
@@ -87,4 +89,4 @@ def model_turn(tools, text, settings, post):
                 }
             )
         turn += 1
-    raise ModelError("模型达到本轮工具调用上限，尚未给出答复。")
+    raise ModelError("The assistant reached the tool limit. Try a shorter request.")

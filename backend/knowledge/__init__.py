@@ -1,4 +1,4 @@
-"""Local Chinese chapter index for the policy search tool."""
+"""English and Chinese query expansion for the policy search tool."""
 
 import logging
 import re
@@ -10,30 +10,36 @@ from ..airport import AIRPORT, CAT, FAC, FLIGHTS
 
 # Query expansion inside the chapter index.
 ALIASES = {
-    "出境检查": r"护照|出境|边检|边防|过关|查验旅行证件",
-    "轮椅协助": r"轮椅|无障碍(?!路线|通道)|行动不便|特殊协助|ASST01",
-    "无台阶通行": r"无台阶|无障碍路线|无障碍通道|避开楼梯|不能走楼梯",
-    "行李托运": r"行李托运|托运|托行李|行李办理",
-    "安检准备": r"安检|安全检查|过检",
-    "出发流程": r"出发流程|乘机流程|登机流程|出发手续|乘机手续|哪些手续|办理流程|怎么坐飞机",
+    "出境检查": r"护照|出境|边检|边防|过关|查验旅行证件|passport|immigration|border control|exit check",
+    "轮椅协助": r"轮椅|无障碍(?!路线|通道)|行动不便|特殊协助|ASST01|wheelchair|mobility assistance|special assistance",
+    "无台阶通行": r"无台阶|无障碍路线|无障碍通道|避开楼梯|不能走楼梯|step[- ]free|avoid stairs|accessible route|no stairs",
+    "行李托运": r"行李托运|托运|托行李|行李办理|bag(?:gage)?[ -]?drop|check(?:ed|ing)? (?:a |my )?(?:bag|luggage)|checked baggage",
+    "安检准备": r"安检|安全检查|过检|security|screening",
+    "出发流程": r"出发流程|乘机流程|登机流程|出发手续|乘机手续|哪些手续|办理流程|怎么坐飞机|departure (?:process|procedure|steps|formalities)|boarding process",
 }
 
 # A general service description is not evidence for prices, timing or eligibility.
 DETAILS = (
-    r"收费|费用|价格|多少钱|免费|花费|付费",
-    r"提前|小时|几天|多久|多长时间|分钟|时限",
-    r"额度|重量|限重|公斤|尺寸|几件|超重",
-    r"签证|有效期|过期|入境|免签|居留",
-    r"液体|充电宝|电池|打火机|违禁|携带物品|刀具|宠物|药品",
-    r"电话|网址|邮箱|微信",
+    r"收费|费用|价格|多少钱|免费|花费|付费|fee|price|cost|how much|(?<!step-)(?<!step )\bfree\b",
+    r"提前|小时|几天|多久|多长时间|分钟|时限|hours?|minutes?|how long|in advance|days",
+    r"额度|重量|限重|公斤|尺寸|几件|超重|weight|allowance|size|overweight|\bkg\b",
+    r"签证|有效期|过期|入境|免签|居留|visa|expiry|validity",
+    r"液体|充电宝|电池|打火机|违禁|携带物品|刀具|宠物|药品|liquid|power bank|batter(?:y|ies)|lighter|prohibited|knife|knives|\bpets?\b|medicine",
+    r"电话|网址|邮箱|微信|phone number|website|email",
 )
 
 
 def topics(query):
     result = [name for name, aliases in ALIASES.items() if re.search(aliases, query, re.I)]
-    if "行李托运" in result and re.search("截止|最晚|关柜", query):
+    if "行李托运" in result and re.search(
+        "截止|最晚|关柜|close|deadline|cut[- ]?off|latest", query, re.I
+    ):
         result[result.index("行李托运")] = "托运截止"
-    if "安检准备" in result and "出境检查" in result and re.search("区别|一样|区别在哪", query):
+    if (
+        "安检准备" in result
+        and "出境检查" in result
+        and re.search("区别|一样|区别在哪|differ|same|versus|vs", query, re.I)
+    ):
         return ["安检与出境的区别"]
     return result
 
@@ -84,7 +90,7 @@ def _applicable(m, scope):
 def _search(query, scope, docs):
     names = topics(query)
     words = grams(query)
-    required = [p for p in DETAILS if re.search(p, query)]
+    required = [p for p in DETAILS if re.search(p, query, re.I)]
     ranked = []
     missing = False
     for m, text in docs:
@@ -101,7 +107,7 @@ def _search(query, scope, docs):
             score = 4 * len(words & title_words) + len(words & body_words)
             if not topic and score < 3:
                 continue
-            if any(not re.search(p, body) for p in required):
+            if any(not re.search(p, body, re.I) for p in required):
                 continue
             if (not scope.get("flight_type") and len(m["flight_types"]) == 1) or (
                 m["airline"] and not scope.get("airline")

@@ -10,11 +10,11 @@ function splitReply(text: string) {
   });
 
   // Preserve the first sentence even if a reply has a long preamble or no headings.
-  if (lead.length > 90) {
-    const opening = lead.match(/^[^。！？\n]+(?:[。！？](?:\*\*)?|\n)/);
+  if (lead.length > 150) {
+    const opening = lead.match(/^.+?(?:[.!?。！？](?:\*\*)?(?=\s|$)|\n)/);
     if (opening && opening[0].length < lead.length) {
       sections.unshift({
-        title: sections.length ? "补充说明" : "查看详情",
+        title: sections.length ? "More information" : "View details",
         body: lead.slice(opening[0].length).trim(),
       });
       lead = opening[0].trim();

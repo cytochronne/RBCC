@@ -87,7 +87,7 @@ class Journey(unittest.TestCase):
         self.command("advance", at=seconds("14:00"))
         self.assertEqual(self.state["now"], end)
         self.assertEqual(self.state["reminded"], ["stop"])
-        self.assertIn("充电区", self.state["messages"][-1]["text"])
+        self.assertIn("Charging", self.state["messages"][-1]["text"])
         self.command("next")
         self.assertFalse(self.state["boarded"])
         self.command("next")
@@ -156,7 +156,7 @@ class Journey(unittest.TestCase):
         s = self.command("advance", at=seconds("13:15"))
         self.assertEqual(s["now"], seconds("12:45"))
         self.assertEqual(s["gate"], "G02")
-        self.assertIn("电梯", s["messages"][-1]["text"])
+        self.assertIn("lift", s["messages"][-1]["text"])
         s = self.command("advance", at=seconds("13:15"))
         self.assertEqual(s["gate"], "G02")
         self.assertEqual(s["now"], seconds("13:15"))
@@ -175,7 +175,7 @@ class Journey(unittest.TestCase):
         self.command("live")
         s = self.command("confirm", task="security")
         self.assertEqual((s["now"], s["done"]), (seconds(self.state["profile"]["start"]), []))
-        self.assertIn("核实", s["messages"][-1]["text"])
+        self.assertIn("verify", s["messages"][-1]["text"])
         t = self.event("bag", "service")["start"] + 60
         self.command("advance", at=t)
         self.command("confirm", 422, task="bag", at=t + 60)
@@ -248,4 +248,22 @@ class Journey(unittest.TestCase):
     def test_map_and_page(self):
         for path in ("/", "/base-map.js", "/assets/main.js", "/assets/main.css"):
             self.assertEqual(self.client.get(path).status_code, 200)
-        self.assertIn("M1", self.client.get("/api/map").json()["nodes"])
+        self.assertIn('lang="en"', self.client.get("/").text)
+        airport = self.client.get("/api/map")
+        self.assertIn("M1", airport.json()["nodes"])
+        self.assertNotRegex(airport.text, r"[\u4e00-\u9fff]")
+        self.assertEqual(self.state["flight"]["destination"], "Tokyo")
+        self.assertEqual(self.state["plan"]["steps"][0]["label"], "Bag drop")
+
+    def test_english_walkthrough(self):
+        page = self.client.get("/demo")
+        self.assertIn('lang="en"', page.text)
+        self.assertIn('srclang="en"', page.text)
+        for ext in ("jpg", "vtt", "srt", "mp4"):
+            media = f"/demo/Yuntu-EN.{ext}"
+            self.assertIn(media, page.text)
+            response = self.client.get(media, headers={"Range": "bytes=0-127"})
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(len(response.content), 128)
+        self.assertEqual(response.headers["content-type"], "video/mp4")
+        self.assertIn(b"ftyp", response.content)

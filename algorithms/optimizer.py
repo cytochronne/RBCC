@@ -26,7 +26,7 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
     task = spec["task"]
     a = spec["activity"]
     f = env["facilities"].get(dst)
-    label = "登机" if task == "board" else "登机口检票" if task == "scan" else f["name"]
+    label = "On board" if task == "board" else "Gate scan" if task == "scan" else f["name"]
     events = []
 
     def emit(kind, dt, target, **attributes):

@@ -135,7 +135,18 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
   }, []);
   const base = useMemo(() => {
     window.M = g;
-    return { __html: architecture(floor) };
+    const signs: Record<string, string> = {
+      "安 检 区": "CHECKPOINTS",
+      "出 发 大 厅": "DEPARTURES",
+      "机 场 快 线  ·  站 台": "AIRPORT EXPRESS",
+      "前 往 出 发 大 厅": "TO DEPARTURES",
+    };
+    return {
+      __html: Object.entries(signs).reduce(
+        (svg, [from, to]) => svg.replaceAll(">" + from + "<", ">" + to + "<"),
+        architecture(floor),
+      ),
+    };
   }, [g, floor]);
   const route = plan.events.filter(
     (e) => e.edge_id && g.nodes[e.src].floor_id === floor && g.nodes[e.dst].floor_id === floor,
@@ -154,14 +165,14 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
       <div className="mapHead">
         <h2>
           <MapPin />
-          {s.catalog.terminal} 航站楼 <span>/</span> {floors[floor]}
+          {s.catalog.terminal} <span>/</span> {floors[floor]}
         </h2>
         <div className="legend">
           <i />
-          {s.plan.status === "late" ? "诊断路线" : "推荐路线"} <b />
-          服务设施
+          {s.plan.status === "late" ? "Late route" : "Your route"} <b />
+          Facilities
         </div>
-        <button className="plain" aria-label="切换大地图" onClick={() => expand(!full)}>
+        <button className="plain" aria-label="Toggle full map" onClick={() => expand(!full)}>
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
@@ -256,9 +267,15 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               const off = s.unavailable.includes(id) || s.waits[id] === null;
               const coffee = f.type === "coffee" || f.type === "food";
               const color = off ? "#8a96a7" : active ? "#1858e6" : coffee ? "#ad622f" : "#455e79";
-              const compact = !active && hideLabels.includes(id);
-              const label = gate ? id : f.name;
-              const w = sec ? 187 : gate ? 94 : compact ? 36 : Math.max(65, label.length * 19 + 46);
+              const compact = hideLabels.includes(id);
+              const label = gate ? id : f.type === "wc" ? "WC" : f.name;
+              const w = sec
+                ? 187
+                : gate
+                  ? 94
+                  : compact
+                    ? 36
+                    : Math.max(65, label.length * 8.5 + 40);
               const bg = off
                 ? "#e0e6ee"
                 : active
@@ -275,7 +292,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                   key={id}
                   className="poi"
                   role="button"
-                  aria-label={label + " " + id}
+                  aria-label={gate ? id : f.name + " " + id}
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") pick(id);
@@ -300,7 +317,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                       x="12"
                       y="6"
                       textAnchor="middle"
-                      fontSize={gate ? 22 : 18}
+                      fontSize={gate ? 22 : 15.5}
                       fontWeight={700}
                       fill={fg}
                     >
@@ -309,7 +326,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                   )}
                   {sec && (
                     <text y={28} fontSize="16" textAnchor="middle" fill={fg}>
-                      {off ? "暂不可用" : "此刻等候 " + wait + " 分钟"}
+                      {off ? "Closed" : "Wait now · " + wait + " min"}
                     </text>
                   )}
                   {id === s.gate && (
@@ -358,14 +375,14 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           ))}
         </div>
         <div className="magnify tools">
-          <button title="放大" onClick={() => changeZoom(0.5)}>
+          <button title="Zoom in" onClick={() => changeZoom(0.5)}>
             <Plus />
           </button>
-          <button title="缩小" onClick={() => changeZoom(-0.5)}>
+          <button title="Zoom out" onClick={() => changeZoom(-0.5)}>
             <Minus />
           </button>
           <button
-            title="跟随旅客"
+            title="Follow traveler"
             onClick={() => {
               level(overview ? here : null);
               reset();
@@ -377,34 +394,34 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
         </div>
         {selected && (
           <div className="details">
-            <button className="plain" onClick={() => pick("")} title="关闭详情">
+            <button className="plain" onClick={() => pick("")} title="Close details">
               <X />
             </button>
             <strong>
               {selected.name} · {picked}
             </strong>
             <p>
-              {selected.eligibility}。{selected.description}
+              {selected.eligibility}. {selected.description}
             </p>
             <small>
-              {s.unavailable.includes(picked) ? "当前暂停服务 · " : ""}开放 {selected.open_at} –{" "}
+              {s.unavailable.includes(picked) ? "Unavailable · " : ""}Hours {selected.open_at} –{" "}
               {selected.close_at}
             </small>
             {s.waits[picked] !== undefined && (
               <p>
                 {s.waits[picked] == null
-                  ? "暂无服务"
-                  : "当前等待 " +
+                  ? "Service unavailable"
+                  : "Current wait · " +
                     s.waits[picked] +
-                    " 分钟 · 办理 " +
+                    " min · Service " +
                     selected.processing_min +
-                    " 分钟"}
+                    " min"}
               </p>
             )}
             {visits.map((visit) => (
               <b key={visit.task}>
-                行程预计 {clock(visit.arrival)} 抵达 · 等候 {minutes(visit.wait)} 分钟
-                {!!visit.stay && " · 停留 " + minutes(visit.stay) + " 分钟"}
+                Arrive at {clock(visit.arrival)} · Wait {minutes(visit.wait)} min
+                {!!visit.stay && " · Stay " + minutes(visit.stay) + " min"}
               </b>
             ))}
           </div>

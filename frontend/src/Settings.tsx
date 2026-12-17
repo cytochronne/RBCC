@@ -74,7 +74,7 @@ export function Settings({
     if (!automatic[f.type]) automatic[f.type] = f.name;
   }
   const activityName = (a: Activity) =>
-    a.facility_id ? place(a.facility_id) : automatic[a.type || ""] || "待选择";
+    a.facility_id ? place(a.facility_id) : automatic[a.type || ""] || "Choose a stop";
   function replace(index: number, patch: Partial<Activity>) {
     edit({ ...p, activities: p.activities.map((a, i) => (i === index ? { ...a, ...patch } : a)) });
   }
@@ -91,13 +91,13 @@ export function Settings({
     });
   }
   const tasks: Record<string, string> = {};
-  if (!p.online) tasks.checkin = "值机";
-  if (p.bag) tasks.bag = "托运";
-  tasks.security = "安检";
-  if (catalog.flights[p.flight].requires_border) tasks.border = "出境检查";
+  if (!p.online) tasks.checkin = "Check-in";
+  if (p.bag) tasks.bag = "Bag drop";
+  tasks.security = "Security";
+  if (catalog.flights[p.flight].requires_border) tasks.border = "Passport control";
   p.activities.forEach((a, i) => (tasks[a.id] = i + 1 + " · " + activityName(a)));
   return (
-    <dialog ref={modal} onCancel={close} aria-label="调整行程">
+    <dialog ref={modal} onCancel={close} aria-label="Edit trip">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -108,21 +108,21 @@ export function Settings({
         <div className="row">
           <h2>
             <SlidersHorizontal />
-            调整行程
+            Edit trip
           </h2>
-          <button className="plain" type="button" aria-label="关闭" onClick={close}>
+          <button className="plain" type="button" aria-label="Close" onClick={close}>
             <X />
           </button>
         </div>
         <p>
           {live
-            ? "仅重新规划剩余路程，已办理的手续会保留。"
-            : "根据航班、时段和出行需求重新计算正式计划。"}
+            ? "Only the remaining route will change. Completed steps stay on record."
+            : "Adjust your flight, arrival and preferences to recalculate the route."}
         </p>
         <div className="fields">
           {select(
             "flight",
-            "航班",
+            "Flight",
             Object.fromEntries(
               Object.values(catalog.flights).map((f) => [
                 f.id,
@@ -130,14 +130,14 @@ export function Settings({
               ]),
             ),
           )}
-          {select("scenario", "模拟客流", catalog.scenarios)}
+          {select("scenario", "Crowd levels", catalog.scenarios)}
           {select(
             "origin",
-            "出发位置",
+            "Starting point",
             Object.fromEntries(catalog.origins.map((k) => [k, place(k)])),
           )}
           <label>
-            抵达时间
+            Airport arrival
             <input
               type="time"
               min={catalog.start}
@@ -148,20 +148,20 @@ export function Settings({
               onChange={(e) => set("start", e.target.value)}
             />
           </label>
-          {number("speed", "步行速度（米/秒）", 2, 0.5, 0.05)}
-          {select("prefer", "个人偏好", {
-            time: "优先节省时间",
-            walk: "尽量少走路",
-            wait: "尽量少排队",
+          {number("speed", "Walking speed (m/s)", 2, 0.5, 0.05)}
+          {select("prefer", "Route preference", {
+            time: "Fastest route",
+            walk: "Less walking",
+            wait: "Shorter lines",
           })}
-          {number("buffer", "期望检票余量（分钟）", 120)}
-          {check("strict_buffer", "严格保留检票余量")}
-          {check("bag", "需要托运行李")}
-          {check("online", "已线上值机")}
-          {check("step_free", "只走无台阶路线")}
+          {number("buffer", "Gate buffer (min)", 120)}
+          {check("strict_buffer", "Require this buffer")}
+          {check("bag", "Checking a bag")}
+          {check("online", "Checked in online")}
+          {check("step_free", "Step-free route")}
         </div>
         <div className="row activity-header">
-          <h3>途中活动</h3>
+          <h3>Stops along the way</h3>
           <button
             type="button"
             className="blue"
@@ -185,10 +185,10 @@ export function Settings({
               });
             }}
           >
-            ＋ 添加活动
+            + Add stop
           </button>
         </div>
-        <p>停留时间另计，系统会自动安排步行、排队和办理。可在更多条件中指定先后顺序。</p>
+        <p>Enter time at each stop. Walking, queues and service time are added automatically.</p>
         {p.activities.map((a, i) => {
           const fixed =
             live &&
@@ -198,14 +198,14 @@ export function Settings({
           return (
             <fieldset className="activity" key={a.id} disabled={fixed}>
               <div className="row">
-                <b>活动 {i + 1}</b>
+                <b>Stop {i + 1}</b>
                 <button type="button" className="plain blue" onClick={() => remove(a.id)}>
-                  移除
+                  Remove
                 </button>
               </div>
               <div className="fields">
                 <label>
-                  服务点
+                  Location
                   <select
                     required
                     value={a.facility_id || a.type || ""}
@@ -219,16 +219,16 @@ export function Settings({
                     }
                   >
                     <option value="" disabled>
-                      选择服务点
+                      Choose a location
                     </option>
-                    <optgroup label="按类别自动选点">
+                    <optgroup label="Choose by category">
                       {Object.entries(automatic).map(([type, name]) => (
                         <option value={type} key={type}>
-                          {name} · 自动选点
+                          {name} · Any location
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="指定服务点">
+                    <optgroup label="Specific location">
                       {catalog.stops.map((k) => (
                         <option key={k} value={k}>
                           {place(k)}
@@ -238,7 +238,7 @@ export function Settings({
                   </select>
                 </label>
                 <label>
-                  停留（分钟）
+                  Stay (min)
                   <input
                     type="number"
                     required
@@ -260,22 +260,22 @@ export function Settings({
                     checked={a.required}
                     onChange={(e) => replace(i, { required: e.target.checked })}
                   />
-                  必须安排
+                  Required stop
                 </label>
               </div>
               <details>
-                <summary>更多条件</summary>
+                <summary>Timing and order</summary>
                 <div className="fields">
                   {(["after", "before"] as const).map((order) => (
                     <label key={order}>
-                      {order === "after" ? "安排在此任务之后" : "安排在此任务之前"}
+                      {order === "after" ? "After" : "Before"}
                       <select
                         value={a[order][0] || ""}
                         onChange={(e) =>
                           replace(i, { [order]: e.target.value ? [e.target.value] : [] })
                         }
                       >
-                        <option value="">自动安排</option>
+                        <option value="">Any time</option>
                         {Object.entries(tasks)
                           .filter(([id]) => id !== a.id)
                           .map(([id, label]) => (
@@ -285,12 +285,14 @@ export function Settings({
                           ))}
                       </select>
                       {a[order].length > 1 && (
-                        <small>另含 {a[order].slice(1).join("、")}，修改将替换此组条件</small>
+                        <small>
+                          Also includes {a[order].slice(1).join(", ")}. Changes replace this group.
+                        </small>
                       )}
                     </label>
                   ))}
                   <label>
-                    最短停留（分钟）
+                    Minimum stay (min)
                     <input
                       type="number"
                       required
@@ -301,7 +303,7 @@ export function Settings({
                     />
                   </label>
                   <label>
-                    优先级（1 至 10）
+                    Priority (1–10)
                     <input
                       type="number"
                       required
@@ -323,7 +325,7 @@ export function Settings({
                         })
                       }
                     />
-                    限定时间段
+                    Set a time window
                   </label>
                   <label className="check">
                     <input
@@ -331,12 +333,12 @@ export function Settings({
                       checked={!!a.can_overlap}
                       onChange={(e) => replace(i, { can_overlap: e.target.checked })}
                     />
-                    可与同处活动同时进行
+                    Allow overlap here
                   </label>
                   {a.time_window &&
                     (["start", "end"] as const).map((k) => (
                       <label key={k}>
-                        {k === "start" ? "最早开始" : "最晚结束"}
+                        {k === "start" ? "Earliest start" : "Latest finish"}
                         <input
                           required
                           type="time"
@@ -354,11 +356,11 @@ export function Settings({
         })}
         <div className="actions">
           <button type="button" onClick={close}>
-            取消
+            Cancel
           </button>
           <button className="primary">
             <Check />
-            更新计划
+            Update plan
           </button>
         </div>
       </form>

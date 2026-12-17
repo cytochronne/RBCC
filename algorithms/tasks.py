@@ -51,18 +51,18 @@ def tasks(j, env):
         key = a["id"]
         for other in a["after"]:
             if other not in result:
-                raise ValueError(f"当前航班没有任务 {other}")
+                raise ValueError(f"This flight does not include {other}.")
             result[key]["requires"].add(other)
         for other in a["before"]:
             if other not in result:
-                raise ValueError(f"当前航班没有任务 {other}")
+                raise ValueError(f"This flight does not include {other}.")
             result[other]["requires"].add(key)
     # A cycle is a contradictory request, even if some of its visits are optional.
     pending = set(result)
     while pending:
         ready = {k for k in pending if not result[k]["requires"] & pending}
         if not ready:
-            raise ValueError("活动顺序形成循环，请调整先后关系")
+            raise ValueError("Stop order contains a cycle. Check your before and after settings.")
         pending -= ready
     done = set(j["done"])
     for k in done & result.keys():

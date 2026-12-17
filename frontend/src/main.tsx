@@ -7,6 +7,7 @@ import {
   Navigation,
   Route,
   RotateCcw,
+  CirclePlay,
   SlidersHorizontal,
   ShieldCheck,
   TicketCheck,
@@ -69,13 +70,14 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
     f = s.flight;
   const deadline = s.plan.first_late || "scan",
     margin = s.plan.margins_s?.[deadline];
-  const deadlineName = deadline === "bag" ? "托运" : deadline === "checkin" ? "值机" : "检票";
+  const deadlineName =
+    deadline === "bag" ? "Bag drop" : deadline === "checkin" ? "Check-in" : "Gate";
   return (
     <>
       <header>
         <div className="wrap">
           <div className="brand">
-            {logo}云途<span>机场出发助手</span>
+            {logo}Yuntu<span>Airport departures</span>
           </div>
           <nav>
             {[Route, Map, Navigation].map((Icon, i) => {
@@ -96,11 +98,15 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
           <div className="controls">
             <span className="sim">
               <i />
-              模拟数据
+              Simulation
             </span>
+            <a className="watch" href="/demo">
+              <CirclePlay size={18} />
+              Watch demo
+            </a>
             <button className="plain" onClick={() => send("reset")}>
               <RotateCcw />
-              重置
+              Reset
             </button>
           </div>
         </div>
@@ -130,33 +136,33 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
             </div>
           </div>
           <div className="stat">
-            <small>计划起飞</small>
+            <small>Departure</small>
             <b>{f.departure}</b>
           </div>
           <div className="stat">
-            <small>登机口</small>
+            <small>Gate</small>
             <b className="blue">{s.gate}</b>
           </div>
           <div className="stat">
-            <small>{deadlineName}截止</small>
+            <small>{deadlineName} closes</small>
             <b>{f[deadline as "bag" | "checkin" | "scan"]}</b>
           </div>
           <div className="stat">
-            <small>{deadlineName}余量</small>
+            <small>{deadlineName} buffer</small>
             <b className={s.plan.status === "ok" && !s.alert ? "green" : "orange"}>
               {margin == null || s.alert ? (
                 "—"
               ) : (
                 <>
                   {margin >= 0 ? "+" : ""}
-                  {minutes(margin)} <em>分钟</em>
+                  {minutes(margin)} <em>min</em>
                 </>
               )}
             </b>
           </div>
           <button disabled={s.boarded || !!s.proposal} onClick={edit}>
             <SlidersHorizontal />
-            调整行程
+            Edit trip
           </button>
         </section>
       </div>
@@ -215,18 +221,18 @@ function Timeline({
       <div className="row">
         <h2>
           <Route />
-          {usable(s) ? "行程时间线" : "行程诊断"}
+          {usable(s) ? "Trip timeline" : "Timing check"}
         </h2>
         {!!steps.length && (
           <span className="distance">
             <Clock3 />
-            {duration(first, end)} 分钟 <Footprints />
-            {Math.round(plan.walk_m)} 米
+            {duration(first, end)} min <Footprints />
+            {Math.round(plan.walk_m)} m
           </span>
         )}
         <button className="plain blue" onClick={show}>
           <ListChecks />
-          查看明细
+          Details
         </button>
       </div>
       {steps.length && !s.alert ? (
@@ -245,26 +251,20 @@ function Timeline({
               >
                 <b>{clock(e.end)}</b>
                 <i>{done ? <Check /> : <Icon />}</i>
-                <span>
-                  {e.task === "scan"
-                    ? s.gate + " 检票"
-                    : "stay" in e && e.stay
-                      ? "离开" + e.label
-                      : e.label}
-                </span>
+                <span>{e.task === "scan" ? s.gate + " scan" : e.label}</span>
               </div>
             );
           })}
         </div>
       ) : (
-        <p className="warning">{s.alert || "当前没有可执行路线，请调整条件。"}</p>
+        <p className="warning">{s.alert || "No available route. Check your trip settings."}</p>
       )}
       <div className="playback">
         {planMode ? (
           <>
             <span>
-              {p.speed} 米/秒 · {p.step_free ? "无台阶" : "常规路线"} ·{" "}
-              {s.catalog.scenarios[p.scenario]}客流
+              {p.speed} m/s · {p.step_free ? "Step-free" : "Standard route"} ·{" "}
+              {s.catalog.scenarios[p.scenario]}
             </span>
             <button
               className="primary"
@@ -272,7 +272,7 @@ function Timeline({
               onClick={() => send("preview").then(() => play(true))}
             >
               <Play />
-              开始预演
+              Start preview
             </button>
           </>
         ) : (
@@ -280,7 +280,7 @@ function Timeline({
             <button
               className="primary"
               disabled={disabled}
-              aria-label={playing ? "暂停" : "播放"}
+              aria-label={playing ? "Pause" : "Play"}
               onClick={() => {
                 if (t >= end) send("preview");
                 else play(!playing);
@@ -291,25 +291,25 @@ function Timeline({
             <b>{clock(drag ?? t, true)}</b>
             <span>
               {s.alert
-                ? "通行受阻"
+                ? "Route blocked"
                 : s.proposal
-                  ? "等待确认"
+                  ? "Review changes"
                   : !usable(s)
-                    ? "仅供诊断"
+                    ? "Timing only"
                     : t >= end
                       ? s.boarded
-                        ? "已登机"
-                        : "预演结束"
+                        ? "On board"
+                        : "Preview complete"
                       : at
                         ? stageName[at.kind] +
                           " · " +
                           at.label +
-                          (at.kind === "queue" ? " 余 " + minutes(at.end - t) + " 分" : "")
+                          (at.kind === "queue" ? " · " + minutes(at.end - t) + " min left" : "")
                         : ""}
             </span>
             {s.mode === "preview" ? (
               <input
-                aria-label="预演时刻"
+                aria-label="Preview time"
                 type="range"
                 value={drag ?? t}
                 min={first}
@@ -331,7 +331,7 @@ function Timeline({
             ) : (
               <progress value={t - first} max={end - first || 1} />
             )}
-            <select value={speed} aria-label="速度" onChange={(e) => rate(+e.target.value)}>
+            <select value={speed} aria-label="Speed" onChange={(e) => rate(+e.target.value)}>
               {[30, 60, 180, 300, 600].map((v) => (
                 <option key={v} value={v}>
                   {v}×
@@ -340,7 +340,7 @@ function Timeline({
             </select>
             <button disabled={disabled || t >= end} onClick={() => send("next")}>
               <SkipForward />
-              下一站
+              Next stop
             </button>
           </>
         )}
@@ -357,13 +357,13 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
       <div className="row">
         <h2>
           <ListChecks />
-          各环节明细
+          Trip details
         </h2>
         <button className="plain" onClick={close}>
           <X />
         </button>
       </div>
-      <p>时间均为模拟机场当地时间。排队按预计入队时段计算。</p>
+      <p>All times are local. Wait estimates reflect when you expect to join each line.</p>
       {s.plan.steps.map((e) => (
         <article key={e.task}>
           <strong>
@@ -371,24 +371,25 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
           </strong>
           <b>{clock(e.end, true)}</b>
           <p>
-            {clock(e.arrival, true)} 到达 · 路程 {minutes(e.move)} 分钟 · 排队 {minutes(e.wait)}{" "}
-            分钟 · 办理 {minutes(e.service)} 分钟
-            {!!e.stay && " · 停留 " + minutes(e.stay) + " 分钟"}
+            {clock(e.arrival, true)} arrival · Travel {minutes(e.move)} min · Queue{" "}
+            {minutes(e.wait)} min · Service {minutes(e.service)} min
+            {!!e.stay && " · Stay " + minutes(e.stay) + " min"}
           </p>
           {e.end - e.start - e.move - e.stay > e.service + e.wait && (
             <small>
-              等待开放 {minutes(e.end - e.start - e.move - e.stay - e.service - e.wait)} 分钟
+              Wait for opening · {minutes(e.end - e.start - e.move - e.stay - e.service - e.wait)}{" "}
+              min
             </small>
           )}
           {s.plan.margins_s[e.task] != null && (
             <small>
-              截止 {s.flight[e.task as "bag" | "checkin" | "scan"]} · 余量{" "}
-              {minutes(s.plan.margins_s[e.task])} 分钟
+              Closes {s.flight[e.task as "bag" | "checkin" | "scan"]} · Buffer{" "}
+              {minutes(s.plan.margins_s[e.task])} min
             </small>
           )}
         </article>
       ))}
-      <small>计划版本 {s.plan.plan_version}</small>
+      <small>Plan ID {s.plan.plan_version}</small>
     </dialog>
   );
 }
@@ -400,19 +401,19 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
   const alts = plan.alternatives;
   const [faster, other] = [...alts].sort((a, b) => a.end - b.end);
   const late = plan.first_late;
-  const title = late === "bag" ? "托运" : late === "checkin" ? "值机" : "检票";
+  const title = late === "bag" ? "Bag drop" : late === "checkin" ? "Check-in" : "Gate";
   const [text, input] = useState("");
   const [pending, setPending] = useState("");
   const tools: Record<string, string> = {
-    profile: "需求解析",
-    compare: "安检对比",
-    delay: "延误试算",
-    whatif: "行程试算",
-    summary: "行程查询",
-    ask: "设施查询",
-    clarify: "需求确认",
-    leave: "离店时间",
-    next_action: "下一步",
+    profile: "Trip updates",
+    compare: "Security",
+    delay: "Delay",
+    whatif: "Preview",
+    summary: "Trip info",
+    ask: "Airport info",
+    clarify: "Preferences",
+    leave: "Leave by",
+    next_action: "Next step",
   };
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -434,15 +435,19 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
         <i>
           <Sparkles />
         </i>
-        <h2>云途助手</h2>
+        <h2>Yuntu Assistant</h2>
         <small className={s.provider ? "blue" : ""}>
           {pending
-            ? "正在处理…"
+            ? "Working…"
             : s.provider
               ? s.provider +
                 " · " +
-                (s.agent === "model" ? tools[s.tool ?? ""] || "对话" : "已配置")
-              : "未连接模型"}
+                (s.mode === "live"
+                  ? "Live"
+                  : s.agent === "model"
+                    ? tools[s.tool ?? ""] || "Chat"
+                    : "Ready")
+              : "Offline"}
         </small>
       </div>
       <div className="feed" ref={box} aria-live="polite">
@@ -450,32 +455,32 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
           <div className="notice">
             <h3>
               <CheckCircle2 />
-              已完成登机
+              You're on board
             </h3>
-            祝旅途愉快！
+            Have a great flight!
           </div>
         ) : !usable(s) ? (
           <div className="notice danger">
             <h3>
               <AlertTriangle />
               {late
-                ? "预计" + title + "超时"
+                ? title + " deadline missed"
                 : plan.status === "needs_info"
-                  ? "需要更多信息"
-                  : "当前行程受阻"}
+                  ? "More information needed"
+                  : "Route unavailable"}
             </h3>
             {s.alert ||
               (late ? (
                 <>
-                  {plan.times[late]} 完成{title}，比截止时间晚 {minutes(-plan.margins_s[late])}{" "}
-                  分钟。
+                  {late === "scan" ? "Your gate scan" : title} would finish at {plan.times[late]},{" "}
+                  {minutes(-plan.margins_s[late])} min late.
                 </>
               ) : plan.reason_codes.includes("SEARCH_LIMIT") ? (
-                "达到搜索上限，尚未找到可行方案。可指定活动顺序或地点再试。"
+                "Search limit reached. Try specifying a location or the order of your stops."
               ) : plan.reason_codes.includes("BUFFER_REQUIRED") ? (
-                "无法严格保留检票余量，请提前抵达或调整目标。"
+                "Arrive earlier or reduce the required gate buffer."
               ) : (
-                "请检查时间、通行条件或停用的设施。"
+                "Check the timing, access rules and facility closures."
               ))}
           </div>
         ) : (
@@ -483,21 +488,22 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
             <div className={"summary " + (plan.status === "tight" ? "dangerText" : "")}>
               <h3>
                 {plan.status === "ok" ? <CheckCircle2 /> : <AlertTriangle />}
-                {plan.status === "ok" ? "行程时间充足" : "检票余量不足"}
+                {plan.status === "ok" ? "You're on time" : "Tight timing"}
               </h3>
               {s.done.includes("security") ? (
-                "已完成安检。"
+                "Security complete. "
               ) : (
                 <>
-                  建议从 <strong>{g.facilities[plan.security].name}</strong> 通行，
+                  Use <strong>{g.facilities[plan.security].name}</strong>.{" "}
                 </>
               )}
-              预计 <strong>{plan.times.scan}</strong> 完成检票，{plan.times.board} 登机。
-              {plan.status === "tight" && <>未达到 {p.buffer} 分钟的余量目标。</>}
+              Expect your pass to be scanned at <strong>{plan.times.scan}</strong> and to board at{" "}
+              {plan.times.board}.
+              {plan.status === "tight" && <> Your target buffer is {p.buffer} min.</>}
             </div>
             {!s.done.includes("security") && alts.length > 0 && (
               <div className="comparison">
-                <h3>安检方案对比</h3>
+                <h3>Security checkpoints</h3>
                 {alts.map((a) => (
                   <div
                     key={a.security}
@@ -507,24 +513,15 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                       <ShieldCheck />
                       {g.facilities[a.security].name}
                     </span>
-                    <span>排队 {minutes(a.wait)} 分钟</span>
-                    <b>{clock(a.end)} 完成</b>
+                    <span>{minutes(a.wait)} min wait</span>
+                    <b>Clear by {clock(a.end)}</b>
                   </div>
                 ))}
                 {other && other.end !== faster.end && (
                   <small>
-                    {g.facilities[faster.security].name}
-                    {faster.move !== other.move &&
-                      (faster.move > other.move ? "多" : "少") +
-                        "走 " +
-                        minutes(Math.abs(faster.move - other.move)) +
-                        " 分钟，"}
-                    {faster.wait !== other.wait &&
-                      (faster.wait > other.wait ? "多" : "少") +
-                        "排 " +
-                        minutes(Math.abs(faster.wait - other.wait)) +
-                        " 分钟，"}
-                    早 {minutes(other.end - faster.end)} 分钟通过
+                    {g.facilities[faster.security].name} gets you through{" "}
+                    {minutes(other.end - faster.end)} min earlier than{" "}
+                    {g.facilities[other.security].name}.
                   </small>
                 )}
               </div>
@@ -541,11 +538,11 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                         {clock(st.arrival)} – {clock(st.end)} · {st.label} {st.dst}
                       </b>
                       <p>
-                        停留 {minutes(st.stay)} 分钟
+                        {minutes(st.stay)} min stay
                         {st.activity_ids.length > 1
-                          ? "（同时进行 " + st.activity_ids.length + " 项活动）"
+                          ? " (" + st.activity_ids.length + " activities together)"
                           : ""}
-                        。{st.leave_by && "按检票余量目标，最晚 " + st.leave_by + " 离开。"}
+                        .{st.leave_by && " Leave by " + st.leave_by + " to keep your buffer."}
                       </p>
                     </div>
                   </div>
@@ -553,12 +550,12 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
               })}
             {plan.excluded_activities.map((a) => {
               const reasons: Record<string, string> = {
-                BUFFER: "保留检票余量",
-                DEADLINE: "可能超时",
-                NO_FEASIBLE_ROUTE: "没有可行路线或时段",
-                LOWER_UTILITY: "优先安排其他活动",
-                SEARCH_LIMIT: "搜索达到上限",
-                PAST_STAGE: "已错过指定环节",
+                BUFFER: "To keep your buffer",
+                DEADLINE: "Deadline at risk",
+                NO_FEASIBLE_ROUTE: "No available route or time slot",
+                LOWER_UTILITY: "Other stops take priority",
+                SEARCH_LIMIT: "Search limit reached",
+                PAST_STAGE: "That stage has passed",
               };
               const activity = p.activities.find((x) => x.id === a.id);
               const name = activity?.facility_id
@@ -566,12 +563,12 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
                 : activity?.type;
               return (
                 <p className="warning" key={a.id}>
-                  未安排 {name}（{a.id}）· {reasons[a.reason]}
+                  Skipped {name} ({a.id}) · {reasons[a.reason]}
                 </p>
               );
             })}
             {plan.search?.limited && (
-              <p className="warning">已达到搜索上限，展示已找到的最佳路线。</p>
+              <p className="warning">Search limit reached. Showing the best route found.</p>
             )}
           </>
         )}
@@ -587,7 +584,7 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
         {pending && (
           <>
             <div className="bubble user">{pending}</div>
-            <div className="bubble">{s.provider || "助手"} 正在理解你的需求…</div>
+            <div className="bubble">{s.provider || "Yuntu"} is working on your request…</div>
           </>
         )}
       </div>
@@ -596,44 +593,44 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
           <div className="proposal">
             <strong>
               <BellRing />
-              {s.gate} · 建议 {offer.times.scan} 完成检票 · {offer.activities.length} 项活动
+              {s.gate} · Scan at {offer.times.scan} · {offer.activities.length} stops
             </strong>
             <div className="actions">
-              <button onClick={() => send("decline")}>保留原安排</button>
+              <button onClick={() => send("decline")}>Keep current plan</button>
               <button className="primary" onClick={() => send("accept")}>
-                采纳建议
+                Accept changes
               </button>
             </div>
           </div>
         ) : s.boarded ? (
           <button onClick={() => send("reset")}>
             <RotateCcw />
-            重新演示
+            Start again
           </button>
         ) : s.preview ? (
           <>
             <button onClick={() => send("plan")}>
               <RotateCcw />
-              返回原计划
+              Back to plan
             </button>
-            {usable(s) && <button onClick={() => send("accept")}>采用此方案</button>}
+            {usable(s) && <button onClick={() => send("accept")}>Use this plan</button>}
           </>
         ) : (
           <>
             {!live && (
               <button onClick={() => send("delay", { minutes: 20 })}>
                 <AlarmClockPlus />
-                晚到 20 分钟
+                20 min late
               </button>
             )}
             {usable(s) && !s.done.includes("scan") && (
               <select
-                aria-label="模拟换口"
+                aria-label="Change gate"
                 value=""
                 onChange={(e) => send("gate", { gate: e.target.value })}
               >
                 <option value="" disabled>
-                  模拟换口
+                  Change gate
                 </option>
                 {s.catalog.gates
                   .filter((id) => id !== s.gate && !s.closed.includes(id))
@@ -646,23 +643,23 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
             )}
             {live ? (
               <select
-                aria-label="模拟设施变化"
+                aria-label="Facilities"
                 value=""
                 onChange={(e) => send("closure", { station: e.target.value })}
               >
                 <option value="" disabled>
-                  模拟设施变化
+                  Facilities
                 </option>
                 {Object.keys(g.facilities).map((id) => (
                   <option key={id} value={id}>
-                    {s.closed.includes(id) ? "恢复" : "停用"} {g.facilities[id].name} {id}
+                    {s.closed.includes(id) ? "Reopen" : "Close"} {g.facilities[id].name} {id}
                   </option>
                 ))}
               </select>
             ) : (
-              <button onClick={() => ask("托运要准备什么？")}>
+              <button onClick={() => ask("What should I bring to bag drop?")}>
                 <MessageCircleQuestion />
-                托运须知
+                Bag drop
               </button>
             )}
           </>
@@ -679,13 +676,13 @@ function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
         }}
       >
         <input
-          aria-label="向云途助手提问"
+          aria-label="Ask Yuntu"
           value={text}
           maxLength={500}
-          placeholder="试试说「我不需要托运」"
+          placeholder="Ask about your trip or add a stop…"
           onChange={(e) => input(e.target.value)}
         />
-        <button className="primary" disabled={!text.trim() || !!pending} aria-label="发送">
+        <button className="primary" disabled={!text.trim() || !!pending} aria-label="Send">
           <ArrowUp />
         </button>
       </form>
@@ -709,7 +706,7 @@ function App() {
     tick(next.now);
   };
   useEffect(() => {
-    const id = localStorage.getItem("rbcc-journey-v2");
+    const id = localStorage.getItem("rbcc-journey-en-v1");
     Promise.all([
       request("map"),
       id ? request("journeys/" + id).catch(() => request("journeys", {})) : request("journeys", {}),
@@ -717,7 +714,7 @@ function App() {
       .then(([data, journey]) => {
         geometry(data);
         save(journey);
-        localStorage.setItem("rbcc-journey-v2", journey.id);
+        localStorage.setItem("rbcc-journey-en-v1", journey.id);
       })
       .catch((e) => warn(String(e)));
   }, []);
@@ -778,7 +775,7 @@ function App() {
     return (
       <div className="loading">
         {logo}
-        {error || "正在载入机场地图…"}
+        {error || "Loading the terminal…"}
       </div>
     );
   const popup = (name: string) => {

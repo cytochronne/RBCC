@@ -12,7 +12,7 @@ class DeepSeekStartup(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("sys.argv", ["backend", "--require-deepseek", "--no-browser"]))
         self.ready = self.enterContext(patch.object(launcher, "ready", return_value=False))
-        self.server = self.enterContext(patch.object(launcher.uvicorn, "run"))
+        self.server = self.enterContext(patch.object(launcher, "run_server"))
         self.config = self.enterContext(patch.object(deepseek, "config"))
         self.config.return_value = (deepseek.ENDPOINT, "deepseek-flash", "test-only")
         self.post = self.enterContext(patch.object(httpx, "post"))
@@ -41,8 +41,8 @@ class DeepSeekStartup(unittest.TestCase):
         self.post.return_value = httpx.Response(
             200,
             request=httpx.Request("POST", deepseek.ENDPOINT),
-            json={"choices": [{"message": {"content": "你好！"}}]},
+            json={"choices": [{"message": {"content": "Hello!"}}]},
         )
         launcher.main()
         self.assertEqual(self.post.call_args.args[0], deepseek.ENDPOINT)
-        self.server.assert_called_once()
+        self.server.assert_called_once_with(8766)

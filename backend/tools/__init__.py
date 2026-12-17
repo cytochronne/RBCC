@@ -43,8 +43,12 @@ def change_schema():
     result = inline(schema)
     fields = result["properties"]
     activity = fields["activities"]["items"]["properties"]
-    activity["after"]["description"] = "仅填旅客明确要求先完成的任务。不指定紧邻关系。"
-    activity["before"]["description"] = "仅填旅客明确要求后完成的任务。只说在某任务后时省略。"
+    activity["after"][
+        "description"
+    ] = "Only explicitly required predecessors. Other tasks can intervene."
+    activity["before"][
+        "description"
+    ] = "Only explicitly required successors. Omit if the traveler only said after."
     fields["upsert_activities"] = dict(
         type="array", items=fields["activities"]["items"] | {"required": ["id"]}
     )
@@ -55,17 +59,27 @@ def change_schema():
 CHANGES = change_schema()
 # Schema for the model and a short activity label for the UI.
 REGISTRY = {
-    "get_journey_context": ("读取正式条件、当前计划、现场进度和待确认方案", {}, [], "summary"),
-    "list_flights": ("列出模拟机场航班、目的地和起飞时间", {}, [], "summary"),
-    "get_flight_info": ("查询航班及手续，默认当前航班", {"flight": FLIGHT}, [], "summary"),
+    "get_journey_context": (
+        "Read the saved trip, current plan, live progress and pending candidate.",
+        {},
+        [],
+        "summary",
+    ),
+    "list_flights": ("List flights, destinations and departures.", {}, [], "summary"),
+    "get_flight_info": (
+        "Get flight and procedure details. Defaults to the current flight.",
+        {"flight": FLIGHT},
+        [],
+        "summary",
+    ),
     "get_facility_info": (
-        "不传 station 列出机场设施，可按 type 筛选。传入设施编号查看位置、说明、开放状态及当前预计等待秒数。",
+        "List facilities, optionally filtered by type. Pass station to see its location, opening status, description and estimated wait in seconds.",
         {"station": STRING, "type": STRING},
         [],
         "ask",
     ),
     "search_airport_policy": (
-        "检索模拟机场指南。按所问航班或出发类型限定适用范围。",
+        "Search simulated airport guides using the target flight or flight type. Translate excerpts into English for the traveler.",
         {
             "query": STRING,
             "flight": FLIGHT,
@@ -75,35 +89,45 @@ REGISTRY = {
         "ask",
     ),
     "simulate_plan": (
-        "按 changes 试算。base 默认沿用当前可用候选，formal 从正式计划开始。失败时看 planning_feedback，修正时把失败的 candidate_id 作为 base 传回。只有可行候选会更新预演或现场候选。",
+        "Preview changes. Default base is the current usable plan. Use formal for the saved trip. On failure inspect planning_feedback and pass its retry_base as base to correct an assumption. Only feasible results update the preview.",
         {"changes": CHANGES, "base": STRING},
         ["changes"],
         "whatif",
     ),
-    "compare_plans": ("比较原计划、本轮候选及安检方案", {}, [], "compare"),
+    "compare_plans": ("Compare the saved trip, candidates and checkpoints.", {}, [], "compare"),
     "preview_plan": (
-        "选择本轮多个候选中的一个显示",
+        "Show a candidate from this turn.",
         {"candidate_id": STRING},
         ["candidate_id"],
         "whatif",
     ),
-    "update_profile": ("修改正式行程条件并重算", {"changes": CHANGES}, ["changes"], "profile"),
-    "apply_plan": ("采纳当前预演或现场候选", {"candidate_id": STRING}, ["candidate_id"], "accept"),
-    "dismiss_plan": ("放弃候选，保留原计划", {}, [], "decline"),
+    "update_profile": (
+        "Edit saved trip conditions and recalculate.",
+        {"changes": CHANGES},
+        ["changes"],
+        "profile",
+    ),
+    "apply_plan": (
+        "Accept the current preview or live candidate.",
+        {"candidate_id": STRING},
+        ["candidate_id"],
+        "accept",
+    ),
+    "dismiss_plan": ("Discard the candidate and keep the saved trip.", {}, [], "decline"),
     "report_progress": (
-        "报告刚刚完成的手续，task 使用行程中的任务编号",
+        "Report a completed step using its task ID.",
         {"task": STRING},
         ["task"],
         "confirm",
     ),
     "report_wait": (
-        "报告当前排队还需等待的分钟数",
+        "Report remaining minutes in the current queue.",
         {"minutes": {"type": "integer", "minimum": 0, "maximum": 120}},
         ["minutes"],
         "observe",
     ),
     "simulate_gate_change": (
-        "在演示中模拟登机口变更",
+        "Simulate a gate change.",
         {"gate": {"type": "string", "enum": list(GATES)}},
         [],
         "gate",
@@ -364,9 +388,9 @@ class Tools:
                 ],
                 done=self.state["done"],
                 guidance=(
-                    "本次未应用。对照旅客原话核对 ordering_checks 中的 without。"
-                    "若旅客明确说过该限制，停止调用工具，直接解释冲突并询问是否可以改成所示顺序。"
-                    "若该限制是你自行推断的，用 simulate_plan 按原活动编号更正并重试。"
+                    "No change applied. Check without against the traveler's exact words. "
+                    "If explicitly requested, stop calling tools. Explain the conflict and ask about the alternative order. "
+                    "If you inferred this constraint, retry simulate_plan with the same activity ID."
                 ),
             )
         return result

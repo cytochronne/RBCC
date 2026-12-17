@@ -11,7 +11,9 @@ from .tools import Tools
 def chat(state, text):
     settings = deepseek.config()
     if not settings:
-        raise ModelError("对话需要连接大模型。请检查模型配置或使用 Start-DeepSeek.cmd 启动。", 503)
+        raise ModelError(
+            "Chat needs a model connection. Start the app with Start-DeepSeek.cmd.", 503
+        )
 
     tools = Tools(state)
     reply = model_turn(tools, text, settings, httpx.post)

@@ -29,7 +29,9 @@ def boundary(state, target, inject):
                     2,
                     "leave",
                     dict(
-                        task=step["task"], label=step["label"], next=nxt["label"] + " " + nxt["dst"]
+                        task=step["task"],
+                        label=step["label"],
+                        next=("Gate" if nxt["task"] == "scan" else nxt["label"]) + " " + nxt["dst"],
                     ),
                 )
             )

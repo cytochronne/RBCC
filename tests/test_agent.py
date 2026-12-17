@@ -391,7 +391,7 @@ class Agent(unittest.TestCase):
         prompts = [c.kwargs["json"] for c in post.call_args_list]
         self.assertEqual([p["tool_choice"] for p in prompts], ["auto", "none", "auto", "none"])
         self.assertEqual(prompts[1]["messages"][1:], prompts[2]["messages"][1:])
-        self.assertIn("原生 tool_calls", prompts[2]["messages"][0]["content"])
+        self.assertIn("native tool_calls", prompts[2]["messages"][0]["content"])
         self.assertNotIn(LEAK, str(prompts[-1]["messages"]))
         self.assertEqual(list(self.tool_results(post)), ["a", "b"])
         self.assertTrue(self.state["profile"]["bag"])

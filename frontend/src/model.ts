@@ -152,16 +152,16 @@ export const clock = (n: number, full = false) =>
     .map((i) => String(i).padStart(2, "0"))
     .join(":");
 export const minutes = (n: number) => Number((n / 60).toFixed(1));
-export const stages = { plan: "行程规划", preview: "地图预演", live: "现场引导" };
+export const stages = { plan: "Plan trip", preview: "Route preview", live: "Live guidance" };
 export const activeAt = (plan: Plan, t: number) =>
   plan.events.find((e) => e.start <= t && t < e.end);
 export const duration = (a: number, b: number) => minutes(b - a);
 export const stageName: Record<string, string> = {
-  move: "前往",
-  stay: "停留",
-  queue: "排队",
-  service: "办理",
-  opening: "等待开放",
+  move: "To",
+  stay: "Stop",
+  queue: "Queue",
+  service: "Service",
+  opening: "Waiting for opening",
 };
 export async function request(path: string, body?: object) {
   const res = await fetch(
@@ -174,6 +174,6 @@ export async function request(path: string, body?: object) {
         }
       : {},
   );
-  if (!res.ok) throw new Error((await res.json()).detail || "请求失败");
+  if (!res.ok) throw new Error((await res.json()).detail || "Request failed");
   return res.json();
 }

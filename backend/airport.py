@@ -9,6 +9,41 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "simulator" / "data"
 AIRPORT = json.loads((DATA / "airport.json").read_text(encoding="utf8"))
 CAT = json.loads((DATA / "catalog.json").read_text(encoding="utf8"))
+LABELS = json.loads(Path(__file__).with_name("labels.en.json").read_text(encoding="utf8"))
+
+
+def english(text):
+    if text.endswith("，请按区域标识使用。"):
+        return "Follow the signs in this area."
+    if text.endswith("排队区") and text[:-3] in LABELS:
+        return LABELS[text[:-3]] + " queue"
+    code, _, name = text.partition(" ")
+    suffix = {
+        "候机区": "lounge",
+        "已登机": "on board",
+        "廊桥": "jet bridge",
+        "检票": "gate scan",
+        "摆渡车站": "shuttle stop",
+    }
+    return code + " " + suffix[name] if name in suffix else LABELS.get(text, text)
+
+
+# Only localize the product's in-memory copy. The simulator owns IDs, geometry and times.
+AIRPORT["name"] = english(AIRPORT["name"])
+for item in [
+    *AIRPORT["floors"],
+    *AIRPORT["zones"],
+    *AIRPORT["nodes"].values(),
+    *AIRPORT["facilities"].values(),
+]:
+    for field in ("name", "description", "eligibility"):
+        if field in item:
+            item[field] = english(item[field])
+CAT["scenarios"] = {k: english(v) for k, v in CAT["scenarios"].items()}
+for events in CAT["events"].values():
+    for event in events:
+        event["title"] = english(event["title"])
+
 FAC = AIRPORT["facilities"]
 NODES = AIRPORT["nodes"]
 CONNECT = {c["connector_id"]: c for c in AIRPORT["connectors"]}
@@ -85,8 +120,8 @@ def flight_info(row):
     return dict(
         id=row["flight_id"],
         number=row["flight_number"],
-        airline=row["airline"],
-        destination=row["destination"],
+        airline=english(row["airline"]),
+        destination=english(row["destination"]),
         gate=row["initial_gate"],
         international=row["flight_type"] == "international",
         process=CAT["processes"][row["flight_type"]],

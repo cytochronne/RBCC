@@ -200,6 +200,24 @@ nav button {
   justify-self: end;
   gap: 18px;
 }
+.watch {
+  color: var(--blue);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.watch:hover {
+  text-decoration: underline;
+}
+@media (max-width: 1150px) {
+  .controls .sim {
+    display: none;
+  }
+}
 .sim {
   color: #536987;
   font-size: 13px;
@@ -1104,4 +1122,40 @@ dialog p {
 .track > div span {
   text-align: center;
   overflow-wrap: anywhere;
+}
+@media (max-width: 365px) {
+  .ticket {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 8px;
+    gap: 4px;
+  }
+  .ticket .cities {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .ticket .flight strong {
+    font-size: 13px;
+  }
+  .ticket small {
+    font-size: 10px;
+  }
+  .ticket button {
+    padding: 5px;
+  }
+  nav button {
+    font-size: 12px;
+  }
+  header .watch {
+    font-size: 13px;
+  }
+  .suggestions {
+    flex-wrap: wrap;
+  }
+  .agentHead {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .agentHead small {
+    font-size: 10px;
+  }
 }

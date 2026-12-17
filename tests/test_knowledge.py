@@ -29,14 +29,39 @@ class Retrieval(unittest.TestCase):
     def test_first_three_chapters(self):
         cases = [
             ("FL006", "YG-002", "国内出发流程", ["国内出发流程", "有哪些乘机手续"]),
-            ("FL006", "YG-002", "出境检查", ["需要护照吗", "过边检吗"]),
-            ("FL001", "YG-003", "出境检查", ["是否会有护照检查", "国际出发要过边检吗"]),
+            (
+                "FL006",
+                "YG-002",
+                "出境检查",
+                ["Is there passport control?", "需要护照吗", "过边检吗"],
+            ),
+            (
+                "FL001",
+                "YG-003",
+                "出境检查",
+                ["Do I need a passport?", "是否会有护照检查", "国际出发要过边检吗"],
+            ),
             ("FL001", "YG-003", "国际出发流程", ["国际航班出发流程", "有哪些登机流程"]),
             ("FL001", "YG-004", "行李托运", ["托运要准备什么", "在哪里托行李"]),
-            ("FL001", "YG-004", "托运截止", ["托运最晚时间", "托运截止是什么意思"]),
-            ("FL001", "YG-005", "安检准备", ["安检需要什么证件", "过安全检查带什么"]),
-            ("FL001", "YG-006", "轮椅协助", ["轮椅协助怎么申请", "行动不便去哪咨询"]),
-            ("FL001", "YG-006", "无台阶通行", ["无台阶通行", "如何避开楼梯"]),
+            (
+                "FL001",
+                "YG-004",
+                "托运截止",
+                ["When does bag drop close?", "托运最晚时间", "托运截止是什么意思"],
+            ),
+            (
+                "FL001",
+                "YG-005",
+                "安检准备",
+                ["What should I show at security?", "安检需要什么证件", "过安全检查带什么"],
+            ),
+            (
+                "FL001",
+                "YG-006",
+                "轮椅协助",
+                ["Where can I get wheelchair assistance?", "轮椅协助怎么申请", "行动不便去哪咨询"],
+            ),
+            ("FL001", "YG-006", "无台阶通行", ["Step-free route", "无台阶通行", "如何避开楼梯"]),
         ]
         for flight, doc, title, questions in cases:
             for text in questions:
@@ -55,6 +80,9 @@ class Retrieval(unittest.TestCase):
             "轮椅免费吗",
             "充电宝能过安检吗",
             "贵宾厅",
+            "Is wheelchair assistance free?",
+            "What is the checked baggage allowance?",
+            "Can I bring liquids through security?",
         ]:
             self.assertEqual(self.search(text)["status"], "no_evidence", text)
         self.assertEqual(self.search(flight_type=None)["status"], "needs_context")
