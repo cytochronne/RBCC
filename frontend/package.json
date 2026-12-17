@@ -3,10 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "esbuild src/main.tsx --bundle --sourcemap=inline --loader:.svg=dataurl --outdir=dist --legal-comments=linked --watch",
-    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --loader:.svg=dataurl --outdir=dist --legal-comments=linked && node indoor-build.mjs",
+    "dev": "node atlas-build.mjs --watch",
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --loader:.svg=dataurl --outdir=dist --legal-comments=linked && node indoor-build.mjs && node atlas-build.mjs",
     "indoor": "node indoor-build.mjs",
-    "test:indoor": "node tests/indoor.test.mjs"
+    "test:indoor": "node tests/indoor.test.mjs",
+    "atlas": "node atlas-build.mjs",
+    "test:atlas": "node tests/atlas.test.mjs",
+    "dev:flight": "esbuild src/main.tsx --bundle --sourcemap=inline --loader:.svg=dataurl --outdir=dist --legal-comments=linked --watch"
   },
   "dependencies": {
     "lucide-react": "0.468.0",

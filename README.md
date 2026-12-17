@@ -4,15 +4,19 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 [![云途机场出发助手 · 点击查看中英双语演示](demo/Yuntu-cover.jpg)](https://raw.githubusercontent.com/cytochronne/RBCC/main/demo/Yuntu-ZH-EN.mp4)
 
-## 白云 T2 三维预演
+## 白云机场二维全场图
 
-从桌面端首页进入「3D 室内预演」，也可以下载 [独立 HTML](frontend/dist/indoor.html) 在本地打开。外轮廓和登机口采用 OpenStreetMap 数据，室内布局、换层与无障碍服务用于流程模拟。详见[运行、数据来源与测试说明](doc/t2-indoor.md)。
+默认首页为独立的二维交通图。下载 [frontend/index.html](frontend/index.html) 即可离线运行。可在 T2、T3 间切换，测试跨楼交通、到达、值机安检、无障碍路线及 GLB 点位匹配。室内设施、时长和停用状态用于模拟。详见[信息审查、联调接口及下一步计划](doc/can-atlas.md)。
+
+## 历史调试页面
+
+从独立的航班调试页 /assets/flight.html 进入「3D 室内预演」，也可以下载 [独立 HTML](frontend/dist/indoor.html) 在本地打开。外轮廓和登机口采用 OpenStreetMap 数据，室内布局、换层与无障碍服务用于流程模拟。详见[运行、数据来源与测试说明](doc/t2-indoor.md)。
 
 ## 本地部署和助手配置
 
 [Windows、macOS 和 Linux 本地启动与 OpenAI 配置指南](doc/local-setup.md)
 
-在手机布局下，通过底部导航切换行程、预演、现场和助手。点「查找设施」按楼层或名称定位，点时间线节点查看对应任务的地图位置。当前仍使用模拟机场数据。
+在历史调试页的手机布局下，通过底部导航切换行程、预演、现场和助手。点「查找设施」按楼层或名称定位，点时间线节点查看对应任务的地图位置。当前仍使用模拟机场数据。
 
 ## 运行云途 Demo
 
@@ -80,7 +84,7 @@ python -m backend --no-browser
 
 在装有项目依赖的虚拟环境中执行 `python -m unittest discover -s tests -v`。可选的浏览器测试需要本地服务在 8766 端口运行，另安装 Playwright 与 Chromium 后执行 `python tests/browser_smoke.py`。
 
-前端开发使用 Node.js 24 和 pnpm 11，修改源码后同步 `frontend/dist/`。
+前端开发使用 Node.js 24 和 pnpm 11，修改源码后同步生成的 `frontend/index.html` 和 `frontend/dist/`。
 
 ```sh
 cd frontend

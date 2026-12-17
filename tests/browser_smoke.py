@@ -20,7 +20,7 @@ def run(page):
             else None
         ),
     )
-    page.goto(url)
+    page.goto(url + "assets/flight.html")
 
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()

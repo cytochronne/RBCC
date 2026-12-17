@@ -134,7 +134,7 @@ function Header({
     <>
       <header>
         <div className="wrap">
-          <a className="brand homeLink" href="/" title="返回航班入口" aria-label="返回航班入口">
+          <a className="brand homeLink" href="/assets/flight.html" title="返回航班入口" aria-label="返回航班入口">
             {logo}云途<span>GateMate</span>
           </a>
           <nav aria-label="出行模式">
@@ -171,7 +171,7 @@ function Header({
               {s.t2 ? "T2 模拟" : "模拟数据"}
             </span>
             {s.t2 && (
-              <a className="newFlight" href="/">
+              <a className="newFlight" href="/assets/flight.html">
                 换航班
               </a>
             )}
