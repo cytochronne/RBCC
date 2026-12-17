@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yuntu | From the metro to the gate</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; background:linear-gradient(145deg,#e9f1ff,#f6f8fc 52%,#edf6f9); color:#142a4d; font:16px/1.52 "Segoe UI",Arial,sans-serif; min-height:100vh; --blue:#1959df; --sub:#506582 }
+    header { background:white; border-bottom:1px solid #dbe5f3 }
+    .wrap { width:min(93%,1420px); margin:auto }
+    header .wrap, .brand, .open, .controls, .downloads, .metadata { display:flex; align-items:center; gap:12px }
+    header .wrap { justify-content:space-between; min-height:72px }
+    .brand { font-size:24px; font-weight:730; letter-spacing:-.6px }
+    .brand span { font-size:15px; color:var(--sub); font-weight:500; border-left:1px solid #dce2ea; margin-left:5px; padding-left:18px; letter-spacing:normal }
+    a { color:var(--blue); text-decoration:none; font-weight:600 }
+    a:hover { text-decoration:underline }
+    .open { font-size:15px; background:var(--blue); color:white; padding:10px 17px; border-radius:10px }
+    .open:hover { text-decoration:none; background:#144cc0 }
+    main.wrap { padding:clamp(20px,3.5vh,44px) 0 38px }
+    h1 { margin:0 0 9px; font-size:clamp(30px,3.2vw,48px); font-weight:700; letter-spacing:-.04em; line-height:1.15 }
+    .metadata { font-size:15px; color:var(--sub); flex-wrap:wrap; gap:5px 12px; margin-bottom:clamp(20px,3.2vh,36px) }
+    .metadata small { font-size:13px; color:#12685b; background:#d5f3eb; padding:3px 9px; border-radius:6px; font-weight:600 }
+    .grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(305px,26%); gap:clamp(18px,2.4vw,40px); align-items:start }
+    #player { background:#050e21; box-shadow:0 15px 38px #0722511c; overflow:hidden; border-radius:18px; color:white; display:flex; flex-direction:column; justify-content:center }
+    video { width:100%; aspect-ratio:16/9; display:block; cursor:pointer; min-height:0; object-fit:contain }
+    #player:fullscreen video { flex:1 }
+    button { cursor:pointer; border:0; background:none; font:inherit; color:inherit; padding:0 }
+    :focus-visible { outline:3px solid #4694ff; outline-offset:2px }
+    .controls { padding:7px 15px 10px; gap:10px; font-size:14px; font-variant-numeric:tabular-nums }
+    [hidden] { display:none }
+    .controls button { height:38px; width:38px; border-radius:9px; display:grid; place-items:center; flex:none }
+    .controls button[hidden] { display:none }
+    .controls button:hover { background:#284061 }
+    .controls svg { width:21px; height:21px; fill:currentColor }
+    #seek { min-width:55px; flex:1; height:5px; accent-color:#75dcca; cursor:pointer }
+    #end { color:#bdcee8 }
+    .downloads { flex-wrap:wrap; margin:19px 0; font-size:14px; gap:10px 21px; color:var(--sub) }
+    .downloads a { display:inline-flex; align-items:center; gap:5px }
+    h2 { font-size:21px; margin:0 0 15px; letter-spacing:-.02em }
+    .chapters { display:grid; gap:10px }
+    .chapters button { display:grid; grid-template-columns:auto 1fr; align-items:baseline; gap:4px 15px; padding:16px; text-align:left; border:1px solid #dce5f0; background:white; border-radius:14px }
+    .chapters button:hover { border-color:#9bbafe }
+    .chapters time { font:600 14px Consolas,monospace; color:var(--sub) }
+    .chapters b { font-size:17px; font-weight:650 }
+    .chapters span { grid-column:2; color:var(--sub); font-size:14px }
+    .chapters [aria-current] { border-color:var(--blue); box-shadow:inset 3px 0 var(--blue); background:#eef4ff }
+    .chapters [aria-current] b,.chapters [aria-current] time { color:var(--blue) }
+    aside p { margin:18px 5px; font-size:14px; color:var(--sub) }
+    details { border-top:1px solid #c9d6e6; padding:16px 0 }
+    summary { cursor:pointer; font-weight:650 }
+    #lines button { display:flex; align-items:baseline; gap:15px; text-align:left; width:100%; padding:9px 0; font-size:15px }
+    #lines button:hover { color:var(--blue) }
+    #lines time { color:var(--blue); font-variant-numeric:tabular-nums; font-weight:600 }
+    @media(min-width:1001px) and (max-height:830px) {
+      header .wrap { min-height:60px }
+      main.wrap { padding-top:16px }
+      h1 { font-size:34px }
+      .metadata { margin-bottom:16px }
+      .chapters button { padding:13px 15px }
+    }
+    @media(max-width:1000px) {
+      .grid { grid-template-columns:1fr }
+      .chapters { grid-template-columns:1fr 1fr }
+    }
+    @media(max-width:620px) {
+      header .wrap { min-height:62px }
+      .brand span,.chapters span { display:none }
+      .brand { font-size:21px; gap:8px }
+      .open { padding:9px 12px; font-size:14px }
+      .metadata { font-size:13px; gap:6px 9px }
+      .metadata span:not(.language) { display:none }
+      .metadata .language { width:100% }
+      .grid { gap:7px }
+      .controls { padding:4px; gap:5px; font-size:13px }
+      .controls button { width:32px }
+      #player { border-radius:12px }
+      .chapters { grid-template-columns:1fr; gap:7px }
+      .chapters button { padding:12px 16px }
+      .downloads { gap:9px 15px; font-size:13px }
+      .downloads span { display:none }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand">
+        <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="12" fill="#205df6"/>
+          <path d="M6 20 34 7 22 34l-4-11 10-10-13 9z" fill="white"/>
+          <path d="m8 31 7-7m-4 10 4-5" stroke="#a2daff" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        Yuntu <span>Product walkthrough</span>
+      </div>
+      <a class="open" href="/">Open trip planner <span aria-hidden="true">→</span></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>From the metro to the gate</h1>
+    <div class="metadata">
+      <small>Simulation</small> Yungang to Tokyo <span>·</span> <span class="language">English audio and subtitles</span>
+    </div>
+    <div class="grid">
+      <section aria-label="Product video">
+        <div id="player">
+          <video controls preload="auto" playsinline poster="../demo/Yuntu-EN.jpg"
+            aria-label="Yuntu airport departure walkthrough with English subtitles" src="../demo/Yuntu-EN.mp4">
+            <!-- The picture already includes English subtitles. Reuse the timed text for the transcript. -->
+            <track kind="metadata" label="English transcript" srclang="en" src="../demo/Yuntu-EN.vtt" default>
+            <a href="../demo/Yuntu-EN.mp4">Download the walkthrough</a>
+          </video>
+          <div class="controls" hidden>
+            <button id="play" aria-label="Play">
+              <svg viewBox="0 0 24 24"><path d="M5 3v18l16-9z"/></svg>
+            </button>
+            <time id="now">0:00</time>
+            <input type="range" id="seek" min="0" max="103" step="0.1" value="0" aria-label="Video position">
+            <time id="end">1:43</time>
+            <button id="mute" aria-label="Mute">
+              <svg viewBox="0 0 24 24">
+                <path d="M2 9h4l6-5v16l-6-5H2z"/>
+                <path id="waves" stroke="currentColor" fill="none" stroke-width="2" d="M15 8q4 4 0 8M18 5q7 7 0 14"/>
+              </svg>
+            </button>
+            <button id="full" aria-label="Full screen">
+              <svg viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" stroke="currentColor" fill="none" stroke-width="2.3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="downloads">
+          <span>Download</span>
+          <a href="../demo/Yuntu-EN.mp4" download>Video (MP4)</a>
+          <a href="../demo/Yuntu-EN.srt" download>Subtitles (SRT)</a>
+          <a href="../demo/Yuntu-EN.vtt" download>Subtitles (VTT)</a>
+        </div>
+        <details hidden>
+          <summary>English transcript</summary>
+          <div id="lines"></div>
+        </details>
+      </section>
+      <aside>
+        <h2>Chapters</h2>
+        <div class="chapters">
+          <button data-at="0" aria-current="true">
+            <time>0:00</time><b>Plan a trip</b>
+            <span>Ask for time to charge a phone and have lunch before boarding.</span>
+          </button>
+          <button data-at="33.867">
+            <time>0:34</time><b>Preview the route</b>
+            <span>Follow the step-free route through bag drop, security and passport control.</span>
+          </button>
+          <button data-at="59.4">
+            <time>0:59</time><b>Test a delay</b>
+            <span>See what a 20-minute train delay would mean for the gate deadline.</span>
+          </button>
+          <button data-at="70.067">
+            <time>1:10</time><b>Live guidance</b>
+            <span>Switch gates from G01 to G04 and see the rest of the trip update.</span>
+          </button>
+        </div>
+        <p>Flight MOCK123 and the airport are simulated. The walkthrough uses a real DeepSeek conversation.</p>
+      </aside>
+    </div>
+  </main>
+  <script>
+    const $ = (selector) => document.querySelector(selector);
+    const video = $("video"), player = $("#player"), seek = $("#seek");
+    const chapters = Array.from(document.querySelectorAll(".chapters button"));
+    const clock = (seconds) => Math.floor(seconds/60) + ":" + String(Math.floor(seconds%60)).padStart(2,"0");
+    const label = (button, text) => button.setAttribute("aria-label", text);
+    function toggle() {
+      if (video.paused) video.play();
+      else video.pause();
+    }
+    function showPlayback() {
+      const paused = video.paused;
+      label($("#play"), paused ? "Play" : "Pause");
+      $("#play path").setAttribute("d", paused ? "M5 3v18l16-9z" : "M5 4h5v16H5zM14 4h5v16h-5z");
+    }
+    function update() {
+      const seconds = video.currentTime;
+      $("#now").textContent = clock(seconds);
+      seek.value = seconds;
+      seek.setAttribute("aria-valuetext", clock(seconds));
+      const active = chapters.filter((button) => +button.dataset.at <= seconds).pop();
+      for (const button of chapters) {
+        if (button === active) button.setAttribute("aria-current", "true");
+        else button.removeAttribute("aria-current");
+      }
+    }
+    function jump(seconds) {
+      video.currentTime = seconds;
+      video.play();
+      if (player.getBoundingClientRect().top < 0) player.scrollIntoView({block:"center"});
+    }
+    function showDuration() {
+      seek.max = video.duration;
+      $("#end").textContent = clock(Math.round(video.duration));
+    }
+    seek.oninput = () => video.currentTime = +seek.value;
+    video.onloadedmetadata = showDuration;
+    if (video.readyState >= 1) showDuration();
+    video.ontimeupdate = update;
+    video.onpause = video.onplay = showPlayback;
+    video.onclick = $("#play").onclick = toggle;
+    $("#mute").onclick = () => video.muted = !video.muted;
+    video.onvolumechange = () => {
+      label($("#mute"), video.muted ? "Unmute" : "Mute");
+      $("#waves").setAttribute("d", video.muted ? "M15 8l7 8M15 16l7-8" : "M15 8q4 4 0 8M18 5q7 7 0 14");
+    };
+    $("#full").hidden = !document.fullscreenEnabled && !video.webkitEnterFullscreen;
+    $("#full").onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.fullscreenEnabled) player.requestFullscreen();
+      else video.webkitEnterFullscreen();
+    };
+    document.onfullscreenchange = () => label($("#full"), document.fullscreenElement ? "Exit full screen" : "Full screen");
+    for (const button of chapters) button.onclick = () => jump(+button.dataset.at);
+    const track = $("track");
+    function showTranscript() {
+      for (const cue of track.track.cues) {
+        const line = document.createElement("button");
+        const time = document.createElement("time");
+        time.textContent = clock(cue.startTime);
+        line.append(time, cue.text);
+        line.onclick = () => jump(cue.startTime);
+        $("#lines").append(line);
+      }
+      $("details").hidden = false;
+    }
+    if (track.readyState === 2) showTranscript();
+    else track.onload = showTranscript;
+    video.controls = false;
+    $(".controls").hidden = false;
+  </script>
+</body>
+</html>

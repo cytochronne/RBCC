@@ -5,7 +5,7 @@ if not exist ".venv\Scripts\python.exe" (
   python -m venv .venv
   if errorlevel 1 goto failed
 )
-".venv\Scripts\python.exe" -c "import fastapi, uvicorn, httpx, pydantic, dotenv, rapidocr_onnxruntime, PIL; assert pydantic.VERSION.startswith('2.')" >nul 2>&1
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, httpx, pydantic; assert pydantic.VERSION.startswith('2.')" >nul 2>&1
 if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt
   if errorlevel 1 goto failed

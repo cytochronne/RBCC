@@ -1,12 +1,10 @@
 """Full product API integration tests, isolated from personal sessions."""
 
-import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-import httpx
 from fastapi.testclient import TestClient
 from backend import main
 from backend.airport import seconds
@@ -19,13 +17,7 @@ class Journey(unittest.TestCase):
         db = patch.object(main, "DB", Path(temp.name) / "demo.sqlite")
         db.start()
         self.addCleanup(db.stop)
-        local = patch("backend.providers.LOCAL", {})
-        local.start()
-        self.addCleanup(local.stop)
-        env = patch.dict(os.environ, {
-            "RBCC_LLM_URL": "", "RBCC_AI_PROVIDER": "", "OPENAI_API_KEY": "",
-            "OPENAI_MODEL": "", "RBCC_OFFLINE": "0",
-        })
+        env = patch.dict(os.environ, {"RBCC_LLM_URL": "", "RBCC_AGENT_ENABLED": "1"})
         env.start()
         self.addCleanup(env.stop)
         self.client = TestClient(main.app)
@@ -43,6 +35,11 @@ class Journey(unittest.TestCase):
             self.state = res.json()
         return self.state
 
+    def event(self, task, kind):
+        return next(
+            e for e in self.state["plan"]["events"] if e["task"] == task and e["kind"] == kind
+        )
+
     def test_preview_reversible(self):
         original = self.state["plan"]
         self.command("preview")
@@ -50,71 +47,151 @@ class Journey(unittest.TestCase):
         self.assertFalse(self.state["boarded"])
         self.assertEqual(self.state["done"], [])
         self.command("advance", at=seconds("12:33"))
-        self.command("chat", text="如果我晚到20分钟呢")
+        self.command("delay", minutes=70)
         self.assertEqual(self.state["status"], "late")
         self.command("accept", 422)
         self.command("plan")
         self.assertEqual(self.state["plan"], original)
         self.command("live")
-        self.assertEqual(self.state["now"], seconds("12:20"))
+        self.assertEqual(self.state["now"], seconds(self.state["profile"]["start"]))
         self.assertEqual(self.state["done"], [])
 
+    def switch_gate(self):
+        self.command(
+            "profile",
+            activities=[
+                dict(
+                    type="charge",
+                    id="stop",
+                    duration_min=46,
+                    min_duration_min=5,
+                    after=["security"],
+                )
+            ],
+        )
+        before = self.state["plan"]["activities"][0]["duration_s"]
+        s = self.command("gate", gate="G02")
+        self.assertEqual(s["gate"], "G02")
+        self.assertEqual(s["done"], [])
+        self.assertEqual(s["plan"]["activities"][0]["duration_s"], before)
+        self.assertLess(s["proposal"]["activities"][0]["duration_s"], before)
+        return s
+
     def test_gate_switch_and_reminder(self):
-        s = self.command("gate")
-        self.assertEqual((s["gate"], s["now"]), ("G04", seconds("13:03")))
-        self.assertEqual(s["done"], ["bag", "security", "buy"])
-        self.assertEqual(s["plan"]["margins_s"]["scan"], 240)
-        self.assertEqual(s["proposal"]["coffee_s"], 540)
-        self.assertEqual(s["proposal"]["leave_by"], "13:09")
+        s = self.switch_gate()
         self.command("gate", 422)
         self.command("next", 422)
-        self.command("chat", text="同意")
+        self.command("accept")
         self.assertEqual(self.state["plan"]["plan_version"], s["proposal"]["plan_version"])
-        self.assertEqual(self.state["plan"]["steps"][-2]["arrival"], seconds("13:27"))
-        self.command("advance", at=seconds("13:40"))
-        self.assertTrue(self.state["reminder"])
-        self.assertEqual(self.state["now"], seconds("13:09"))
+        end = self.event("stop", "stay")["end"]
+        self.command("advance", at=seconds("14:00"))
+        self.assertEqual(self.state["now"], end)
+        self.assertEqual(self.state["reminded"], ["stop"])
+        self.assertIn("Charging", self.state["messages"][-1]["text"])
         self.command("next")
         self.assertFalse(self.state["boarded"])
-        self.assertEqual(self.state["now"], seconds("13:30"))
         self.command("next")
         self.assertEqual(self.state["status"], "boarded")
-        self.assertEqual(self.state["now"], seconds("13:33"))
         self.assertEqual(self.client.get(self.path).json(), self.state)
 
     def test_decline_retains_gate(self):
-        self.command("gate")
+        old = self.switch_gate()
         s = self.command("decline")
-        self.assertEqual(s["gate"], "G04")
-        self.assertEqual(s["plan"]["times"]["sit"], "13:15")
+        self.assertEqual(s["gate"], "G02")
+        self.assertEqual(s["plan"], old["plan"])
         self.assertEqual(s["status"], "tight")
+
+    def test_incremental_preview_and_partial_stay(self):
+        self.command(
+            "whatif",
+            upsert_activities=[dict(id="plug", type="charge", duration_min=15, after=["security"])],
+        )
+        self.command(
+            "whatif",
+            upsert_activities=[dict(id="second", type="wc", duration_min=3, after=["plug"])],
+        )
+        self.assertEqual(len(self.state["preview"]["activities"]), 2)
+        self.assertEqual(self.state["profile"]["activities"], [])
+        self.command("accept")
+        self.command("live")
+        stay = self.event("plug", "stay")
+        self.command("advance", at=stay["start"] + 120)
+        self.command("profile", 422, remove_activities=["plug"])
+        self.command("gate", gate="G04")
+        self.assertEqual(self.state["plan"]["activities"][0]["duration_s"], 900)
+        self.assertEqual(
+            sum(
+                e["duration_s"]
+                for e in self.state["plan"]["events"]
+                if e["task"] == "plug" and e["kind"] == "stay"
+            ),
+            900,
+        )
         self.command("next")
-        self.assertEqual(self.state["now"], seconds("13:15"))
+        self.assertEqual(self.state["now"], stay["end"])
+        self.command("next")
+        self.assertEqual(self.state["reminded"], ["plug", "second"])
+        self.command("profile", 422, upsert_activities=[dict(id="plug", duration_min=22)])
 
     def test_queue_update(self):
         self.command("live")
-        s = self.command("advance", at=seconds("12:30"))
-        self.assertEqual(s["active"]["remaining_s"], 360)
+        queue = self.event("bag", "queue")
+        expected = self.state["plan"]["times"]["bag"]
+        s = self.command("advance", at=queue["start"] + 30)
+        self.assertEqual(s["active"]["remaining_s"], queue["duration_s"] - 30)
         self.command("profile", speed=1.0)
-        self.assertEqual(self.state["plan"]["times"]["bag"], "12:40")
-        s = self.command("chat", text="还要等 5 分钟")
+        self.assertEqual(self.state["plan"]["times"]["bag"], expected)
+        s = self.command("observe", minutes=5)
         self.assertEqual(s["active"]["remaining_s"], 300)
-        self.assertEqual(s["plan"]["times"]["bag"], "12:39")
+        self.assertEqual(self.event("bag", "service")["start"], s["now"] + 300)
         self.assertEqual(s["done"], [])
         self.command("next")
         self.assertEqual(self.state["done"], ["bag"])
-        self.command("advance", 422, at=seconds("12:00"))
+        self.command("advance", 422, at=queue["start"])
 
-    def test_disruption(self):
-        self.command("profile", scenario="DISRUPTION")
+    def test_airport_notice_shared_but_other_flight_gate_ignored(self):
+        self.command("profile", scenario="DISRUPTION", flight="FL006")
         self.command("live")
+        self.command("advance", at=seconds("13:15"))
         s = self.command("advance", at=seconds("13:15"))
         self.assertEqual(s["now"], seconds("12:45"))
-        self.assertEqual(s["gate"], "G01")
-        self.assertIn("电梯", s["messages"][-1]["text"])
+        self.assertEqual(s["gate"], "G02")
+        self.assertIn("lift", s["messages"][-1]["text"])
         s = self.command("advance", at=seconds("13:15"))
+        self.assertEqual(s["gate"], "G02")
+        self.assertEqual(s["now"], seconds("13:15"))
+        self.assertIsNone(s["proposal"])
+
+    def test_matching_flight_gate_notice(self):
+        self.command("profile", scenario="DISRUPTION", flight="FL001", start="11:45")
+        self.command("live")
+        for at in ("12:10", "12:45", "13:03"):
+            s = self.command("advance", at=seconds("13:15"))
+            self.assertEqual(s["now"], seconds(at))
         self.assertEqual(s["gate"], "G04")
-        self.assertEqual(s["proposal"]["times"]["sit"], "13:09")
+        self.assertEqual(s["plan"]["steps"][-2]["dst"], "G04")
+
+    def test_actual_confirmation_checks_current_service(self):
+        self.command("live")
+        s = self.command("confirm", task="security")
+        self.assertEqual((s["now"], s["done"]), (seconds(self.state["profile"]["start"]), []))
+        self.assertIn("verify", s["messages"][-1]["text"])
+        t = self.event("bag", "service")["start"] + 60
+        self.command("advance", at=t)
+        self.command("confirm", 422, task="bag", at=t + 60)
+        s = self.command("confirm", task="bag")
+        self.assertEqual((s["now"], s["done"]), (t, ["bag"]))
+        self.assertEqual(seconds(s["plan"]["times"]["bag"]), t)
+
+    def test_late_cannot_auto_board(self):
+        self.command("live")
+        self.command("advance", at=self.event("bag", "queue")["start"] + 60)
+        s = self.command("observe", minutes=90)
+        self.assertEqual(s["status"], "late")
+        self.command("next", 422)
+        self.command("advance", 422, at=seconds("14:00"))
+        self.assertEqual(self.client.get(self.path).json(), s)
+        self.assertEqual(self.command("observe", minutes=2)["status"], "ok")
 
     def test_blockage_and_recovery(self):
         self.command("live")
@@ -126,112 +203,67 @@ class Journey(unittest.TestCase):
         self.command("closure", station="E2")
         self.assertEqual(self.state["status"], "ok")
 
+    def test_skipped_stop_does_not_block_later_replanning(self):
+        self.command(
+            "profile",
+            activities=[
+                dict(
+                    id="skip",
+                    facility_id="CH02",
+                    duration_min=5,
+                    required=False,
+                    before=["security"],
+                )
+            ],
+        )
+        self.command("live")
+        self.command("next")
+        self.command("next")
+        self.assertIn("security", self.state["done"])
+        s = self.command("gate", gate="G04")
+        self.assertEqual(s["status"], "ok")
+        self.assertEqual(s["plan"]["excluded_activities"], [dict(id="skip", reason="PAST_STAGE")])
+
+    def test_gate_announcement_before_start(self):
+        s = self.command("profile", flight="FL001", scenario="DISRUPTION", start="13:04", bag=False)
+        self.assertEqual(s["gate"], "G04")
+        self.assertEqual(s["flight"]["gate"], s["gate"])
+        self.assertEqual(s["plan"]["steps"][-2]["dst"], s["gate"])
+
     def test_input_and_version(self):
         self.command("profile", 422, speed=0)
         self.command("profile", 422, flight="bogus")
-        self.command("chat", text="我不需要托运")
+        self.command("profile", bag=False)
         self.assertFalse(self.state["profile"]["bag"])
         self.assertNotIn("bag", self.state["plan"]["times"])
         stale = self.client.post(self.path + "/commands", json=dict(revision=0, action="reset"))
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(self.client.get(self.path).json(), self.state)
 
-    def test_query_and_fallback(self):
-        self.command("chat", text="托运要准备什么")
-        self.assertIn("证件", self.state["messages"][-1]["text"])
-        self.command("chat", text="晚到")
-        self.assertIn("几分钟", self.state["messages"][-1]["text"])
-        settings = {
-            "RBCC_LLM_URL": "https://example.invalid",
-            "RBCC_LLM_KEY": "fake",
-            "RBCC_LLM_MODEL": "demo",
-        }
-        with patch.dict(os.environ, settings), patch(
-            "backend.agent.httpx.post", side_effect=httpx.ReadTimeout("test")
-        ):
-            s = self.command("chat", text="比较安检")
-            self.assertEqual(s["agent"], "fallback")
-            self.assertIn("6 分钟", s["messages"][-1]["text"])
-
-    def test_deepseek_uses_backend_key_and_checks_hypotheticals(self):
-        settings = {
-            "DEEPSEEK_API_KEY": "test-credential",
-            "RBCC_LLM_URL": "https://example.invalid",
-            "RBCC_LLM_KEY": "",
-            "RBCC_OFFLINE": "0",
-        }
-        tool = {"function": {"name": "profile", "arguments": json.dumps({"coffee": 5})}}
-        reply = {"choices": [{"message": {"tool_calls": [tool]}}]}
-        with patch.dict(os.environ, settings), patch("backend.agent.httpx.post") as post:
-            post.return_value.raise_for_status.return_value.json.return_value = reply
-            s = self.command("chat", text="如果只休息五分钟呢？")
-            self.assertEqual(post.call_args.args[0], "https://api.deepseek.com/chat/completions")
-            self.assertEqual(s["provider"], "DeepSeek")
-            self.assertEqual(s["tool"], "whatif")
-            self.assertEqual(s["profile"]["coffee"], 15)
-            self.assertEqual(s["preview"]["coffee"], 5)
-            self.assertNotIn("test-credential", json.dumps(s))
-
-    def test_model_cannot_apply_arbitrary_commands(self):
-        settings = {
-            "RBCC_LLM_URL": "https://example.invalid",
-            "RBCC_LLM_KEY": "fake",
-            "RBCC_LLM_MODEL": "demo",
-            "RBCC_OFFLINE": "0",
-        }
-        tool = {"function": {"name": "reset", "arguments": "{}"}}
-        with patch.dict(os.environ, settings), patch("backend.agent.httpx.post") as post:
-            post.return_value.raise_for_status.return_value.json.return_value = {
-                "choices": [{"message": {"tool_calls": [tool]}}]
-            }
-            s = self.command("chat", text="比较安检")
-            self.assertEqual(s["agent"], "fallback")
-            self.assertEqual(s["tool"], "compare")
-            with patch.dict(os.environ, {"RBCC_OFFLINE": "1"}):
-                s = self.command("chat", text="比较安检")
-                self.assertIsNone(s["provider"])
-                self.assertEqual(s["agent"], "local")
-                self.assertEqual(post.call_count, 1)
-
-    def test_openai_tool_uses_only_the_official_backend_endpoint(self):
-        tool = {"function": {"name": "profile", "arguments": json.dumps({"bag": False})}}
-        reply = {"choices": [{"message": {"tool_calls": [tool]}}]}
-        settings = {
-            "RBCC_AI_PROVIDER": "openai", "OPENAI_API_KEY": "test-only-key",
-            "RBCC_LLM_URL": "https://example.invalid", "RBCC_LLM_KEY": "unrelated",
-            "RBCC_LLM_MODEL": "demo",
-        }
-        with patch.dict(os.environ, settings), patch("backend.agent.httpx.post") as post:
-            post.return_value.raise_for_status.return_value.json.return_value = reply
-            s = self.command("chat", text="帮我去掉托运")
-            self.assertEqual(post.call_args.args[0], "https://api.openai.com/v1/chat/completions")
-            self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-only-key")
-            body = post.call_args.kwargs["json"]
-            self.assertEqual(body["model"], "gpt-4.1-mini")
-            self.assertFalse(body["parallel_tool_calls"])
-            self.assertNotIn("thinking", body)
-            self.assertEqual(s["provider"], "OpenAI")
-            self.assertEqual(s["agent"], "model")
-            self.assertFalse(s["profile"]["bag"])
-            self.assertNotIn("test-only-key", json.dumps(s))
-            with patch.dict(os.environ, {"RBCC_OFFLINE": "1"}):
-                self.assertIsNone(self.command("chat", text="比较安检")["provider"])
-                self.assertEqual(post.call_count, 1)
-
-    def test_backend_file_and_openai_unavailable(self):
-        local = {"OPENAI_API_KEY": "file-only-key", "OPENAI_MODEL": "selected-model"}
-        with patch("backend.providers.LOCAL", local), patch(
-            "backend.agent.httpx.post", side_effect=httpx.ReadTimeout("timeout")
-        ) as post:
-            os.environ.pop("OPENAI_API_KEY")
-            s = self.command("chat", text="比较安检")
-            self.assertEqual(post.call_args.kwargs["json"]["model"], "selected-model")
-            self.assertEqual(s["provider"], "OpenAI")
-            self.assertEqual(s["agent"], "fallback")
-            self.assertIn("6 分钟", s["messages"][-1]["text"])
-            self.assertNotIn("file-only-key", json.dumps(s))
+    def test_chat_needs_model_but_buttons_do_not(self):
+        self.command("chat", 503, text="我不需要托运")
+        self.assertEqual(self.client.get(self.path).json(), self.state)
+        self.assertFalse(self.command("profile", bag=False)["profile"]["bag"])
 
     def test_map_and_page(self):
         for path in ("/", "/base-map.js", "/assets/main.js", "/assets/main.css"):
             self.assertEqual(self.client.get(path).status_code, 200)
-        self.assertIn("M1", self.client.get("/api/map").json()["nodes"])
+        self.assertIn('lang="en"', self.client.get("/").text)
+        airport = self.client.get("/api/map")
+        self.assertIn("M1", airport.json()["nodes"])
+        self.assertNotRegex(airport.text, r"[\u4e00-\u9fff]")
+        self.assertEqual(self.state["flight"]["destination"], "Tokyo")
+        self.assertEqual(self.state["plan"]["steps"][0]["label"], "Bag drop")
+
+    def test_english_walkthrough(self):
+        page = self.client.get("/demo")
+        self.assertIn('lang="en"', page.text)
+        self.assertIn('srclang="en"', page.text)
+        for ext in ("jpg", "vtt", "srt", "mp4"):
+            media = f"/demo/Yuntu-EN.{ext}"
+            self.assertIn(media, page.text)
+            response = self.client.get(media, headers={"Range": "bytes=0-127"})
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(len(response.content), 128)
+        self.assertEqual(response.headers["content-type"], "video/mp4")
+        self.assertIn(b"ftyp", response.content)

@@ -1,26 +1,70 @@
 """Optional end-to-end check against a running local demo with Playwright Chromium."""
 
 import os
-from pathlib import Path
+import re
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import sync_playwright, expect
+
+
+def check_reply_layout(page):
+    """Render deterministic saved messages, independent of the model's wording."""
+    messages = [
+        {"role": "assistant", "text": "Yes."},
+        {
+            "role": "assistant",
+            "text": "**Keep the original plan.**\n" + "Extra details about the saved route. " * 12,
+        },
+        {
+            "role": "assistant",
+            "text": "Here is the result. "
+            + "Additional context. " * 14
+            + "\n## Evidence\n- Original",
+        },
+        {"role": "user", "text": "Show the **timing** and evidence"},
+        {
+            "role": "assistant",
+            "text": "**You have time.** Leave by 13:17.\n\n"
+            "## Schedule\n- Gate scan at **13:28**.\n- Gate closes at 13:40.\n\n"
+            "## Alternative\n- Go straight to the gate.",
+        },
+    ]
+
+    def saved_messages(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "messages": messages})
+
+    page.route("**/api/journeys/*", saved_messages)
+    page.reload()
+    replies = page.locator(".bubble.assistant")
+    expect(replies).to_have_count(4)
+    expect(replies.first.locator("details")).to_have_count(0)
+    expect(replies.nth(1).locator("strong")).to_have_text("Keep the original plan.")
+    expect(replies.nth(1).locator("summary")).to_have_text("View details")
+    expect(replies.nth(2).locator(".replyLead")).to_have_text("Here is the result.")
+    expect(replies.nth(2).locator("summary")).to_have_text(["More information", "Evidence"])
+    expect(page.locator(".bubble.user")).to_have_text(messages[-2]["text"])
+    latest = replies.last
+    expect(latest.locator(".replyLead strong")).to_have_text("You have time.")
+    expect(latest.locator("summary")).to_have_text(["Schedule", "Alternative"])
+    expect(latest.locator("details[open]")).to_have_count(0)
+    latest.locator("summary").first.press("Enter")
+    expect(latest.locator("li strong")).to_be_visible()
+    expect(latest.locator("li strong")).to_have_text("13:28")
+    expect(latest.locator("details[open]")).to_have_count(1)
+    latest.locator("summary").last.click()
+    expect(latest.locator("details[open]")).to_have_count(2)
+    latest.locator("summary").first.click()
+    expect(latest.locator("li strong")).to_be_hidden()
+    expect(latest.locator("li").last).to_be_visible()
+    assert latest.evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.unroute("**/api/journeys/*", saved_messages)
 
 
 def run(page):
+    page.set_default_timeout(5500)
     errors = []
-    page.set_default_timeout(8000)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    url = "http://127.0.0.1:8766/"
-    external = []
-    page.on(
-        "request",
-        lambda r: (
-            external.append(r.url)
-            if r.url.startswith("http") and not r.url.startswith(url)
-            else None
-        ),
-    )
-    page.goto(url + "assets/flight.html")
+    page.goto(os.getenv("RBCC_TEST_URL", "http://127.0.0.1:8766/"))
 
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()
@@ -28,135 +72,91 @@ def run(page):
     def contains(selector, text):
         expect(page.locator(selector)).to_contain_text(text)
 
-    expect(page.locator("iframe")).to_have_count(0)
-    page.get_by_placeholder("例如 CZ3531").fill("bad")
-    click("下一步")
-    contains('[role="alert"]', "完整航班号")
-    page.get_by_placeholder("例如 CZ3531").fill("mu-4567")
-    click("下一步")
-    contains(".reviewInfo", "模拟值")
-    page.get_by_role("combobox", name="航站楼").select_option("T1")
-    click("确认并规划路线")
-    contains('[role="alert"]', "仅支持 T2")
-    page.get_by_role("combobox", name="航站楼").select_option("T2")
-    page.get_by_label("模拟登机口").select_option("A152")
-    page.get_by_label("目的地三字码").fill("HND")
-    click("确认并规划路线")
-    contains(".flight", "MU4567")
-    contains(".ticket", "A152")
-    contains(".track", "出境检查")
-    page.get_by_role("link", name="换航班").click()
-    page.set_viewport_size({"width": 390, "height": 844})
-    expect(page.get_by_role("button", name="下一步")).to_be_in_viewport()
-    click("识别机票")
-    sample = Path(__file__).resolve().parents[1] / "demo" / "sample-ticket.png"
-    with page.expect_response("**/api/tickets/recognize", timeout=45000) as response:
-        page.locator("input[type=file]").set_input_files(sample)
-    assert response.value.headers["cache-control"] == "no-store"
-    expect(page.get_by_label("出发日期")).to_have_value("2026-12-17")
-    expect(page.get_by_label("目的地三字码")).to_have_value("SHA")
-    expect(page.get_by_label("起飞时间")).to_have_value("14:00")
-    expect(page.get_by_label("模拟登机口")).to_have_value("B211")
-    expect(page.get_by_role("combobox", name="航站楼")).to_have_value("T2")
-    expect(page.get_by_placeholder("例如 CZ3531")).to_have_value("CZ3531")
-    page.get_by_label("起飞时间").fill("15:25")
-    with page.expect_request("**/api/journeys") as create:
-        click("确认并规划路线")
-    assert create.value.post_data_json == {"gate": "B211", "departure": "15:25"}
-    contains(".ticket", "B211")
-    contains(".ticket", "15:25")
-    assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
-    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
-    click("B1")
-    for level in ["1F", "3F", "2F"]:
-        contains(".transferHint", level)
-        page.locator(".transferHint").click()
-        expect(page.locator(".levels .selected")).to_have_text(level)
-    click("查找设施")
-    page.get_by_label("搜索设施").fill("轮椅")
-    page.locator(".results button").filter(has_text="ASST02").click()
-    contains(".mapHead", "出发大厅")
-    contains(".details", "轮椅服务")
-    click("关闭详情")
-    page.set_viewport_size({"width": 1366, "height": 768})
-    click("模拟换口")
-    contains(".ticket", "B221")
-    contains(".flight", "CZ3531")
-    click("重置")
-    contains(".ticket", "B211")
-    page.reload()
-    expect(page.get_by_placeholder("例如 CZ3531")).to_have_value("")
-    assert not external, external
-    print("T2 entry, OCR, corrections, floor transfers and gate change passed")
-    page.get_by_role("link", name="原版调试").click()
-    contains(".summary", "13:28")
-    click("L1")
-    click("行李托运 B01-B03")
-    contains(".details", "12:26")
-    click("关闭详情")
-    click("调整行程")
-    page.get_by_label("需要托运行李").uncheck()
-    click("更新计划")
-    expect(page.locator(".track")).not_to_contain_text("行李托运")
-    click("重置")
-    contains(".track", "行李托运")
-    click("开始预演")
-    page.get_by_label("速度", exact=True).select_option("600")
-    expect(page.locator(".playback")).to_contain_text("预演结束", timeout=18000)
-    click("晚到 20 分钟")
-    contains(".notice", "托运超时")
-    contains(".ticket", "-10")
-    click("返回原计划")
-    contains(".ticket", "+12")
-    click("现场引导")
-    contains(".playback", "12:20:00")
-    click("模拟换口")
-    contains(".proposal", "13:09")
+    def ask(text):
+        count = page.locator(".bubble.assistant").count()
+        page.get_by_label("Ask Yuntu").fill(text)
+        click("Send")
+        expect(page.locator(".bubble.assistant")).to_have_count(count + 1, timeout=35000)
+
+    contains(".summary", "pass to be scanned")
+    contains(".ticket", "MOCK123")
+    for floor in ("B1", "L1", "L2"):
+        click(floor)
+        assert not re.search(r"[\u4e00-\u9fff]", page.locator("body").text_content())
+    connected = "Offline" not in page.locator(".agentHead").inner_text()
+    if connected:
+        ask("Preview a 15-minute charging stop after security and before boarding.")
+        contains(".track", "Charging")
+        click("Back to plan")
+    else:
+        page.get_by_label("Ask Yuntu").fill("I have no checked luggage.")
+        click("Send")
+        contains(".toast", "Chat needs a model connection")
+        expect(page.locator(".bubble.assistant")).to_have_count(0)
+    click("Edit trip")
+    page.get_by_role("combobox", name="Flight").select_option("FL006")
+    page.get_by_label("Checking a bag").uncheck()
+    click("+ Add stop")
+    page.get_by_role("combobox", name="Location").select_option("CH02")
+    page.get_by_label("Stay (min)", exact=True).fill("15")
+    page.locator(".activity summary").click()
+    page.get_by_role("combobox", name="After").select_option("security")
+    click("Update plan")
+    contains(".ticket", "HC612")
+    contains(".track", "Charging")
+    expect(page.locator(".track")).not_to_contain_text("Bag drop")
+    contains(".tip", "15 min stay")
+    click("Charging CH02")
+    contains(".details", "Stay 15 min")
+    click("Close details")
+    click("Start preview")
+    page.get_by_label("Speed", exact=True).select_option("600")
+    expect(page.locator(".playback")).to_contain_text("Preview complete", timeout=24000)
+    click("20 min late")
+    click("Back to plan")
+    contains(".track", "Charging")
+    click("Live guidance")
+    page.get_by_label("Change gate").select_option("G04")
     contains(".ticket", "G04")
-    click("采纳建议")
-    contains(".track", "13:30")
     page.reload()
-    contains(".track", "13:33")
-    click("播放")
-    contains(".feed", "现在是 13:09")
-    click("下一站")
-    contains(".playback", "13:30:00")
-    click("下一站")
-    contains(".notice", "已完成登机")
-    click("重置")
-    contains(".ticket", "G01")
+    contains(".ticket", "G04")
+    click("Next stop")
+    expect(page.locator(".track .past")).to_have_count(2)
+    click("Next stop")
+    contains(".feed", "Leave Charging now")
+    click("Next stop")
+    expect(page.locator(".track .past")).to_have_count(4)
+    click("Next stop")
+    contains(".notice", "You're on board")
+    click("Reset")
+    contains(".ticket", "MOCK123")
+    contains(".track", "Bag drop")
+    check_reply_layout(page)
     page.set_viewport_size({"width": 390, "height": 844})
+    check_reply_layout(page)
     assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
-    expect(page.locator(".playback .primary")).to_be_in_viewport()
-    click("查找设施")
-    click("母婴室")
-    page.locator(".results button").filter(has_text="WC04").click()
-    contains(".details", "母婴室")
-    click("关闭详情")
-    page.locator(".track button").filter(has_text="行李托运").click()
-    contains(".mapHead", "出发大厅")
-    contains(".details", "12:26")
-    click("关闭详情")
-    click("现场引导")
-    contains(".currentTask", "行李托运")
-    playback = page.locator(".playback").bounding_box()
-    assert playback["y"] + playback["height"] <= page.locator("nav").bounding_box()["y"]
-    click("云途助手")
-    expect(page.locator(".guidance")).to_be_visible()
-    click("模拟换口")
-    contains(".proposal", "13:09")
-    click("采纳建议")
-    contains(".currentTask", "G04")
-    expect(page.locator(".guidance")).to_be_hidden()
-    click("重置")
-    expect(page.locator(".sky")).to_be_visible()
+    page.get_by_role("link", name="Watch demo").click()
+    page.wait_for_function("document.querySelector('video').readyState >= 1")
+    expect(page.locator("#lines button")).to_have_count(23)
+    assert page.locator("video").evaluate("v => v.videoWidth === 1920 && v.duration > 100")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    page.get_by_text("Test a delay").click()
+    page.wait_for_function("document.querySelector('video').currentTime > 59.5")
+    page.get_by_role("button", name="Pause", exact=True).click()
+    expect(page.locator("[aria-current] b")).to_have_text("Test a delay")
+    page.locator("summary").click()
+    page.locator("#lines button").last.click()
+    page.wait_for_function("document.querySelector('video').currentTime > 97")
+    expect(page.locator("[aria-current] b")).to_have_text("Live guidance")
+    page.get_by_role("link", name="Open trip planner").click()
+    contains(".ticket", "MOCK123")
     assert not errors, errors
     print("Browser smoke passed")
 
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        browser = pw.chromium.launch()
         try:
             run(browser.new_page(viewport={"width": 1366, "height": 768}))
         finally:

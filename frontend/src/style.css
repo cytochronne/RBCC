@@ -1,23 +1,16 @@
 :root {
   font:
-    14px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    "PingFang SC",
+    14px/1.55 "Segoe UI",
     "Microsoft YaHei UI",
+    "PingFang SC",
     sans-serif;
-  color: #132444;
-  background: #f2f5fb;
-  --blue: #215bf5;
-  --sub: #60708e;
-  --border: #e1e7f2;
+  color: #192e4c;
+  background: #f3f6fb;
+  --blue: #215ff2;
+  --sub: #637590;
+  --border: #dee6f0;
   --space: 18px;
-  --header: 70px;
-  --ticket: clamp(135px, 10.4vw, 160px);
-  --nav: calc(66px + env(safe-area-inset-bottom));
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
 }
 * {
   box-sizing: border-box;
@@ -147,227 +140,179 @@ small {
 .green {
   color: #008965;
 }
-.mobileOnly {
-  display: none;
-}
 .wrap {
   margin: auto;
-  width: min(94%, 1440px);
+  width: min(95%, 1560px);
 }
 header {
   background: white;
-  box-shadow: 0 1px 0 #152d5510;
+  border-bottom: 1px solid var(--border);
   margin-bottom: var(--space);
 }
 header .wrap {
-  height: var(--header);
+  height: 68px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
 }
 .brand {
   font-size: 22px;
-  font-weight: 800;
-  gap: 9px;
+  letter-spacing: 1px;
+  font-weight: 750;
 }
 .logo {
   width: 36px;
   height: 36px;
 }
 .brand span {
-  color: var(--blue);
-  font-size: 19px;
-  font-weight: 750;
-  letter-spacing: -0.6px;
+  letter-spacing: 0;
+  font-size: 14px;
+  color: #64748d;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+  margin-left: 6px;
+  font-weight: 500;
 }
 nav {
-  gap: 4px;
-  padding: 4px;
-  background: #f2f5fa;
-  border-radius: 15px;
+  gap: 28px;
+  height: 100%;
 }
 nav button {
+  border-radius: 0;
+  height: 100%;
+  font-size: 15px;
   position: relative;
-  border-radius: 12px;
-  padding: 9px 20px;
-  color: #566685;
 }
-nav button[aria-pressed="true"] {
+.chosen {
   color: var(--blue);
-  background: white;
-  box-shadow: 0 2px 6px #273e7218;
-  font-weight: 700;
+}
+.chosen:after {
+  content: "";
+  height: 3px;
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  background: var(--blue);
+  border-radius: 4px 4px 0 0;
 }
 .controls {
   justify-self: end;
-  gap: 14px;
+  gap: 18px;
 }
-.edit {
+.watch {
   color: var(--blue);
-  border-color: #d8e5ff;
-  border-radius: 12px;
-  padding: 9px 15px;
-  background: #f2f6ff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.watch:hover {
+  text-decoration: underline;
+}
+@media (max-width: 1150px) {
+  .controls .sim {
+    display: none;
+  }
 }
 .sim {
-  color: var(--sub);
+  color: #536987;
   font-size: 13px;
 }
 .sim i {
-  background: #0db68b;
+  background: #16ae89;
   border-radius: 50%;
   width: 7px;
   height: 7px;
-  box-shadow: 0 0 0 4px #ddf9f1;
-}
-.reset {
-  height: 38px;
-  width: 38px;
-  border-radius: 50%;
+  box-shadow: 0 0 0 4px #e4f9f4;
 }
 .section {
-  border: 1px solid #e6ebf4;
-  border-radius: 22px;
+  border: 1px solid var(--border);
+  border-radius: 17px;
   background: white;
-  box-shadow: 0 5px 18px #112e6005;
+  box-shadow: 0 3px 10px #32497006;
   min-width: 0;
 }
 .ticket {
-  position: relative;
-  display: grid;
-  grid-template-columns: 55% 45%;
-  height: var(--ticket);
-  border: 0;
-  overflow: hidden;
+  padding: 18px 2%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: var(--space);
 }
-.sky {
-  color: white;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  padding-left: clamp(24px, 2.7vw, 42px);
-  background: linear-gradient(112deg, #164ce3 2%, #256afa 40%, #60b4fe 82%, #acdfff);
-}
-.sky:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: url("./flight.svg") no-repeat right center / auto 104%;
-  mask-image: linear-gradient(to right, transparent 37%, black 57%);
-  pointer-events: none;
-}
-.flight,
-.cities {
-  position: relative;
-  z-index: 1;
-}
 .flight {
-  font-size: 13px;
-  color: #e3efff;
-  gap: 7px;
+  gap: 13px;
 }
-.flight strong {
-  font-size: 16px;
-  letter-spacing: 0.3px;
-  color: white;
-  margin-right: 10px;
+.flight i,
+.agentHead i,
+.track i {
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+}
+.flight i {
+  width: 48px;
+  height: 48px;
+  background: #eaf1ff;
+  color: var(--blue);
 }
 .flight svg {
-  width: 16px;
-  height: 16px;
+  width: 27px;
+  height: 27px;
 }
-.flight svg:first-child {
-  width: 19px;
-  height: 19px;
+.flight strong {
+  font-size: 21px;
+  line-height: 1.3;
 }
 .cities {
   gap: 16px;
-  font-size: clamp(34px, 2.8vw, 42px);
-  line-height: 1.05;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  margin-top: 12px;
+  border-right: 1px dashed #cbd6e5;
+  padding-right: 5%;
+  font-size: 18px;
+  font-weight: 650;
 }
 .cities small {
   font-weight: 500;
-  color: white;
-  font-size: 14px;
-  margin-top: 6px;
-  letter-spacing: 0.4px;
 }
 .air {
-  width: clamp(40px, 4.5vw, 72px);
+  width: clamp(50px, 7vw, 125px);
   height: 1px;
-  border-bottom: 1px dashed #c7dcffba;
+  border-bottom: 1px dashed #91afe3;
   display: grid;
   place-items: center;
-  margin-bottom: 21px;
 }
 .air svg {
   transform: translateY(-50%) rotate(45deg);
-  fill: #fff;
-  color: #fff;
-  width: 18px;
-  height: 18px;
-}
-.stub {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: center;
-  margin-left: 14px;
-  padding: 0 10px;
-  border-left: 2px dashed #dce4f1;
-}
-.stub:before,
-.stub:after {
-  content: "";
-  position: absolute;
-  left: -10px;
-  background: #f2f5fb;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-}
-.stub:before {
-  top: -9px;
-}
-.stub:after {
-  bottom: -9px;
-}
-.stat {
-  text-align: center;
-}
-.stat + .stat {
-  border-left: 1px solid #ebf0f6;
-}
-.stat small {
-  font-size: 14px;
-  margin-bottom: 7px;
+  background: white;
+  fill: #5589f5;
+  color: #5589f5;
+  width: 20px;
+  height: 20px;
 }
 .stat b {
-  font-size: clamp(23px, 2vw, 30px);
-  letter-spacing: -0.5px;
-  line-height: 1.15;
+  font-size: 22px;
+  line-height: 1.4;
 }
 .stat em {
-  font-size: 13px;
-  font-weight: 600;
-  font-style: normal;
+  font:
+    600 13px "Microsoft YaHei UI",
+    sans-serif;
+}
+.ticket button {
+  color: var(--blue);
+  border-color: #c3d6ff;
 }
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(370px, 30vw, 432px);
-  grid-template-rows: minmax(365px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) clamp(365px, 29vw, 445px);
+  grid-template-rows: minmax(387px, 1fr) auto;
   gap: var(--space);
-  height: clamp(620px, calc(100dvh - var(--header) - var(--ticket) - 2 * var(--space)), 1080px);
+  height: clamp(656px, calc(100dvh - 214px), 1030px);
   padding-bottom: var(--space);
-}
-.map:not(.full) {
-  position: relative;
 }
 .map,
 .guidance {
@@ -387,63 +332,6 @@ main {
   color: #c2ccdb;
   font-weight: 400;
 }
-.find {
-  background: #f4f7fc;
-  border: none;
-  padding: 8px 12px;
-  color: #4f617f;
-  font-size: 13px;
-  border-radius: 12px;
-}
-.find svg {
-  width: 16px;
-}
-.finder input {
-  width: 100%;
-  margin: 16px 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 11px 12px;
-  font-size: 16px;
-}
-.keywords {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.keywords button {
-  font-size: 13px;
-  padding: 6px 10px;
-  border: none;
-  background: #edf3ff;
-  color: var(--blue);
-}
-.results {
-  margin-top: 14px;
-  height: min(45dvh, 380px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.results button {
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  display: flex;
-  width: 100%;
-  justify-content: flex-start;
-  padding: 14px 4px;
-}
-.results small {
-  margin-left: auto;
-  font-weight: 400;
-}
-.results svg {
-  color: var(--blue);
-}
-.results svg:last-child {
-  color: var(--sub);
-}
-
 .legend {
   margin-left: auto;
   color: var(--sub);
@@ -467,7 +355,7 @@ main {
 .canvas {
   flex: 1;
   position: relative;
-  background: #edf3f9;
+  background: #eef3f8;
   overflow: hidden;
 }
 .airport {
@@ -476,6 +364,7 @@ main {
   position: absolute;
   inset: 0;
   user-select: none;
+  touch-action: none;
 }
 .poi {
   cursor: pointer;
@@ -519,10 +408,6 @@ main {
   line-height: 1.8;
   font-size: 13px;
 }
-.details.east {
-  left: auto;
-  right: 72px;
-}
 .details button {
   float: right;
 }
@@ -535,7 +420,7 @@ main {
 .full {
   position: fixed;
   inset: 0;
-  z-index: 15;
+  z-index: 5;
   border: none;
   border-radius: 0;
 }
@@ -563,22 +448,18 @@ main {
   overflow-x: auto;
   scrollbar-width: thin;
   position: relative;
-  padding: 13px 0 16px;
+  padding: 15px 0 17px;
 }
-.track > button {
+.track > div {
   display: grid;
   place-items: center;
-  background: none;
-  border: none;
-  padding: 0;
-  color: #42536e;
   flex: 1;
-  min-width: 86px;
+  min-width: 88px;
   gap: 6px;
   position: relative;
   font-size: 13px;
 }
-.track > button:not(:last-child):before {
+.track > div:not(:last-child):before {
   content: "";
   position: absolute;
   top: 50%;
@@ -588,7 +469,6 @@ main {
 }
 .track b {
   font-size: 15px;
-  color: #1c2b49;
 }
 .track i {
   border-radius: 50%;
@@ -601,8 +481,8 @@ main {
   width: 19px;
   height: 19px;
 }
-.track > button:first-child i,
-.track > button:last-child i,
+.track > div:first-child i,
+.track > div:last-child i,
 .track .current i {
   background: var(--blue);
   color: #fff;
@@ -631,24 +511,13 @@ main {
 .playback span:first-child {
   margin-right: auto;
 }
-.preferences {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.preferences svg {
-  width: 17px;
-}
 .playback button,
 .playback select {
   padding: 7px 12px;
   font-size: 13px;
 }
 .playback button:last-child.primary {
-  padding: 10px 24px;
-  border-radius: 12px;
-  font-size: 14px;
-  box-shadow: 0 4px 9px #215bf523;
+  padding-inline: 18px;
 }
 .playback button.primary svg {
   fill: currentColor;
@@ -669,7 +538,7 @@ main {
 }
 .agentHead {
   gap: 11px;
-  background: linear-gradient(110deg, #f0f4ff, white);
+  background: linear-gradient(110deg, #edf4ff, #fafbff);
 }
 .agentHead i {
   background: linear-gradient(135deg, #1960f2, #7987ff);
@@ -686,47 +555,13 @@ main {
   font-size: 12px;
 }
 .feed {
-  padding: 18px 20px;
+  padding: 20px;
   overflow: auto;
   flex: 1;
   line-height: 1.8;
   scrollbar-width: thin;
   color: #42546d;
   overflow-wrap: anywhere;
-}
-.summary {
-  background: #effaf7;
-  border-radius: 15px;
-  padding: 14px 16px;
-  font-size: 14px;
-  color: #315e58;
-}
-.summary.dangerText {
-  background: #fff7ea;
-  color: #8c571c;
-}
-.summary strong {
-  color: inherit;
-}
-.comparison h3 small {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 400;
-}
-.meter {
-  flex: 1;
-  height: 5px;
-  border-radius: 10px;
-  background: #e4ebf5;
-  overflow: hidden;
-}
-.meter i {
-  height: 100%;
-  background: #9bacbf;
-  border-radius: 10px;
-}
-.best .meter i {
-  background: #3975ff;
 }
 .summary h3,
 .notice h3 {
@@ -745,7 +580,7 @@ main {
   color: #bf5e10;
 }
 .comparison {
-  margin: 18px 0;
+  margin: 20px 0;
 }
 .comparison h3 {
   color: #1b2e49;
@@ -753,7 +588,7 @@ main {
 }
 .choice {
   border: 1px solid var(--border);
-  padding: 12px 11px;
+  padding: 9px 11px;
   border-radius: 10px;
   margin-bottom: 7px;
   justify-content: space-between;
@@ -766,7 +601,7 @@ main {
   font-weight: 600;
 }
 .best {
-  background: #f1f6ff;
+  background: #eef5ff;
   border-color: #abcaff;
   color: #1856d6;
 }
@@ -818,6 +653,70 @@ main {
   color: white;
   border-radius: 13px 3px 13px 13px;
 }
+.bubble.assistant {
+  line-height: 1.65;
+  color: #233b59;
+}
+.bubble.assistant.withDetails {
+  width: 100%;
+  max-width: 100%;
+  padding: 12px 15px 2px;
+}
+.replyLead strong {
+  color: #164aa7;
+}
+.bubble.assistant p + p,
+.bubble.assistant ul + p,
+.bubble.assistant p + ul,
+.bubble.assistant li + li {
+  margin-top: 6px;
+}
+.bubble.assistant ul {
+  padding-left: 1.25em;
+  margin: 0;
+}
+.bubble.assistant li::marker {
+  color: #6785b9;
+}
+.bubble.assistant details {
+  border-top: 1px solid #d9e3f1;
+}
+.replyLead + details {
+  margin-top: 10px;
+}
+.bubble.assistant summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  color: #2258b2;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.bubble.assistant summary::-webkit-details-marker {
+  display: none;
+}
+.bubble.assistant summary:hover {
+  color: #1043a3;
+}
+.bubble.assistant summary:focus-visible {
+  outline: 2px solid #739dff;
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.bubble.assistant summary svg {
+  flex: none;
+}
+.bubble.assistant details[open] summary svg {
+  transform: rotate(180deg);
+}
+.replyBody {
+  color: #42546d;
+  padding-bottom: 12px;
+}
 .suggestions {
   display: flex;
   gap: 7px;
@@ -863,17 +762,14 @@ main {
   padding-left: 4px;
 }
 .chat button {
-  padding: 8px;
-  border-radius: 12px;
+  padding: 7px;
 }
 .chat input::placeholder {
   color: #778ba6;
 }
 dialog {
   border: none;
-  border-radius: 22px;
-  max-height: 90dvh;
-  overscroll-behavior: contain;
+  border-radius: 18px;
   width: min(92%, 530px);
   padding: 24px;
   color: inherit;
@@ -948,232 +844,95 @@ dialog p {
   height: 100dvh;
   justify-content: center;
 }
-.track i,
-.agentHead i {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
-.chat button:disabled {
-  opacity: 0.65;
-}
-@media (max-width: 1180px) {
-  .wrap {
-    width: 96%;
-  }
-  .brand span {
-    font-size: 16px;
-  }
-  nav button {
-    padding-inline: 14px;
-  }
-  .controls {
-    gap: 8px;
-  }
-  .sky:after {
-    background-size: auto 91%;
-  }
-  .ticket {
-    grid-template-columns: 53% 47%;
-  }
-  .track > button {
-    min-width: 76px;
-  }
-  .timeline {
-    padding-inline: 14px;
-  }
-  .playback {
-    gap: 7px;
-  }
-  .playback button,
-  .playback select {
-    padding-inline: 8px;
-  }
-}
-@media (max-height: 840px) and (min-width: 981px) {
+@media (max-height: 830px) and (min-width: 981px) {
   :root {
     --space: 12px;
-    --header: 60px;
-    --ticket: 117px;
   }
-  .cities {
-    font-size: 32px;
-    margin-top: 7px;
+  header .wrap {
+    height: 57px;
   }
-  .flight strong {
-    font-size: 15px;
+  .ticket {
+    padding-block: 11px;
   }
   main {
-    height: calc(100dvh - var(--header) - var(--ticket) - 2 * var(--space));
-    grid-template-rows: minmax(300px, 1fr) auto;
+    height: calc(100dvh - 170px);
+    grid-template-rows: minmax(320px, 1fr) auto;
   }
   .timeline {
-    padding-top: 9px;
-  }
-  .track {
-    padding: 7px 0 10px;
-  }
-  .track > button {
-    gap: 4px;
-  }
-  .track i {
-    width: 32px;
-    height: 32px;
+    padding-top: 10px;
   }
   .playback {
     min-height: 52px;
   }
-  .playback button:last-child.primary {
-    padding: 7px 17px;
-  }
-  .feed {
-    padding: 13px 16px;
-  }
-  .comparison {
-    margin: 12px 0;
-  }
-  .choice {
-    padding-block: 8px;
-  }
-  .summary,
-  .tip {
-    padding: 10px 13px;
-  }
-  .suggestions {
-    padding: 8px 14px;
+  .track {
+    padding: 8px 0 12px;
   }
   .mapHead,
   .agentHead {
     height: 50px;
   }
+  .comparison {
+    margin: 12px 0;
+  }
+  .feed {
+    padding: 15px 18px;
+  }
   .chat {
-    margin: 0 14px 12px;
-    padding: 7px;
+    margin-bottom: 13px;
+  }
+}
+@media (max-width: 1150px) {
+  .brand span {
+    display: none;
+  }
+  .wrap {
+    width: 97%;
+  }
+  .cities {
+    padding-right: 2%;
+  }
+  .ticket {
+    gap: 8px;
+  }
+  nav {
+    gap: 14px;
+  }
+  .track > div {
+    min-width: 81px;
+  }
+  .timeline {
+    padding-inline: 12px;
+  }
+  .playback {
+    gap: 6px;
   }
 }
 @media (max-width: 980px) {
   :root {
-    --space: 14px;
-    --header: 62px;
-  }
-  .app {
-    padding-bottom: var(--nav);
-  }
-  .wrap {
-    width: min(94%, 760px);
-  }
-  header {
-    padding-top: env(safe-area-inset-top);
-  }
-  header .wrap {
-    display: flex;
-    justify-content: space-between;
-  }
-  .mobileOnly {
-    display: inline-flex;
-  }
-  nav {
-    position: fixed;
-    inset: auto 0 0;
-    height: var(--nav);
-    padding: 4px 8px env(safe-area-inset-bottom);
-    z-index: 10;
-    background: #fff;
-    box-shadow: 0 -5px 20px #253f7510;
-    border-top: 1px solid var(--border);
-    border-radius: 0;
-    justify-content: space-around;
-  }
-  nav button {
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-    padding: 5px;
-  }
-  nav button svg {
-    width: 22px;
-    height: 22px;
-  }
-  nav button[aria-pressed="true"] {
-    box-shadow: none;
-    background: #eef4ff;
-  }
-  .attention {
-    position: absolute;
-    top: 3px;
-    left: calc(50% + 10px);
-    background: #ef7044;
-    border-radius: 50%;
-    width: 8px;
-    height: 8px;
+    --space: 12px;
   }
   .ticket {
-    height: auto;
-    grid-template-columns: 1fr;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 12px 18px;
   }
-  .sky {
-    height: 140px;
+  .cities {
+    grid-column: 2/4;
+    border: 0;
+    justify-self: center;
   }
-  .sky:after {
-    background-size: auto 108%;
+  .ticket button {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
   }
-  .currentTask {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: linear-gradient(115deg, #164ce3, #2875fc);
-    color: white;
-    padding: 14px 18px;
-    border-radius: 18px;
-    margin-bottom: var(--space);
-  }
-  .currentTask div + div {
-    text-align: right;
-  }
-  .currentTask small,
-  .currentTask span {
-    display: block;
-    font-size: 12px;
-    color: #e0efff;
-  }
-  .currentTask strong,
-  .currentTask b {
-    display: block;
-    font-size: 19px;
-    line-height: 1.7;
-  }
-  .currentTask b {
-    font-size: 23px;
-    line-height: 1.4;
-  }
-  .currentTask + .ticket {
-    display: none;
-  }
-  .stub {
-    margin: 0;
-    border-left: none;
-    padding: 14px 0;
+  .stat {
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+    text-align: center;
   }
   .stat b {
-    font-size: 21px;
-  }
-  .stat small {
-    font-size: 13px;
-    margin-bottom: 4px;
-  }
-  .stub:before,
-  .stub:after {
-    top: -8px;
-    height: 16px;
-    width: 16px;
-  }
-  .stub:before {
-    left: -8px;
-  }
-  .stub:after {
-    right: -8px;
-    left: auto;
+    font-size: 18px;
   }
   main {
     height: auto;
@@ -1181,424 +940,222 @@ dialog p {
     flex-direction: column;
   }
   .map:not(.full) {
-    height: clamp(310px, 62vw, 525px);
+    height: clamp(300px, 61vw, 565px);
   }
-  .guidance,
-  .assistantOpen .pass,
-  .assistantOpen .map,
-  .assistantOpen .timeline {
-    display: none;
+  .guidance {
+    max-height: 720px;
   }
-  .assistantOpen main {
-    padding: 0;
-  }
-  .assistantOpen .guidance {
-    display: flex;
-    height: calc(100dvh - var(--header) - var(--nav) - var(--space) * 2 - env(safe-area-inset-top));
-    min-height: 320px;
-  }
-  .agentHead,
-  .mapHead {
-    height: 50px;
-    padding: 0 14px;
-  }
-  .agentHead {
-    gap: 8px;
+  .feed {
+    min-height: 230px;
   }
   .suggestions {
-    padding: 10px 12px;
-  }
-  .suggestions button,
-  .suggestions select {
-    min-height: 38px;
-  }
-  .chat {
-    margin: 0 12px 12px;
-  }
-  .chat button {
-    width: 40px;
-    height: 40px;
-  }
-  .chat input,
-  .fields input:not([type="checkbox"]),
-  .fields select {
-    font-size: 16px;
-  }
-  .toast {
-    bottom: calc(var(--nav) + 10px);
-    width: max-content;
-    max-width: 92%;
-  }
-  .full {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .full .canvas {
-    flex: 1;
-  }
-  .row button,
-  .mapHead button {
-    min-height: 38px;
-  }
-  .track > button {
-    min-width: 86px;
-  }
-  .playback button {
-    min-height: 40px;
-  }
-  .details {
-    max-height: 70%;
-    overflow: auto;
+    padding: 9px 14px;
   }
 }
 @media (max-width: 700px) {
-  :root {
-    --space: 12px;
-    --header: 56px;
-  }
   .wrap {
-    width: calc(100% - 28px);
+    width: 95%;
+  }
+  header .wrap {
+    grid-template-columns: 1fr 1fr;
+    height: auto;
+    padding-top: 10px;
   }
   .brand {
     font-size: 19px;
-    gap: 6px;
-  }
-  .brand span {
-    font-size: 15px;
   }
   .logo {
     width: 31px;
     height: 31px;
   }
   .controls {
+    gap: 10px;
+  }
+  nav {
+    grid-row: 2;
+    grid-column: 1/3;
+    justify-content: space-around;
+    height: 48px;
+    gap: 0;
+  }
+  nav button {
+    font-size: 14px;
     gap: 5px;
   }
-  .sim {
-    font-size: 11px;
-    gap: 5px;
-  }
-  .sim i {
-    width: 6px;
-    height: 6px;
-  }
-  .edit {
-    font-size: 12px;
-    gap: 5px;
-    padding: 8px 10px;
-    border-radius: 10px;
-  }
-  .edit svg,
-  .reset svg {
-    width: 16px;
-  }
-  .reset {
-    width: 32px;
-  }
-  .section:not(.full) {
-    border-radius: 18px;
-  }
-  .sky {
-    height: clamp(110px, 28vw, 130px);
-    padding-left: 18px;
-  }
-  .sky:after {
-    background-size: 55% auto;
-    background-position: 105% bottom;
-  }
-  .flight {
-    font-size: 12px;
+  .ticket {
+    padding: 10px;
     gap: 6px;
   }
-  .flight svg {
-    width: 14px;
+  .ticket button {
+    font-size: 12px;
+    padding: 5px 7px;
   }
-  .flight svg:first-child {
-    width: 17px;
+  .ticket button svg,
+  .flight i,
+  .legend,
+  .distance,
+  .air {
+    display: none;
   }
+  .cities,
   .flight strong {
-    font-size: 14px;
-    margin-right: 4px;
+    font-size: 15px;
   }
   .cities {
-    font-size: clamp(24px, 6.5vw, 31px);
-    margin-top: 9px;
-    gap: 9px;
+    gap: 14px;
   }
-  .cities small {
-    font-size: 12px;
-  }
-  .air {
-    width: 7vw;
-  }
-  .air svg {
-    width: 14px;
-    height: 14px;
-  }
-  .stub {
-    padding: 11px 0;
-  }
-  .stat small {
-    font-size: 12px;
-    margin-bottom: 2px;
-  }
-  .stat b {
-    font-size: 19px;
-  }
+  small,
   .stat em {
     font-size: 11px;
   }
-  h2 {
+  .stat b {
     font-size: 16px;
-    gap: 6px;
   }
-  h2 svg {
-    width: 18px;
-  }
-  .mapHead {
-    height: 47px;
-    gap: 4px;
-    padding: 0 12px;
-  }
-  .mapHead h2 {
+  h2 {
     font-size: 15px;
   }
-  .legend {
-    display: none;
-  }
-  .find {
-    margin-left: auto;
-    padding: 6px;
-    gap: 4px;
-    background: none;
-    color: var(--blue);
-  }
-  .map:not(.full) {
-    height: clamp(293px, 78vw, 430px);
+  .mapHead {
+    justify-content: space-between;
+    padding: 0 12px;
+    height: 43px;
   }
   .tools {
-    padding: 3px;
+    padding: 2px;
     flex-direction: row;
-    gap: 3px;
-    border-radius: 11px;
   }
   .tools button {
-    width: 36px;
-    height: 32px;
-    font-size: 13px;
+    width: 28px;
+    height: 26px;
+    font-size: 12px;
   }
   .levels {
-    top: 7px;
-    left: 8px;
+    top: 3px;
+    left: 5px;
   }
   .magnify {
-    bottom: 7px;
-    right: 8px;
+    right: 5px;
+    bottom: 4px;
   }
   .airport {
-    top: 34px;
-    height: calc(100% - 68px);
-  }
-  .details,
-  .details.east {
-    left: 8px;
-    right: 8px;
-    bottom: 6px;
-    padding: 11px;
-    line-height: 1.55;
-    max-width: none;
-  }
-  .map:not(.full):has(.details) {
-    height: auto;
-  }
-  .map:not(.full):has(.details) .canvas {
-    flex: none;
-    height: clamp(225px, 55vw, 340px);
-  }
-  .map:not(.full) .details {
-    position: static;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    border-top: 1px solid var(--border);
-    padding: 12px 15px;
-  }
-  .details strong {
-    font-size: 14px;
-  }
-  .details small,
-  .details p {
-    font-size: 12px;
-  }
-  .distance {
-    margin-left: 4px;
-    font-size: 12px;
-    gap: 3px;
-  }
-  .distance svg + svg {
-    margin-left: 4px;
-  }
-  .timeline {
-    padding: 6px 12px 0;
-  }
-  .timeline .row {
-    gap: 3px;
-  }
-  .timeline .row button {
-    padding: 0;
-    gap: 2px;
-  }
-  .timeline .row button svg:first-child {
-    display: none;
-  }
-  .track {
-    padding: 6px 0 11px;
-    scroll-snap-type: x proximity;
-  }
-  .track > button {
-    font-size: 12px;
-    min-width: 78px;
-    gap: 4px;
-    scroll-snap-align: center;
-  }
-  .track {
-    mask-image: linear-gradient(to right, black calc(100% - 22px), transparent);
-  }
-  .track > button:last-child {
-    margin-right: 10px;
-  }
-  .track b {
-    font-size: 14px;
-  }
-  .track i {
-    width: 32px;
-    height: 32px;
+    height: calc(100% - 56px);
+    top: 28px;
   }
   .playback {
-    padding: 9px 0;
     flex-wrap: wrap;
+    padding: 8px 0;
   }
-  .playback span {
-    font-size: 12px;
-    flex: 1;
+  .playback button,
+  .playback select {
+    padding: 6px 8px;
   }
   .playback input,
   .playback progress {
     order: 5;
     flex-basis: 100%;
   }
+  .playback span {
+    font-size: 12px;
+    flex: 1;
+  }
   .playback b {
-    font-size: 13px;
-  }
-  .playback button:last-child.primary {
-    padding: 8px 13px;
-  }
-  .playback button,
-  .playback select {
     font-size: 12px;
-    padding: 6px;
   }
-  .playback select {
-    height: 40px;
+  .track {
+    padding-block: 12px;
   }
-  .agentHead h2 {
-    font-size: 15px;
-  }
-  .agentHead small {
-    font-size: 11px;
-  }
-  .feed {
-    padding: 14px;
-  }
-  .choice {
+  .track > div {
     font-size: 12px;
-    gap: 6px;
+    min-width: 75px;
+  }
+  .track i {
+    width: 31px;
+    height: 31px;
+  }
+  .timeline {
+    padding-top: 10px;
+  }
+  .toast {
+    width: 90%;
   }
   .fields {
-    gap: 12px 10px;
+    gap: 11px 8px;
+  }
+  dialog {
+    padding: 14px;
   }
   .fields label {
     font-size: 12px;
   }
-  dialog {
-    padding: 18px;
-  }
-  .keywords button {
-    font-size: 12px;
-    padding: 7px;
-  }
-  .results button {
-    font-size: 13px;
-    gap: 5px;
-  }
-  .results small {
-    font-size: 11px;
-  }
 }
-@media (max-width: 410px) {
-  .brand span,
-  .distance svg,
-  .preferences svg,
-  .timeline h2 svg {
-    display: none;
+.activity-header {
+  margin-top: 20px;
+  border-top: 1px solid #dce5f2;
+  padding-top: 14px;
+}
+.activity {
+  margin: 12px 0;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid #dce5f2;
+  border-radius: 12px;
+  background: #f7faff;
+}
+.activity .fields {
+  margin-top: 8px;
+}
+.activity summary {
+  cursor: pointer;
+  margin-top: 10px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.activity .row,
+.activity-header {
+  justify-content: space-between;
+}
+.fields label {
+  min-width: 0;
+}
+.suggestions select {
+  max-width: 140px;
+}
+.track > div span {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 365px) {
+  .ticket {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 8px;
+    gap: 4px;
   }
-  .distance {
-    font-size: 11px;
+  .ticket .cities {
+    gap: 6px;
+    font-size: 13px;
   }
-  .playback:has(.primary[aria-label]) span {
-    display: none;
+  .ticket .flight strong {
+    font-size: 13px;
   }
-  .playback select {
-    margin-left: auto;
+  .ticket small {
+    font-size: 10px;
+  }
+  .ticket button {
+    padding: 5px;
+  }
+  nav button {
+    font-size: 12px;
+  }
+  header .watch {
+    font-size: 13px;
+  }
+  .suggestions {
+    flex-wrap: wrap;
   }
   .agentHead {
-    padding: 0 10px;
-  }
-  .agentHead i {
-    width: 26px;
-    height: 26px;
+    padding-inline: 10px;
+    gap: 6px;
   }
   .agentHead small {
-    max-width: 42%;
-  }
-}
-@media (max-width: 700px) and (max-height: 850px) {
-  .map:not(.full) {
-    height: clamp(262px, 34dvh, 300px);
-  }
-  .sky {
-    height: 104px;
-  }
-  .timeline {
-    padding-top: 4px;
-  }
-  .playback {
-    padding-block: 7px;
-  }
-}
-@media (max-width: 360px) {
-  .distance,
-  .find span {
-    display: none;
-  }
-  .controls {
-    gap: 3px;
-  }
-  .edit {
-    padding-inline: 6px;
-  }
-  .edit svg {
-    display: none;
-  }
-  .sky {
-    padding-left: 12px;
-  }
-  .cities {
-    font-size: 22px;
-  }
-  .stat b {
-    font-size: 17px;
-  }
-  .stub {
-    padding-block: 9px;
+    font-size: 10px;
   }
 }

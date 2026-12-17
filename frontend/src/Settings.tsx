@@ -1,10 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X, Check, SlidersHorizontal } from "lucide-react";
-import { State, Profile, Send, scenarios } from "./model";
+import { State, Profile, Send, Geometry, Activity } from "./model";
 
-export function Settings({ s, send, close }: { s: State; send: Send; close: () => void }) {
+export function Settings({
+  s,
+  g,
+  send,
+  close,
+}: {
+  s: State;
+  g: Geometry;
+  send: Send;
+  close: () => void;
+}) {
   const modal = useRef<HTMLDialogElement>(null);
-  const [p, edit] = useState(s.profile);
+  const [p, edit] = useState(s.preview || s.profile);
+  const { catalog } = s;
   const live = s.mode === "live";
   useEffect(() => modal.current?.showModal(), []);
   const set = (k: keyof Profile, v: string | number | boolean) => edit({ ...p, [k]: v });
@@ -55,8 +66,38 @@ export function Settings({ s, send, close }: { s: State; send: Send; close: () =
       </label>
     );
   }
+  const place = (id: string) =>
+    g.facilities[id].floor_id + " · " + g.facilities[id].name + " " + id;
+  const automatic: Record<string, string> = {};
+  for (const k of catalog.stops) {
+    const f = g.facilities[k];
+    if (!automatic[f.type]) automatic[f.type] = f.name;
+  }
+  const activityName = (a: Activity) =>
+    a.facility_id ? place(a.facility_id) : automatic[a.type || ""] || "Choose a stop";
+  function replace(index: number, patch: Partial<Activity>) {
+    edit({ ...p, activities: p.activities.map((a, i) => (i === index ? { ...a, ...patch } : a)) });
+  }
+  function remove(id: string) {
+    edit({
+      ...p,
+      activities: p.activities
+        .filter((a) => a.id !== id)
+        .map((a) => ({
+          ...a,
+          after: a.after.filter((x) => x !== id),
+          before: a.before.filter((x) => x !== id),
+        })),
+    });
+  }
+  const tasks: Record<string, string> = {};
+  if (!p.online) tasks.checkin = "Check-in";
+  if (p.bag) tasks.bag = "Bag drop";
+  tasks.security = "Security";
+  if (catalog.flights[p.flight].requires_border) tasks.border = "Passport control";
+  p.activities.forEach((a, i) => (tasks[a.id] = i + 1 + " · " + activityName(a)));
   return (
-    <dialog ref={modal} onCancel={close} aria-label="调整行程">
+    <dialog ref={modal} onCancel={close} aria-label="Edit trip">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -67,65 +108,259 @@ export function Settings({ s, send, close }: { s: State; send: Send; close: () =
         <div className="row">
           <h2>
             <SlidersHorizontal />
-            调整行程
+            Edit trip
           </h2>
-          <button className="plain" type="button" aria-label="关闭" onClick={close}>
+          <button className="plain" type="button" aria-label="Close" onClick={close}>
             <X />
           </button>
         </div>
         <p>
           {live
-            ? "仅重新规划剩余路程，已办理的手续会保留。"
-            : "根据航班、时段和出行需求重新计算正式计划。"}
+            ? "Only the remaining route will change. Completed steps stay on record."
+            : "Adjust your flight, arrival and preferences to recalculate the route."}
         </p>
         <div className="fields">
-          {!s.t2 && select("flight", "航班", { YG206: "YG206 · 上海虹桥", FL001: "FL001 · 东京" })}
           {select(
-            "scenario",
-            "模拟客流",
-            s.t2 ? { NORMAL_DAY: "正常", PEAK_HOUR: "高峰" } : scenarios,
+            "flight",
+            "Flight",
+            Object.fromEntries(
+              Object.values(catalog.flights).map((f) => [
+                f.id,
+                f.number + " · " + f.destination + " " + f.departure,
+              ]),
+            ),
           )}
+          {select("scenario", "Crowd levels", catalog.scenarios)}
           {select(
             "origin",
-            "出发位置",
-            s.t2
-              ? { M1: "B1 机场北站", BUS: "1F 航站楼接驳", D1: "3F 西落客区", D2: "3F 东落客区" }
-              : { M1: "B1 机场地铁站", D1: "L1 下客点 A", D2: "L1 下客点 B" },
+            "Starting point",
+            Object.fromEntries(catalog.origins.map((k) => [k, place(k)])),
           )}
           <label>
-            抵达时间
+            Airport arrival
             <input
               type="time"
-              min={s.t2 ? "00:00" : "05:00"}
-              max={s.t2 ? s.t2.departure : "20:59"}
+              min={catalog.start}
+              max={catalog.end}
               required
               value={p.start}
               disabled={live}
               onChange={(e) => set("start", e.target.value)}
             />
           </label>
-          {number("speed", "步行速度（米/秒）", 2, 0.5, 0.05)}
-          {select("prefer", "个人偏好", {
-            time: "优先节省时间",
-            walk: "尽量少走路",
-            wait: "尽量少排队",
+          {number("speed", "Walking speed (m/s)", 2, 0.5, 0.05)}
+          {select("prefer", "Route preference", {
+            time: "Fastest route",
+            walk: "Less walking",
+            wait: "Shorter lines",
           })}
-          {number("coffee", "咖啡停留（分钟，可缩短）", 30)}
-          {number("rest", "至少休息（分钟）", 30)}
-          {number("buffer", "期望检票余量（分钟）", 45)}
-          {check("strict_buffer", "严格保留检票余量")}
-          {check("bag", "需要托运行李")}
-          {check("online", "已线上值机")}
-          {check("step_free", "只走无台阶路线")}
-          {check("wc", "途中去卫生间")}
+          {number("buffer", "Gate buffer (min)", 120)}
+          {check("strict_buffer", "Require this buffer")}
+          {check("bag", "Checking a bag")}
+          {check("online", "Checked in online")}
+          {check("step_free", "Step-free route")}
         </div>
+        <div className="row activity-header">
+          <h3>Stops along the way</h3>
+          <button
+            type="button"
+            className="blue"
+            onClick={() => {
+              let n = p.activities.length + 1;
+              while (p.activities.some((a) => a.id === "visit" + n)) n++;
+              edit({
+                ...p,
+                activities: [
+                  ...p.activities,
+                  {
+                    id: "visit" + n,
+                    facility_id: "",
+                    duration_min: 10,
+                    required: true,
+                    priority: 5,
+                    after: [],
+                    before: [],
+                  },
+                ],
+              });
+            }}
+          >
+            + Add stop
+          </button>
+        </div>
+        <p>Enter time at each stop. Walking, queues and service time are added automatically.</p>
+        {p.activities.map((a, i) => {
+          const fixed =
+            live &&
+            (s.done.includes(a.id) ||
+              s.plan.steps.some((st) => st.activity_ids.includes(a.id) && st.arrival <= s.now));
+          const duration = a.duration_min;
+          return (
+            <fieldset className="activity" key={a.id} disabled={fixed}>
+              <div className="row">
+                <b>Stop {i + 1}</b>
+                <button type="button" className="plain blue" onClick={() => remove(a.id)}>
+                  Remove
+                </button>
+              </div>
+              <div className="fields">
+                <label>
+                  Location
+                  <select
+                    required
+                    value={a.facility_id || a.type || ""}
+                    onChange={(e) =>
+                      replace(
+                        i,
+                        catalog.stops.includes(e.target.value)
+                          ? { facility_id: e.target.value, type: undefined }
+                          : { type: e.target.value, facility_id: undefined },
+                      )
+                    }
+                  >
+                    <option value="" disabled>
+                      Choose a location
+                    </option>
+                    <optgroup label="Choose by category">
+                      {Object.entries(automatic).map(([type, name]) => (
+                        <option value={type} key={type}>
+                          {name} · Any location
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Specific location">
+                      {catalog.stops.map((k) => (
+                        <option key={k} value={k}>
+                          {place(k)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+                <label>
+                  Stay (min)
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={1440}
+                    value={duration}
+                    onChange={(e) =>
+                      replace(i, {
+                        duration_min: +e.target.value,
+                        min_duration_min: undefined,
+                        max_duration_min: undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={a.required}
+                    onChange={(e) => replace(i, { required: e.target.checked })}
+                  />
+                  Required stop
+                </label>
+              </div>
+              <details>
+                <summary>Timing and order</summary>
+                <div className="fields">
+                  {(["after", "before"] as const).map((order) => (
+                    <label key={order}>
+                      {order === "after" ? "After" : "Before"}
+                      <select
+                        value={a[order][0] || ""}
+                        onChange={(e) =>
+                          replace(i, { [order]: e.target.value ? [e.target.value] : [] })
+                        }
+                      >
+                        <option value="">Any time</option>
+                        {Object.entries(tasks)
+                          .filter(([id]) => id !== a.id)
+                          .map(([id, label]) => (
+                            <option key={id} value={id}>
+                              {label}
+                            </option>
+                          ))}
+                      </select>
+                      {a[order].length > 1 && (
+                        <small>
+                          Also includes {a[order].slice(1).join(", ")}. Changes replace this group.
+                        </small>
+                      )}
+                    </label>
+                  ))}
+                  <label>
+                    Minimum stay (min)
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      max={duration}
+                      value={a.min_duration_min ?? duration}
+                      onChange={(e) => replace(i, { min_duration_min: +e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Priority (1–10)
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={10}
+                      value={a.priority}
+                      onChange={(e) => replace(i, { priority: +e.target.value })}
+                    />
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!a.time_window}
+                      onChange={(e) =>
+                        replace(i, {
+                          time_window: e.target.checked
+                            ? { start: p.start, end: catalog.flights[p.flight].scan }
+                            : null,
+                        })
+                      }
+                    />
+                    Set a time window
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!a.can_overlap}
+                      onChange={(e) => replace(i, { can_overlap: e.target.checked })}
+                    />
+                    Allow overlap here
+                  </label>
+                  {a.time_window &&
+                    (["start", "end"] as const).map((k) => (
+                      <label key={k}>
+                        {k === "start" ? "Earliest start" : "Latest finish"}
+                        <input
+                          required
+                          type="time"
+                          value={a.time_window![k]}
+                          onChange={(e) =>
+                            replace(i, { time_window: { ...a.time_window!, [k]: e.target.value } })
+                          }
+                        />
+                      </label>
+                    ))}
+                </div>
+              </details>
+            </fieldset>
+          );
+        })}
         <div className="actions">
           <button type="button" onClick={close}>
-            取消
+            Cancel
           </button>
           <button className="primary">
             <Check />
-            更新计划
+            Update plan
           </button>
         </div>
       </form>

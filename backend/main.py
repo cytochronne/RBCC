@@ -8,20 +8,19 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT
-from . import baiyun
 from .journey import fresh, apply_command, view
-from .ticket import router as ticket_router
+from .runtime import ModelError
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
-app = FastAPI(title="云途 · 出发助手", version="0.1.0")
-app.include_router(ticket_router)
+app = FastAPI(title="Yuntu | Airport departures", version="0.1.0")
 
 
 def connect():
@@ -42,8 +41,11 @@ def load(jid):
     with closing(connect()) as db:
         row = db.execute("SELECT state FROM journeys WHERE id=?", (jid,)).fetchone()
     if row is None:
-        raise HTTPException(404, "行程不存在")
-    return json.loads(row[0])
+        raise HTTPException(404, "Trip not found.")
+    state = json.loads(row[0])
+    if "activities" not in state["profile"]:
+        raise HTTPException(409, "Your older trip is saved. Start a new trip on the current map.")
+    return state
 
 
 class Command(BaseModel):
@@ -52,14 +54,9 @@ class Command(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
-class LegacyScenario(BaseModel, extra="forbid"):
-    """The original browser client sends an empty JSON object."""
-
-
 @app.post("/api/journeys")
-def create(scenario: baiyun.Scenario | LegacyScenario | None = None):
-    demo = scenario.model_dump() if isinstance(scenario, baiyun.Scenario) else None
-    s = fresh(uuid.uuid4().hex, scenario=demo)
+def create():
+    s = fresh(uuid.uuid4().hex)
     with closing(connect()) as db, db:
         db.execute("INSERT INTO journeys VALUES(?,?,?)", (s["id"], 0, json.dumps(s)))
         log(db, s, "create")
@@ -98,15 +95,25 @@ def read(jid: str):
 @app.post("/api/journeys/{jid}/commands")
 def execute(jid: str, command: Command):
     state = load(jid)
-    conflict = HTTPException(409, "行程已更新，已重新读取，请重试")
+    conflict = HTTPException(409, "The trip changed. Please retry with the latest version.")
     if command.revision != state["revision"]:
         raise conflict
     previous = state["plan"]["plan_version"], state["done"], state["reminder"]
     try:
         s = apply_command(state, command.action, command.args)
+    except ModelError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except httpx.TimeoutException as exc:
+        raise HTTPException(504, "The model request timed out. Please retry.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            502, f"The model service returned HTTP {exc.response.status_code}."
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Could not connect to the model service.") from exc
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(
-            422, str(e) if type(e) is ValueError else "请检查行程条件和时间范围"
+            422, str(e) if type(e) is ValueError else "Check your trip settings and time range."
         ) from e
     with closing(connect()) as db, db:
         result = db.execute(
@@ -125,8 +132,8 @@ def execute(jid: str, command: Command):
 
 
 @app.get("/api/map")
-def geometry(terminal: str = "T1"):
-    return baiyun.MAP if terminal == "T2" else AIRPORT
+def geometry():
+    return AIRPORT
 
 
 @app.get("/base-map.js")
@@ -136,7 +143,10 @@ def base_map():
 
 @app.get("/demo")
 def demo_video():
-    return FileResponse(ROOT / "demo/Yuntu-ZH-EN.mp4", media_type="video/mp4")
+    return FileResponse(WEB / "demo.html")
+
+
+app.mount("/demo", StaticFiles(directory=ROOT / "demo"), name="demo_media")
 
 
 @app.get("/")

@@ -2,29 +2,17 @@
 
 RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并在机场情况变化时调整后续安排。首个演示覆盖从抵达出发机场到实际登机的流程。
 
-[![云途机场出发助手 · 点击查看中英双语演示](demo/Yuntu-cover.jpg)](https://raw.githubusercontent.com/cytochronne/RBCC/main/demo/Yuntu-ZH-EN.mp4)
-
-## 白云机场二维全场图
-
-默认首页为独立的二维交通图。下载 [frontend/index.html](frontend/index.html) 即可离线运行。可在 T2、T3 间切换，测试跨楼交通、到达、值机安检、无障碍路线及 GLB 点位匹配。室内设施、时长和停用状态用于模拟。详见[信息审查、联调接口及下一步计划](doc/can-atlas.md)。
-
-## 历史调试页面
-
-从独立的航班调试页 /assets/flight.html 进入「3D 室内预演」，也可以下载 [独立 HTML](frontend/dist/indoor.html) 在本地打开。外轮廓和登机口采用 OpenStreetMap 数据，室内布局、换层与无障碍服务用于流程模拟。详见[运行、数据来源与测试说明](doc/t2-indoor.md)。
-
-## 本地部署和助手配置
-
-[Windows、macOS 和 Linux 本地启动与 OpenAI 配置指南](doc/local-setup.md)
-
-在历史调试页的手机布局下，通过底部导航切换行程、预演、现场和助手。点「查找设施」按楼层或名称定位，点时间线节点查看对应任务的地图位置。当前仍使用模拟机场数据。
+[![Yuntu · From the metro to the gate](demo/Yuntu-EN.jpg)](demo/Yuntu-EN.mp4)
 
 ## 运行云途 Demo
 
-[观看中英双语演示](demo/Yuntu-ZH-EN.mp4) · [下载双语字幕](demo/Yuntu-ZH-EN.srt) · [查看封面](demo/Yuntu-cover.jpg)
+[英文演示视频](demo/Yuntu-EN.mp4) · [英文字幕 SRT](demo/Yuntu-EN.srt) · [英文字幕 WebVTT](demo/Yuntu-EN.vtt) · [旧版双语演示](demo/Yuntu-ZH-EN.mp4)
 
-视频全长 1 分 57.5 秒，来自本地 Demo 的实际操作，包含 DeepSeek 工具调用、机场预演、晚到诊断与现场换口。每段先中文后英文，画面已嵌入双语字幕。运行服务后也可以[在浏览器里播放](http://127.0.0.1:8766/demo)。
+新版视频约 1 分 43 秒，1080p，配英文合成旁白和内嵌英文字幕。视频使用英文产品界面和 DeepSeek 实际对话，演示在 MOCK123 的行程中加入充电与午餐、预演跨楼层路线、试算列车晚点，以及现场从 G01 换到 G04。机场及航班均为模拟数据。
 
-Windows 下安装 Python 3.11+ 后，双击 [Start-Demo.cmd](Start-Demo.cmd)。首次运行会创建 `.venv` 并联网安装 Python 依赖。启动后访问 [云途出发助手](http://127.0.0.1:8766/)，按 Ctrl+C 停止本次启动的服务。前端已构建，演示无需安装 Node.js 或配置大模型。
+启动后点击页首的 **Watch demo**，或打开 [默认播放页](http://127.0.0.1:8766/demo) / [DeepSeek 播放页](http://127.0.0.1:8767/demo)。播放页提供章节、可跳转的英文逐字稿和字幕下载。也可以直接打开 MP4 离线观看。
+
+Windows 下安装 Python 3.11+ 后，双击 [Start-Demo.cmd](Start-Demo.cmd)。首次运行会创建 `.venv` 并联网安装 Python 依赖。启动后访问 [云途出发助手](http://127.0.0.1:8766/)，按 Ctrl+C 停止本次启动的服务。前端已构建。地图、预演和按钮可以独立使用。文字对话需要[配置模型](#配置-deepseek)。
 
 也可以从仓库根目录在 Python 虚拟环境里运行。
 
@@ -33,22 +21,21 @@ python -m pip install -r requirements.txt
 python -m backend --no-browser
 ```
 
-### 白云机场 T2 网页演示
+### 演示步骤
 
-首页可输入航班号和出发日期，也可在「识别机票」中拖入[合成测试登机牌](demo/sample-ticket.png)。核对字段后点「确认并规划路线」。用 CZ3531 体验国内流程，用 CZ385 查看国际出境步骤。模拟图有 4 层和 12 个登机口，支持搜索设施、切换楼层、无台阶规划、地图预演和模拟换口。
+1. 在 **Edit trip** 查看航班、入口、客流和服务点。默认选择模拟器目录中的 MOCK123（FL001），11:30 从地铁站出发，已线上值机、有托运、走无台阶路线，初始没有途中活动。
+2. 点击 **+ Add stop**，选择 CH02，停留 15 分钟。在 **Timing and order** 下设置 **After** 为安检。点击 **Update plan** 后查看地图、时间线和 **Details**。也可以直接通过对话添加多个活动。
+3. 点击 **Start preview** 预演，或用 **20 min late** 试算晚到。预演不计入现场完成记录。点击 **Back to plan** 返回原计划，点击 **Use this plan** 采用试算结果。
+4. 点击 **Live guidance** 体验逐站导航和离开提醒。使用 **Change gate** 切换登机口，或在 **Facilities** 中模拟设施停用。**Disruptions** 情景还会按模拟器的公告时间触发变更。
 
-本地示意图、登机口分区、时刻和排队数据均为模拟，未接入航司实时数据。点击「T2 在线地图」可以单独尝试打开第三方 Seeklane 页面，当前未导入其底图或设施数据。详见[数据范围](doc/baiyun-web.md)和[调试及隐私说明](doc/local-setup.md)。
+### 连接模型后试用
 
-### 原版演示步骤
+- “After security, charge my phone for 10 minutes, then allow 15 minutes for lunch. Preview this route.” 核对视频中的 CH02 和 FD02 两个停靠点。
+- “Skip lunch and make the charging stop 20 minutes.” 验证多轮修改，保留无关的行程安排。
+- “On MOCK123 to Tokyo, will I go through passport control? Where can I ask for wheelchair assistance?” 查看模拟指南和设施信息。
+- “I have five more minutes to wait in this line.” 现场试算保留时钟和实际进度，可在推进前采用候选方案。
 
-首页点「原版调试」或打开 [原版页面](http://127.0.0.1:8766/?demo=legacy)，即可复现上方视频。
-
-1. **行程规划**。默认航班 YG206，12:20 从地铁站出发。点 L1 的「行李托运」查看 12:26 到达柜台的估计。安检 B 多走 2 分钟、少排 8 分钟，12:53 完成安检。「查看明细」列出每项到达、等候和完成时间。
-2. **地图预演**。点「开始预演」，可调速、拖动时间或逐站查看。地图随旅客换层，13:28 完成检票，13:31 登机。预演进度不会写入现场。
-3. **比较晚到**。点「晚到 20 分钟」，托运预计 13:10 完成，超时 10 分钟。点「返回原计划」恢复原方案。
-4. **现场换口**。点「现场引导」和「模拟换口」，13:03 登机口变为 G04。原安排只余 4 分钟。点「采纳建议」，再点「下一站」或播放，13:09 收到离店提醒。继续到 13:30 检票、13:33 登机。点「重置」重新开始。
-
-还可以用「调整行程」选择下客点、航班、客流、步速、无台阶、最低休息和缓冲要求。试试输入「我不需要托运」「为什么选安检 B」「如果是高峰会怎样」「托运要准备什么」。在模拟现场排队时可输入「还要等 5 分钟」报告剩余等待，或通过「模拟设施变化」停用和恢复通道。
+**模拟资料仅供演示。** 服务点可供查询，助手无法代为预约轮椅。无台阶方案未计入等候协助人员的时间。没有模拟政策依据的费用、提前申请时限等会提示核实。
 
 原有 [AirportSim.html](simulator/AirportSim.html) 仍可单独打开，查看机场数据、预设路线与事件。
 
@@ -57,34 +44,38 @@ python -m backend --no-browser
 | 位置 | 内容 |
 | --- | --- |
 | [项目方案](doc/方案%20438850ab850080c99ef1e1e2760cb258.pdf) · [产品需求](doc/product_need.md) | 原始方案、演示范围和验收要点 |
-| [algorithms/](algorithms/) · [scenarios/](scenarios/) | PAJP P0 求解器与演示场景输入 |
+| [algorithms/](algorithms/) · [活动输入](backend/profile.py) | PAJP 多活动求解器、约束与增量编辑 |
 | [backend/](backend/) · [产品 API](http://127.0.0.1:8766/docs) | 行程服务、模拟时钟、机场适配器、Agent 与本地持久化 |
 | [frontend/src/](frontend/src/) · [测试](tests/) | React 与 TypeScript 地图、时间线、对话，以及自动化测试 |
 | [出发机场助手架构设计](doc/architecture.md) | 现有模型和地图的归属，行程服务、仿真引擎、算法、Agent 和产品前端的协作方式 |
-| [PAJP 算法实施计划](doc/algorithm_plan.md) · [设计原稿](doc/RBCC_PAJP_Final_Algorithm_Plan_V2.docx) | 初版 P0 的算法分工、接口和验收用例，以及可选的 P1、P2 |
+| [模拟政策与 Agent 实施计划](doc/agent_plan.md) · [知识库清单](simulator/knowledge/metadata.json) | 云港指南、检索与引用、工具边界和验收用例 |
+| [PAJP 算法实施计划](doc/algorithm_plan.md) · [设计原稿](doc/RBCC_PAJP_Final_Algorithm_Plan_V2.docx) | 当前算法分工、接口和验收用例，以及可选的 P1、P2 |
 | [simulator/](simulator/README.md) | 机场状态模型、三层 2D 地图、旅客回放和离线演示 |
 | [模型规格](simulator/docs/model.md) · [OpenAPI](simulator/docs/openapi.json) | 地图与时间语义、情景数据和只读查询接口 |
 | [scripts/Install-RBCC.cmd](scripts/Install-RBCC.cmd) | 从含 `.git` 的本地副本克隆到空目录 `D:\HW\RBCC`。已有工作副本无需运行 |
 
 ## 数据与运行范围
 
-- **原版机场数据**由[适配器](backend/airport.py)直接读取原模拟器的 JSON 与只读 SQLite。日期固定为 2026-12-17，使用机场当地时间，演示仅限同日出发。正常日查五分钟预测表，高峰基线按 1.35 倍取整。模拟现场叠加已公布的客流、设施和航班变化。所有数据均为合成数据。
-- **原版两个航班使用不同配置**。[YG206](scenarios/demo_story.json) 用原图的部分路网和单独校准的走廊距离、航班时限复现项目方案。FL001 用完整原路网和国际出境流程，建议从 11:30 开始体验。原离线回放保留小数秒，P0 每条边向上取整到秒，整段可能相差数秒。
-- **原版地图**复用原 SVG 建筑底图，产品前端按求解出的路段绘制路线。地图上的「此刻等候」是此刻新入队的估计，方案对比使用未来抵达时段，行程播放显示本人剩余等待。
-- **行程**存于本机 `.rbcc/sessions.sqlite`，原版页面在浏览器保存行程 ID。T2 页面刷新后返回添加航班。重置会重新初始化当前行程，历史决策仍保留。服务只绑定本机，未实现账户或真实定位，提醒由页面中的模拟时钟触发。
-- **对话**在配置 OpenAI 或 DeepSeek 后用模型选择工具和解析参数。PAJP 负责计算，行程服务用计算结果组织回答。换口、接受建议、确认进度等明确操作走本地逻辑，模型不可用时回退到本地中文规则。
+- **机场数据**由[适配器](backend/airport.py)直接读取原模拟器的 JSON 与只读 SQLite。日期固定为 2026-12-17，使用机场当地时间，演示仅限同日出发。正常日查五分钟预测表，高峰基线按 1.35 倍取整。模拟现场叠加已公布的客流、设施和航班变化。所有数据均为合成数据。
+- **统一路网**覆盖目录的 9 个航班。按原始有向边、开放时段、换层和登机方式计算，逐段向上取整到秒。原方案中的固定路线与校准时刻只供历史参考。新版另存浏览器行程编号，旧数据保留在原数据库。
+- **地图**复用原 SVG 建筑底图，产品前端按求解出的路段绘制路线。地图上的 **Wait now** 是此刻新入队的估计，方案对比使用未来抵达时段，行程播放显示本人剩余等待。
+- **行程**存于本机 `.rbcc/sessions.sqlite`，浏览器保存行程 ID。重置会重新初始化当前行程，历史决策仍保留。服务只绑定本机，未实现账户或真实定位，提醒由页面中的模拟时钟触发。
+- **对话**由模型直接读取原始输入和最近的消息，选择查询、试算或修改工具，并根据结果撰写回复。按钮直接调用行程服务。模型不可用时页面会提示错误。
+- **英文界面**使用[英文词表](backend/labels.en.json)翻译模拟器中的显示名称，保留原始设施编号和路网。政策检索支持中英文查询，原始模拟指南保留中文，助手用英文说明并引用指南。
 
 ### 配置 DeepSeek
 
+需要确认真实模型连通后再进入演示时，在保存密钥的 Windows 账户下双击 [Start-DeepSeek.cmd](Start-DeepSeek.cmd)。它会用一次模拟问候验证 DeepSeek，可能产生少量 API 费用。验证通过后自动打开 [DeepSeek 演示](http://127.0.0.1:8767/)，失败时在终端提示原因并停止。启动检查不读取个人行程。后续每次对话是否使用模型，以页面的助手状态为准。
+
 在 Windows 终端从项目根目录运行 `.venv\Scripts\python.exe -m backend.deepseek`，在隐藏输入框中粘贴密钥。该命令也可覆盖旧密钥。凭据由 Windows 当前用户加密保存在 Git 忽略的 `.rbcc/deepseek.bin`。其他环境可以设置 `DEEPSEEK_API_KEY`。默认使用 `deepseek-flash`，可用 `DEEPSEEK_MODEL` 指定其他支持工具调用的模型。接口说明见 [DeepSeek 官方文档](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)。
 
-模型请求包含旅客输入、出行条件、行程阶段、登机口与已完成任务，可能产生 API 费用。设置 `RBCC_OFFLINE=1` 后启动可禁用模型。也可同时设置 `RBCC_LLM_URL`、`RBCC_LLM_MODEL` 和 `RBCC_LLM_KEY` 指定兼容服务。DeepSeek 专用密钥只用于官方端点。
+一次对话通常最多发起 6 轮模型请求。工具格式修复和末轮纠错各可增加一次，总计最多 8 次，可能产生 API 费用。请求包含本轮输入和当前行程最近保存的消息（最多 24 条），可能包含旅客条件以及工具返回的行程摘要、完成记录、设施和模拟政策片段。设置 `RBCC_OFFLINE=1` 或 `RBCC_AGENT_ENABLED=0` 后启动可禁用模型，保留地图和按钮操作。也可同时设置 `RBCC_LLM_URL`、`RBCC_LLM_MODEL` 和 `RBCC_LLM_KEY` 指定兼容服务。DeepSeek 专用密钥只用于官方端点。
 
 ## 验证产品与重建前端
 
-在装有项目依赖的虚拟环境中执行 `python -m unittest discover -s tests -v`。可选的浏览器测试需要本地服务在 8766 端口运行，另安装 Playwright 与 Chromium 后执行 `python tests/browser_smoke.py`。
+在装有项目依赖的虚拟环境中执行 `python -m unittest discover -s tests -v`。浏览器测试须安装 Playwright 与 Chromium。启动演示后执行 `python tests/browser_smoke.py`，默认访问 8766 端口。可用 `RBCC_TEST_URL` 指定服务地址。连接模型时会测试真实对话并产生调用费用，未连接时会检查错误提示。
 
-前端开发使用 Node.js 24 和 pnpm 11，修改源码后同步生成的 `frontend/index.html` 和 `frontend/dist/`。
+前端开发使用 Node.js 24 和 pnpm 11，修改源码后同步 `frontend/dist/`。
 
 ```sh
 cd frontend

@@ -1,0 +1,104 @@
+[
+  {
+    "document_id": "YG-002",
+    "path": "airport/domestic_departure.md",
+    "title": "国内航班出发指南",
+    "airport_id": "YGA",
+    "terminal": "T1",
+    "authority": "airport",
+    "airline": null,
+    "flight_types": [
+      "domestic"
+    ],
+    "facility_ids": [],
+    "version": "1.0",
+    "published_on": "2026-01-01",
+    "effective_from": "2026-01-01",
+    "effective_until": null,
+    "is_mock": true
+  },
+  {
+    "document_id": "YG-003",
+    "path": "airport/international_departure.md",
+    "title": "国际航班出发指南",
+    "airport_id": "YGA",
+    "terminal": "T1",
+    "authority": "airport",
+    "airline": null,
+    "flight_types": [
+      "international"
+    ],
+    "facility_ids": [
+      "IM01"
+    ],
+    "version": "1.0",
+    "published_on": "2026-01-01",
+    "effective_from": "2026-01-01",
+    "effective_until": null,
+    "is_mock": true
+  },
+  {
+    "document_id": "YG-004",
+    "path": "policies/baggage.md",
+    "title": "行李托运指南",
+    "airport_id": "YGA",
+    "terminal": "T1",
+    "authority": "airport",
+    "airline": null,
+    "flight_types": [
+      "domestic",
+      "international"
+    ],
+    "facility_ids": [
+      "B01-B03"
+    ],
+    "version": "1.0",
+    "published_on": "2026-01-01",
+    "effective_from": "2026-01-01",
+    "effective_until": null,
+    "is_mock": true
+  },
+  {
+    "document_id": "YG-005",
+    "path": "policies/security.md",
+    "title": "出发安检指南",
+    "airport_id": "YGA",
+    "terminal": "T1",
+    "authority": "airport",
+    "airline": null,
+    "flight_types": [
+      "domestic",
+      "international"
+    ],
+    "facility_ids": [
+      "SEC-A",
+      "SEC-B"
+    ],
+    "version": "1.0",
+    "published_on": "2026-01-01",
+    "effective_from": "2026-01-01",
+    "effective_until": null,
+    "is_mock": true
+  },
+  {
+    "document_id": "YG-006",
+    "path": "services/wheelchair.md",
+    "title": "轮椅与无障碍协助指南",
+    "airport_id": "YGA",
+    "terminal": "T1",
+    "authority": "airport",
+    "airline": null,
+    "flight_types": [
+      "domestic",
+      "international"
+    ],
+    "facility_ids": [
+      "ASST01"
+    ],
+    "version": "1.0",
+    "published_on": "2026-01-01",
+    "effective_from": "2026-01-01",
+    "effective_until": null,
+    "is_mock": true
+  }
+]

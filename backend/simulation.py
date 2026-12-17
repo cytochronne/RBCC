@@ -1,13 +1,11 @@
 """Event boundaries and observations for the simulated airport clock."""
 
-from .airport import CAT, seconds
-
-GATE_CHANGE = seconds("13:03")
+from .airport import seconds, visible_events
 
 
 def publications(profile, after, until):
     """Return only conditions that have been announced by the simulated time."""
-    for event in CAT["events"][profile["scenario"]]:
+    for event in visible_events(profile["flight"], profile["scenario"], until):
         at = seconds(event["published_at"])
         if not after < at <= until or not event["payload"]:
             continue
@@ -21,21 +19,29 @@ def boundary(state, target, inject):
     now = state["now"]
     events = [(target, 3, "tick", "")]
     if inject:
-        events.append((target, 0, "gate", ""))
-    if not state["reminder"]:
-        for step in state["plan"]["steps"]:
-            if step["task"] == "sit" and now < step["end"] <= target:
-                events.append((step["end"], 2, "leave", ""))
-    if state.get("t2"):
-        t, _, kind, message = min(events)
-        return t, kind, message
+        events.append((now, 0, "gate", inject))
+    steps = state["plan"]["steps"]
+    for step, nxt in zip(steps, steps[1:]):
+        if step["stay"] and step["task"] not in state["reminded"] and now < step["end"] <= target:
+            events.append(
+                (
+                    step["end"],
+                    2,
+                    "leave",
+                    dict(
+                        task=step["task"],
+                        label=step["label"],
+                        next=("Gate" if nxt["task"] == "scan" else nxt["label"]) + " " + nxt["dst"],
+                    ),
+                )
+            )
     for at, event in publications(state["profile"], now, target):
         if event["event_type"] == "GATE_CHANGE":
-            if state["gate"] == "G01":
-                events.append((at, 0, "gate", ""))
+            if state["gate"] == event["payload"]["old_gate"]:
+                events.append((at, 0, "gate", event["payload"]["new_gate"]))
         else:
             events.append((at, 1, "notice", event["title"]))
-    t, _, kind, message = min(events)
+    t, _, kind, message = min(events, key=lambda item: item[:2])
     return t, kind, message
 
 

@@ -38,7 +38,7 @@ def _read_local(encrypted):
 
 def config():
     """Preserve explicit compatible backends. Never send a DeepSeek key to a custom URL."""
-    if os.getenv("RBCC_OFFLINE") == "1":
+    if os.getenv("RBCC_OFFLINE") == "1" or os.getenv("RBCC_AGENT_ENABLED") == "0":
         return None
     url, model, key = (os.getenv("RBCC_LLM_" + k) for k in ("URL", "MODEL", "KEY"))
     if url and model and key:

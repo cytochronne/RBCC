@@ -6,7 +6,9 @@ from math import ceil
 
 
 class Blocked(Exception):
-    pass
+    def __init__(self, station, code="NO_ROUTE"):
+        super().__init__(station)
+        self.code = code
 
 
 def closed(env, station, t):
@@ -35,7 +37,7 @@ class Router:
                 self.adj[e["dst"]].append((e["src"], duration, e))
 
     def path(self, src, dst, start):
-        key = src, dst, start
+        key = src, dst, start if self.env["notices"] else None
         if key in self.cache:
             return self.cache[key]
         best, previous = {src: 0}, {}
