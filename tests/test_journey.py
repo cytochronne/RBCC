@@ -1,6 +1,5 @@
 """Full product API integration tests, isolated from personal sessions."""
 
-import json
 import os
 import tempfile
 import unittest
@@ -36,6 +35,11 @@ class Journey(unittest.TestCase):
             self.state = res.json()
         return self.state
 
+    def event(self, task, kind):
+        return next(
+            e for e in self.state["plan"]["events"] if e["task"] == task and e["kind"] == kind
+        )
+
     def test_preview_reversible(self):
         original = self.state["plan"]
         self.command("preview")
@@ -43,70 +47,118 @@ class Journey(unittest.TestCase):
         self.assertFalse(self.state["boarded"])
         self.assertEqual(self.state["done"], [])
         self.command("advance", at=seconds("12:33"))
-        self.command("delay", minutes=20)
+        self.command("delay", minutes=70)
         self.assertEqual(self.state["status"], "late")
         self.command("accept", 422)
         self.command("plan")
         self.assertEqual(self.state["plan"], original)
         self.command("live")
-        self.assertEqual(self.state["now"], seconds("12:20"))
+        self.assertEqual(self.state["now"], seconds(self.state["profile"]["start"]))
         self.assertEqual(self.state["done"], [])
 
+    def switch_gate(self):
+        self.command(
+            "profile",
+            activities=[
+                dict(
+                    type="charge",
+                    id="stop",
+                    duration_min=46,
+                    min_duration_min=5,
+                    after=["security"],
+                )
+            ],
+        )
+        before = self.state["plan"]["activities"][0]["duration_s"]
+        s = self.command("gate", gate="G02")
+        self.assertEqual(s["gate"], "G02")
+        self.assertEqual(s["done"], [])
+        self.assertEqual(s["plan"]["activities"][0]["duration_s"], before)
+        self.assertLess(s["proposal"]["activities"][0]["duration_s"], before)
+        return s
+
     def test_gate_switch_and_reminder(self):
-        s = self.command("gate")
-        self.assertEqual((s["gate"], s["now"]), ("G04", seconds("13:03")))
-        self.assertEqual(s["done"], ["bag", "security", "buy"])
-        self.assertEqual(s["plan"]["margins_s"]["scan"], 240)
-        self.assertEqual(s["proposal"]["coffee_s"], 540)
-        self.assertEqual(s["proposal"]["leave_by"], "13:09")
+        s = self.switch_gate()
         self.command("gate", 422)
         self.command("next", 422)
         self.command("accept")
         self.assertEqual(self.state["plan"]["plan_version"], s["proposal"]["plan_version"])
-        self.assertEqual(self.state["plan"]["steps"][-2]["arrival"], seconds("13:27"))
-        self.command("advance", at=seconds("13:40"))
-        self.assertTrue(self.state["reminder"])
-        self.assertEqual(self.state["now"], seconds("13:09"))
+        end = self.event("stop", "stay")["end"]
+        self.command("advance", at=seconds("14:00"))
+        self.assertEqual(self.state["now"], end)
+        self.assertEqual(self.state["reminded"], ["stop"])
+        self.assertIn("充电区", self.state["messages"][-1]["text"])
         self.command("next")
         self.assertFalse(self.state["boarded"])
-        self.assertEqual(self.state["now"], seconds("13:30"))
         self.command("next")
         self.assertEqual(self.state["status"], "boarded")
-        self.assertEqual(self.state["now"], seconds("13:33"))
         self.assertEqual(self.client.get(self.path).json(), self.state)
 
     def test_decline_retains_gate(self):
-        self.command("gate")
+        old = self.switch_gate()
         s = self.command("decline")
-        self.assertEqual(s["gate"], "G04")
-        self.assertEqual(s["plan"]["times"]["sit"], "13:15")
+        self.assertEqual(s["gate"], "G02")
+        self.assertEqual(s["plan"], old["plan"])
         self.assertEqual(s["status"], "tight")
+
+    def test_incremental_preview_and_partial_stay(self):
+        self.command(
+            "whatif",
+            upsert_activities=[dict(id="plug", type="charge", duration_min=15, after=["security"])],
+        )
+        self.command(
+            "whatif",
+            upsert_activities=[dict(id="second", type="wc", duration_min=3, after=["plug"])],
+        )
+        self.assertEqual(len(self.state["preview"]["activities"]), 2)
+        self.assertEqual(self.state["profile"]["activities"], [])
+        self.command("accept")
+        self.command("live")
+        stay = self.event("plug", "stay")
+        self.command("advance", at=stay["start"] + 120)
+        self.command("profile", 422, remove_activities=["plug"])
+        self.command("gate", gate="G04")
+        self.assertEqual(self.state["plan"]["activities"][0]["duration_s"], 900)
+        self.assertEqual(
+            sum(
+                e["duration_s"]
+                for e in self.state["plan"]["events"]
+                if e["task"] == "plug" and e["kind"] == "stay"
+            ),
+            900,
+        )
         self.command("next")
-        self.assertEqual(self.state["now"], seconds("13:15"))
+        self.assertEqual(self.state["now"], stay["end"])
+        self.command("next")
+        self.assertEqual(self.state["reminded"], ["plug", "second"])
+        self.command("profile", 422, upsert_activities=[dict(id="plug", duration_min=22)])
 
     def test_queue_update(self):
         self.command("live")
-        s = self.command("advance", at=seconds("12:30"))
-        self.assertEqual(s["active"]["remaining_s"], 360)
+        queue = self.event("bag", "queue")
+        expected = self.state["plan"]["times"]["bag"]
+        s = self.command("advance", at=queue["start"] + 30)
+        self.assertEqual(s["active"]["remaining_s"], queue["duration_s"] - 30)
         self.command("profile", speed=1.0)
-        self.assertEqual(self.state["plan"]["times"]["bag"], "12:40")
+        self.assertEqual(self.state["plan"]["times"]["bag"], expected)
         s = self.command("observe", minutes=5)
         self.assertEqual(s["active"]["remaining_s"], 300)
-        self.assertEqual(s["plan"]["times"]["bag"], "12:39")
+        self.assertEqual(self.event("bag", "service")["start"], s["now"] + 300)
         self.assertEqual(s["done"], [])
         self.command("next")
         self.assertEqual(self.state["done"], ["bag"])
-        self.command("advance", 422, at=seconds("12:00"))
+        self.command("advance", 422, at=queue["start"])
 
     def test_airport_notice_shared_but_other_flight_gate_ignored(self):
-        self.command("profile", scenario="DISRUPTION")
+        self.command("profile", scenario="DISRUPTION", flight="FL006")
         self.command("live")
+        self.command("advance", at=seconds("13:15"))
         s = self.command("advance", at=seconds("13:15"))
         self.assertEqual(s["now"], seconds("12:45"))
-        self.assertEqual(s["gate"], "G01")
+        self.assertEqual(s["gate"], "G02")
         self.assertIn("电梯", s["messages"][-1]["text"])
         s = self.command("advance", at=seconds("13:15"))
-        self.assertEqual(s["gate"], "G01")
+        self.assertEqual(s["gate"], "G02")
         self.assertEqual(s["now"], seconds("13:15"))
         self.assertIsNone(s["proposal"])
 
@@ -122,18 +174,19 @@ class Journey(unittest.TestCase):
     def test_actual_confirmation_checks_current_service(self):
         self.command("live")
         s = self.command("confirm", task="security")
-        self.assertEqual((s["now"], s["done"]), (seconds("12:20"), []))
+        self.assertEqual((s["now"], s["done"]), (seconds(self.state["profile"]["start"]), []))
         self.assertIn("核实", s["messages"][-1]["text"])
-        self.command("advance", at=seconds("12:38"))
-        self.command("confirm", 422, task="bag", at=seconds("12:40"))
+        t = self.event("bag", "service")["start"] + 60
+        self.command("advance", at=t)
+        self.command("confirm", 422, task="bag", at=t + 60)
         s = self.command("confirm", task="bag")
-        self.assertEqual((s["now"], s["done"]), (seconds("12:38"), ["bag"]))
-        self.assertEqual(s["plan"]["times"]["bag"], "12:38")
+        self.assertEqual((s["now"], s["done"]), (t, ["bag"]))
+        self.assertEqual(seconds(s["plan"]["times"]["bag"]), t)
 
     def test_late_cannot_auto_board(self):
         self.command("live")
-        self.command("advance", at=seconds("12:30"))
-        s = self.command("observe", minutes=40)
+        self.command("advance", at=self.event("bag", "queue")["start"] + 60)
+        s = self.command("observe", minutes=90)
         self.assertEqual(s["status"], "late")
         self.command("next", 422)
         self.command("advance", 422, at=seconds("14:00"))
@@ -149,6 +202,33 @@ class Journey(unittest.TestCase):
         self.command("next", 422)
         self.command("closure", station="E2")
         self.assertEqual(self.state["status"], "ok")
+
+    def test_skipped_stop_does_not_block_later_replanning(self):
+        self.command(
+            "profile",
+            activities=[
+                dict(
+                    id="skip",
+                    facility_id="CH02",
+                    duration_min=5,
+                    required=False,
+                    before=["security"],
+                )
+            ],
+        )
+        self.command("live")
+        self.command("next")
+        self.command("next")
+        self.assertIn("security", self.state["done"])
+        s = self.command("gate", gate="G04")
+        self.assertEqual(s["status"], "ok")
+        self.assertEqual(s["plan"]["excluded_activities"], [dict(id="skip", reason="PAST_STAGE")])
+
+    def test_gate_announcement_before_start(self):
+        s = self.command("profile", flight="FL001", scenario="DISRUPTION", start="13:04", bag=False)
+        self.assertEqual(s["gate"], "G04")
+        self.assertEqual(s["flight"]["gate"], s["gate"])
+        self.assertEqual(s["plan"]["steps"][-2]["dst"], s["gate"])
 
     def test_input_and_version(self):
         self.command("profile", 422, speed=0)

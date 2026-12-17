@@ -35,7 +35,7 @@ class Router:
                 self.adj[e["dst"]].append((e["src"], duration, e))
 
     def path(self, src, dst, start):
-        key = src, dst, start
+        key = src, dst, start if self.env["notices"] else None
         if key in self.cache:
             return self.cache[key]
         best, previous = {src: 0}, {}

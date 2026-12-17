@@ -1,224 +1,513 @@
-"""A4. Evaluate complete candidates, including every movement and service."""
+"""A4. Search legal orders, service points, optional visits and dwell durations."""
 
+from itertools import combinations
 from .tasks import tasks
 from .waiting import predict_wait, Missing
 from .routing import Blocked, closed
 
+SEARCH_LIMIT = 40000
+
 
 def stamp(t):
-    hh, remainder = divmod(t, 3600)
-    mm, ss = divmod(remainder, 60)
-    return f"{hh:02d}:{mm:02d}" + (f":{ss:02d}" if ss else "")
+    h, r = divmod(t, 3600)
+    m, s = divmod(r, 60)
+    return f"{h:02d}:{m:02d}" + (f":{s:02d}" if s else "")
 
 
-def evaluate(j, router, security, coffee):
-    flight, p, env = j["flight"], j["profile"], router.env
-    t, node = j["at_s"], j["pos"]
-    events, steps, predictions = list(j["prefix"]), list(j["history"]), []
-    margins = {}
-    elapsed = j.get("rest_elapsed", 0)
-    keep = max(coffee * 60, p["rest"] * 60, elapsed)
-    if "sit" in j["done"]:
-        keep = elapsed
+def seconds(hm):
+    h, m = map(int, hm.split(":"))
+    return h * 3600 + m * 60
 
-    def emit(kind, dt, destination, **details):
+
+def visit(j, router, spec, dst, node, t, start, partial=None):
+    """Compute movement, opening, queue and service once for all dwell choices."""
+    env = router.env
+    flight = j["flight"]
+    task = spec["task"]
+    a = spec["activity"]
+    f = env["facilities"].get(dst)
+    label = "登机" if task == "board" else "登机口检票" if task == "scan" else f["name"]
+    events = []
+
+    def emit(kind, dt, target, **attributes):
         nonlocal t, node
-        events.append(
-            dict(
-                kind=kind,
-                task=task,
-                src=node,
-                dst=destination,
-                start=t,
-                end=t + dt,
-                duration_s=dt,
-                label=label,
-                **details,
+        if dt:
+            events.append(
+                dict(
+                    kind=kind,
+                    task=task,
+                    label=label,
+                    src=node,
+                    dst=target,
+                    start=t,
+                    end=t + dt,
+                    duration_s=dt,
+                    **attributes,
+                )
             )
-        )
-        node = destination
+        node = target
         t += dt
 
-    for spec in tasks(j, security, coffee):
-        task, dst, label = spec["task"], spec["dst"], spec["label"]
-        if task in j["done"]:
-            continue
-        # Preserve the original start and already walked part of a split leg.
-        start = steps[-1]["end"] if steps else (events[0]["start"] if events else t)
-        for edge in router.path(node, dst, t):
-            emit(
-                "move",
-                edge["duration_s"],
-                edge["dst"],
-                edge_id=edge["edge_id"],
-                metres=edge["metres"],
-                type=edge["type"],
-            )
-        arrive = t
-        opening = 0
-        wait = service = 0
-        if task == "sit":
-            if closed(env, dst, t) and not elapsed:
-                raise Blocked(dst)
-            arrive -= elapsed
-            service = keep - elapsed
-            if service:
-                emit("rest", service, node)
-        elif task != "board":
-            f = env["facilities"][dst]
-            opening = f["opens"]
-            if task in ("checkin", "bag"):
-                opening = max(opening, flight["checkin_open"])
-            if task == "scan":
-                opening = max(opening, flight["boarding_start"])
-            if t < opening:
-                emit("opening", opening - t, node)
-            if t >= f["closes"] or closed(env, dst, t):
-                raise Blocked(dst)
-            if task == "wc":
-                service = 180
-            elif task != "buy" or coffee:
-                wait = predict_wait(env, dst, t)
-                if f["has_queue"]:
-                    predictions.append(
-                        dict(
-                            station_id=dst,
-                            arrival_at=stamp(t),
-                            sample=stamp(t // 300 * 300),
-                            wait_s=wait,
-                            method="table",
-                            source="peak_adjusted" if env["peak"] else "baseline",
-                            fallback=None,
-                        )
-                    )
-                service = f["processing_min"] * 60
-            if wait:
-                emit("queue", wait, node)
-            if service:
-                emit("service", service, node)
-        steps.append(
-            dict(
-                **spec,
-                start=start,
-                arrival=arrive,
-                end=t,
-                wait=wait,
-                service=keep if task == "sit" else service,
-                move=arrive - start,
-            )
+    if partial:
+        return dict(partial), events, t
+    moving = t - start
+    for edge in router.path(node, dst, t):
+        # Wait on the public side of the final one-way boarding edge. The gate
+        # can change while waiting and there is no route back after crossing.
+        if task == "scan" and edge["dst"] == dst:
+            delay = max(f["opens"], flight["boarding_start"]) - t - edge["duration_s"]
+            if delay > 0:
+                emit("opening", delay, node)
+        moving += edge["duration_s"]
+        emit(
+            "move",
+            edge["duration_s"],
+            edge["dst"],
+            edge_id=edge["edge_id"],
+            metres=edge["metres"],
+            type=edge["type"],
         )
-    times = {s["task"]: s["end"] for s in steps}
-    for key in ("checkin", "bag", "scan"):
-        if key in times:
-            margins[key] = flight[key] - times[key]
-    late = [k for k, v in margins.items() if v < 0]
-    deficit = max(0, p["buffer"] * 60 - margins["scan"])
-    status = "late" if late else "tight" if deficit else "ok"
-    walk = sum(e.get("metres", 0) for e in events)
-    delay = sum(e["duration_s"] for e in events if e["kind"] == "queue")
-    cost = {"walk": walk, "wait": delay, "time": t}[p["prefer"]]
-    rank = (len(late), sum(-margins[k] for k in late), deficit, -keep, -coffee, cost, t, security)
-    if deficit and p.get("strict_buffer") and not late:
-        status = "blocked"
-    return dict(
-        status=status,
-        security=security,
-        times={k: stamp(v) for k, v in times.items()},
-        margins_s=margins,
-        meets_buffer=not deficit,
-        buffer_gap_s=deficit,
-        coffee_s=keep,
-        walk_m=round(walk, 2),
-        wait_s=delay,
-        steps=steps,
-        events=events,
-        prediction_details=predictions,
-        rank=rank,
-        first_late=next(iter(late), None),
+    arrival = t
+    wait = service = 0
+    close = 86400
+    sample = None
+    if task != "board":
+        opening, close = f["opens"], f["closes"]
+        if task in ("checkin", "bag"):
+            opening = max(opening, flight["checkin_open"])
+        elif task == "scan":
+            opening = max(opening, flight["boarding_start"])
+        if a and a["time_window"]:
+            opening = max(opening, seconds(a["time_window"]["start"]))
+            close = min(close, seconds(a["time_window"]["end"]))
+        if t < opening:
+            emit("opening", opening - t, node)
+        if t >= close or closed(env, dst, t):
+            raise Blocked(dst)
+        wait = predict_wait(env, dst, t)
+        if f["has_queue"]:
+            slot = env["step_s"]
+            sample = dict(
+                station_id=dst,
+                arrival_at=stamp(t),
+                sample=stamp(t // slot * slot),
+                wait_s=wait,
+                method="table",
+                source="simulator",
+            )
+        service = f["processing_min"] * 60
+        emit("queue", wait, node)
+        emit("service", service, node)
+    step = dict(
+        task=task,
+        label=label,
+        dst=dst,
+        deadline=spec["deadline"],
+        start=start,
+        arrival=arrival,
+        move=moving,
+        wait=wait,
+        service=service,
+        stay=0,
+        close=close,
+        activity_ids=[task] if a else [],
+        sample=sample,
+    )
+    return step, events, t
+
+
+def fits(env, step, end):
+    return (
+        step["dst"] not in env["closed"]
+        and end <= step["close"]
+        and not any(
+            e["station"] == step["dst"]
+            and e.get("status") == "closed"
+            and step["arrival"] < e["end"]
+            and end > e["start"]
+            for e in env["notices"]
+        )
     )
 
 
-def latest_departure(j, router, best):
-    """Try the last second in each eligible gate queue slot and replay the final leg."""
-    steps = best["steps"]
-    if len(steps) < 3 or steps[-3]["task"] != "sit" or "sit" in j["done"]:
-        return None
-    pause, scan = steps[-3:-1]
-    gate = scan["dst"]
-    flight = j["flight"]
-    f = router.env["facilities"][gate]
-    opening = max(flight["boarding_start"], f["opens"])
-    latest = flight["scan"] - j["profile"]["buffer"] * 60 - scan["service"]
-    sample = min(latest, f["closes"] - 1)
-    while sample >= opening:
-        try:
-            wait = predict_wait(router.env, gate, sample)
-            arrival = min(sample, latest - wait)
-            leave = arrival - scan["move"]
-            if arrival >= max(opening, sample // 300 * 300):
-                path = router.path(pause["dst"], gate, leave)
-                actual = leave + sum(e["duration_s"] for e in path)
-                if actual == arrival and actual + predict_wait(router.env, gate, actual) <= latest:
-                    return stamp(leave)
-        except (Blocked, Missing):
-            pass
-        sample = sample // 300 * 300 - 1
-    return None
+def benefit(activity, stay):
+    target = activity["duration_min"] * 60
+    return activity["priority"] * (1 + min(stay / target, 1) if target else 2)
+
+
+def finish(j, steps, events, excluded, requests):
+    f, p = j["flight"], j["profile"]
+    times = {}
+    margins = {}
+    security = None
+    utility = 0
+    visits = []
+    for step in steps:
+        task = step["task"]
+        times[task] = stamp(step["end"])
+        if step["deadline"]:
+            margins[task] = f[step["deadline"]] - step["end"]
+        if task == "security":
+            security = step["dst"]
+        for key in step["activity_ids"]:
+            a = requests[key]
+            stay = step["durations"][key]
+            times[key] = stamp(step["end"] - step["stay"] + stay)
+            utility += benefit(a, stay)
+            visits.append(
+                dict(
+                    id=key,
+                    facility_id=step["dst"],
+                    arrival=stamp(step["arrival"]),
+                    start=stamp(step["end"] - step["stay"]),
+                    end=times[key],
+                    duration_s=stay,
+                    requested_min=a["duration_min"],
+                )
+            )
+    late = [k for k, v in margins.items() if v < 0]
+    gap = max(0, p["buffer"] * 60 - margins["scan"])
+    status = "late" if late else ("blocked" if p["strict_buffer"] else "tight") if gap else "ok"
+    walk = round(sum(e.get("metres", 0) for e in events), 2)
+    delay = sum(e["duration_s"] for e in events if e["kind"] == "queue")
+    end = steps[-1]["end"]
+    gate_wait = sum(
+        e["duration_s"] for e in events if e["task"] == "scan" and e["kind"] == "opening"
+    )
+    cost = {"walk": walk, "wait": delay, "time": end - gate_wait}[p["prefer"]]
+    rank = (len(late), sum(-margins[k] for k in late), gap, -utility, cost, end, walk)
+    return dict(
+        status=status,
+        security=security,
+        times=times,
+        margins_s=margins,
+        meets_buffer=not gap,
+        buffer_gap_s=gap,
+        walk_m=walk,
+        wait_s=delay,
+        steps=steps,
+        events=events,
+        prediction_details=[s["sample"] for s in steps if s["sample"]],
+        rank=rank,
+        first_late=next(iter(late), None),
+        activities=visits,
+        excluded_activities=[dict(id=k) for k in sorted(excluded)],
+    )
+
+
+def latest_departures(j, router, plan, specs):
+    """Replay the entire chosen suffix. Only publish a departure we verified."""
+    cutoff = j["flight"]["scan"] - j["profile"]["buffer"] * 60
+    for i, step in enumerate(plan["steps"]):
+        if not step["activity_ids"] or step["task"] in j["done"]:
+            continue
+        limit = min(cutoff, step["close"])
+        for leave in range(limit, step["end"] - 1, -60):
+            if not fits(router.env, step, leave):
+                continue
+            t = leave
+            pos = step["dst"]
+            try:
+                for nxt in plan["steps"][i + 1 :]:
+                    spec = specs[nxt["task"]]
+                    part, _, t = visit(j, router, spec, nxt["dst"], pos, t, t)
+                    pos = part["dst"]
+                    t += nxt["stay"]
+                    if not fits(router.env, part, t) or t > j["flight"].get(
+                        part["deadline"], cutoff
+                    ):
+                        raise Blocked(pos)
+                    if nxt["task"] == "scan":
+                        if t <= cutoff:
+                            step["leave_by"] = stamp(leave)
+                        break
+                if "leave_by" in step:
+                    break
+            except (Blocked, Missing):
+                continue
+        step.setdefault("leave_by", stamp(step["end"]))
 
 
 def optimize(j, router):
-    candidates, missing, blocked = [], [], []
-    options = j.get("eligible", ["A", "B"])
-    if "security" in j["done"]:
-        options = [j["security"]]
-    p = j["profile"]
-    minimum = min(p["coffee"], p["rest"])
-    stays = sorted({0, *range(minimum, p["coffee"] + 1)})
-    if "sit" in j["done"] or j.get("lock_coffee"):
-        stays = [p["coffee"]]
-    for sec in options:
-        for minutes in stays:
-            try:
-                candidates.append(evaluate(j, router, sec, minutes))
-            except Blocked as exc:
-                blocked.append(str(exc))
-            except Missing as exc:
-                missing.append(str(exc))
-    if not candidates:
+    p, env = j["profile"], router.env
+    specs = tasks(j, env)
+    requests = {a["id"]: a for a in p["activities"]}
+    done = set(j["done"])
+    partial = j.get("partial")
+    locked = j.get("locked")
+    past = {k for k, s in specs.items() if s.get("past")}
+    optional = [k for k, a in requests.items() if not a["required"] and k not in done | past]
+    if partial:
+        optional = [k for k in optional if k not in partial["activity_ids"]]
+    best = None
+    by_security = {}
+    possible = {}
+    overdue = set()
+    errors = set()
+    missing = set()
+    explored = 0
+    attempts = 0
+
+    # At the same time and location, identical remaining tasks have the
+    # same possible suffixes. Keep the best prefix per security alternative.
+    labels = {}
+    budget = SEARCH_LIMIT
+    seed = None
+
+    def search(left, node, t, steps, events, excluded, score=(0, 0, 0, 0, 0), security=None):
+        nonlocal best, explored, attempts
+        if attempts >= budget:
+            return
+        if not left:
+            candidate = finish(j, steps, events, excluded, requests)
+            explored += 1
+            if best is None or candidate["rank"] < best["rank"]:
+                best = candidate
+            sec = candidate["security"]
+            if sec not in by_security or candidate["rank"] < by_security[sec]["rank"]:
+                by_security[sec] = candidate
+            for k in requests.keys() - excluded:
+                if k not in possible or candidate["rank"] < possible[k]["rank"]:
+                    possible[k] = candidate
+            return
+        state = (frozenset(left), node, t, security)
+        if state in labels and labels[state] <= score:
+            return
+        labels[state] = score
+        attempts += 1
+        # A prefix can never recover time already spent past a deadline.
+        if best and not best["first_late"] and t > j["flight"]["scan"] and "scan" in left:
+            overdue.update(requests.keys() - excluded)
+            return
+        active = partial if partial and partial["task"] in left else None
+        ready = [specs[k] for k in specs if k in left and not specs[k]["requires"] & left]
+        # Try downstream controls first, then the highest priority visits.
+        if active:
+            ready = [s for s in ready if s["task"] == active["task"]]
+        ready.sort(key=lambda x: -(x["activity"] or {}).get("priority", 11))
+        for spec in ready:
+            key = spec["task"]
+            a = spec["activity"]
+            targets = spec["targets"]
+            if active:
+                targets = [active["dst"]]
+            elif locked is not None and a:
+                targets = [locked[key]["facility_id"]]
+            start = steps[-1]["end"] if steps else (events[0]["start"] if events else t)
+            for dst in targets:
+                if attempts >= budget:
+                    return
+                attempts += 1
+                try:
+                    step, leg, at = visit(j, router, spec, dst, node, t, start, active)
+                except Blocked:
+                    errors.add(dst)
+                    continue
+                except Missing:
+                    missing.add(dst)
+                    continue
+                elapsed = active["stay"] if active else 0
+                options = [0]
+                if a:
+                    target = max(elapsed, a["duration_min"] * 60)
+                    minimum = max(elapsed, a["min_duration_min"] * 60)
+                    # Above the requested duration there is no extra utility.
+                    options = [target]
+                    if minimum < target:
+                        options += [minimum, *range(target - 60, minimum, -60)]
+                    if seed:
+                        options = [minimum if seed == "minimum" else target]
+                    if locked is not None:
+                        options = [max(elapsed, locked[key]["duration_s"])]
+                    if active and len(active["activity_ids"]) > 1:
+                        options = [active["durations"][key]]
+                for duration in options:
+                    if attempts >= budget:
+                        return
+                    attempts += 1
+                    # A single visit can satisfy multiple explicitly shareable
+                    # activities at the same point, with no duplicate service.
+                    groups = [{key: duration} if a else {}]
+                    if active:
+                        groups = [dict(active["durations"])]
+                        if groups[0][key] > elapsed:
+                            groups[0][key] = duration
+                    elif a and a["can_overlap"] and not step["service"] and not step["wait"]:
+                        for other in ready:
+                            b = other["activity"]
+                            if (
+                                b
+                                and b["can_overlap"]
+                                and b["id"] != key
+                                and dst in other["targets"]
+                                and not b["time_window"]
+                                and not a["time_window"]
+                            ):
+                                if locked is None or locked[b["id"]]["facility_id"] == dst:
+                                    groups.append(
+                                        {
+                                            key: duration,
+                                            b["id"]: (
+                                                locked[b["id"]]["duration_s"]
+                                                if locked is not None
+                                                else b["duration_min"] * 60
+                                            ),
+                                        }
+                                    )
+                    for durations in groups:
+                        stay = max(durations.values(), default=0)
+                        end = at + stay - elapsed
+                        if not fits(env, step, end):
+                            errors.add(dst)
+                            continue
+                        new = dict(
+                            step,
+                            end=end,
+                            stay=stay,
+                            durations=durations,
+                            activity_ids=list(durations),
+                        )
+                        if start < t and not active:
+                            new["move"] -= sum(
+                                e["duration_s"]
+                                for e in events
+                                if e["start"] >= start and e["kind"] != "move"
+                            )
+                        extra = []
+                        if end > at:
+                            extra.append(
+                                dict(
+                                    kind="stay",
+                                    task=key,
+                                    src=dst,
+                                    dst=dst,
+                                    label=step["label"],
+                                    start=at,
+                                    end=end,
+                                    duration_s=end - at,
+                                )
+                            )
+                        late = (
+                            max(0, end - j["flight"][step["deadline"]]) if step["deadline"] else 0
+                        )
+                        preference = 0
+                        if p["prefer"] == "wait":
+                            preference = step["wait"]
+                        elif p["prefer"] == "time" and key == "scan":
+                            preference = -sum(
+                                e["duration_s"] for e in leg if e["kind"] == "opening"
+                            )
+                        cost = (
+                            score[0] + int(late > 0),
+                            score[1] + late,
+                            score[2] - sum(benefit(requests[k], v) for k, v in durations.items()),
+                            score[3] + preference,
+                            score[4] + sum(e.get("metres", 0) for e in leg),
+                        )
+                        search(
+                            left - {key} - durations.keys(),
+                            dst,
+                            end,
+                            steps + [new],
+                            events + leg + extra,
+                            excluded,
+                            cost,
+                            dst if key == "security" else security,
+                        )
+
+    def explore(excluded):
+        nonlocal attempts
+        attempts += 1
+        labels.clear()
+        excluded = excluded | past
+        search(
+            specs.keys() - done - excluded, j["pos"], j["at_s"], j["history"], j["prefix"], excluded
+        )
+
+    # Get usable plans early. Trying all lengths of the largest subset first
+    # can otherwise spend the whole budget before a smaller combination is seen.
+    if locked is None and len(requests) >= 3:
+        excluded = set(optional)
+        for key in [None, *sorted(optional, key=lambda k: -requests[k]["priority"])]:
+            if attempts >= SEARCH_LIMIT // 4:
+                break
+            trial = excluded - {key}
+            for seed in ("minimum", "target"):
+                budget = min(attempts + 450, SEARCH_LIMIT // 4)
+                explore(trial)
+            if best:
+                excluded = {x["id"] for x in best["excluded_activities"]}
+        seed = None
+        budget = SEARCH_LIMIT
+    if locked is not None:
+        subsets = [set(optional) - locked.keys()]
+    else:
+        # Include a mandatory-only reference, then enumerate optional subsets.
+        subsets = (
+            set(group)
+            for n in [len(optional), *range(len(optional))]
+            for group in combinations(optional, n)
+        )
+    for excluded in subsets:
+        explore(excluded)
+        if attempts >= SEARCH_LIMIT:
+            break
+
+    limited = attempts >= SEARCH_LIMIT
+    if not best:
         return dict(
-            status="needs_info" if missing else "blocked",
-            reason_codes=sorted(set(missing or blocked)),
+            status="needs_info" if missing or limited else "blocked",
+            reason_codes=["SEARCH_LIMIT"] if limited else sorted(missing or errors),
             events=[],
             steps=[],
             alternatives=[],
+            activities=[],
+            excluded_activities=[],
         )
-    candidates.sort(key=lambda c: c["rank"])
-    best = candidates[0]
     best.pop("rank")
-    best["leave_by"] = latest_departure(j, router, best)
-    choices = []
-    for sec in options:
-        c = next((c for c in candidates if c["security"] == sec), None)
-        if c:
-            s = next((s for s in c["steps"] if s["task"] == "security"), None)
-            if s:
-                choices.append(
-                    dict(
-                        security=sec,
-                        wait=s["wait"],
-                        move=s["move"],
-                        end=s["end"],
-                        status=c["status"],
-                        coffee_s=c["coffee_s"],
-                        margins_s=c["margins_s"],
+    best["alternatives"] = []
+    for sec, other in sorted(by_security.items()):
+        step = next((s for s in other["steps"] if s["task"] == "security"), None)
+        if step:
+            best["alternatives"].append(
+                dict(
+                    security=sec,
+                    wait=step["wait"],
+                    move=step["move"],
+                    end=step["end"],
+                    status=other["status"],
+                    margins_s=other["margins_s"],
+                    activity_ids=[a["id"] for a in other["activities"]],
+                )
+            )
+    for exclusion in best["excluded_activities"]:
+        if exclusion["id"] in past:
+            exclusion["reason"] = "PAST_STAGE"
+            continue
+        other = possible.get(exclusion["id"])
+        exclusion["reason"] = (
+            "SEARCH_LIMIT"
+            if limited
+            else (
+                "DEADLINE"
+                if not other and exclusion["id"] in overdue
+                else (
+                    "NO_FEASIBLE_ROUTE"
+                    if not other
+                    else (
+                        "DEADLINE"
+                        if other["first_late"]
+                        else "BUFFER" if other["buffer_gap_s"] else "LOWER_UTILITY"
                     )
                 )
-    best["alternatives"] = choices
+            )
+        )
+    best["search"] = dict(evaluated=explored, limited=limited)
     best["reason_codes"] = [best["status"].upper()]
+    if limited:
+        best["reason_codes"].append("SEARCH_LIMIT")
     if best["status"] == "blocked":
         best["reason_codes"].append("BUFFER_REQUIRED")
-    if p["step_free"]:
-        best["reason_codes"].append("STEP_FREE")
-    if best["coffee_s"] < p["coffee"] * 60:
-        best["reason_codes"].append("SHORTER_BREAK")
+    if best["status"] == "ok":
+        latest_departures(j, router, best, specs)
     return best

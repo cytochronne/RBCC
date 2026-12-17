@@ -42,7 +42,10 @@ def load(jid):
         row = db.execute("SELECT state FROM journeys WHERE id=?", (jid,)).fetchone()
     if row is None:
         raise HTTPException(404, "行程不存在")
-    return json.loads(row[0])
+    state = json.loads(row[0])
+    if "activities" not in state["profile"]:
+        raise HTTPException(409, "旧版行程已保留，请在新版地图中新建行程")
+    return state
 
 
 class Command(BaseModel):

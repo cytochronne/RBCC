@@ -17,6 +17,14 @@ QUESTION = "我坐 FL001 去东京，要检查护照吗？我妈妈需要轮椅�
 FOLLOWUP = "如果全程不走楼梯，还能喝咖啡吗？"
 
 
+def visit(minutes):
+    return {
+        "upsert_activities": [
+            dict(id="rest", type="seat", duration_min=minutes, after=["security"])
+        ]
+    }
+
+
 def call(cid, name, **args):
     return dict(id=cid, type="function", function=dict(name=name, arguments=json.dumps(args)))
 
@@ -110,21 +118,27 @@ class Agent(unittest.TestCase):
                 reply(call("a", "get_journey_context"), call("b", "get_facility_info")),
                 reply(
                     call("c", "get_facility_info", station="FD02"),
-                    call("d", "simulate_plan", changes={"coffee": 0}),
+                    call(
+                        "d",
+                        "simulate_plan",
+                        changes={
+                            "activities": [dict(id="meal", facility_id="FD02", duration_min=10)]
+                        },
+                    ),
                 ),
                 reply(text=final),
             ]
         )
         self.assertEqual(self.chat(text), final)
         self.assertEqual(self.state["tool"], "whatif")
-        self.assertEqual(self.state["profile"]["coffee"], 15)
-        self.assertEqual(self.state["preview"]["coffee"], 0)
+        self.assertEqual(self.state["profile"]["activities"], [])
+        self.assertEqual(self.state["plan"]["activities"][0]["facility_id"], "FD02")
         self.assertNotIn("buy", self.state["plan"]["times"])
         results = self.tool_results(post)
         self.assertEqual(list(results), list("abcd"))
-        self.assertEqual(results["b"]["FD02"][0], results["c"]["name"])
+        self.assertEqual(results["b"]["FD02"]["name"], results["c"]["name"])
         self.assertEqual(results["d"]["times"], self.state["plan"]["times"])
-        self.assertNotIn("meal", results["d"]["profile"])
+        self.assertIn("meal", results["d"]["times"])
         self.assertEqual([m["text"] for m in self.state["messages"]], [text, final])
 
     def test_raw_history_and_policy_results_go_to_model(self):
@@ -164,6 +178,42 @@ class Agent(unittest.TestCase):
         self.assertEqual(self.state["plan"]["times"]["scan"], "13:23")
         self.assertEqual(self.state["profile"], before["profile"])
 
+    def test_activity_tools_share_flight_times_and_preserve_other_visits(self):
+        from backend.tools import Tools, definitions
+        from backend.airport import FLIGHTS
+        from backend.journey import fresh
+
+        tools = Tools(fresh("test"))
+        self.assertNotIn("$ref", json.dumps(definitions()))
+        self.assertEqual({row["id"] for row in tools.list_flights()}, set(FLIGHTS))
+        info = tools.get_facility_info(station="CH02")
+        self.assertTrue(info["activity"])
+        self.assertNotIn("wait_s", info)
+        a = tools.simulate_plan(
+            {"activities": [dict(id="battery", type="charge", duration_min=10, after=["security"])]}
+        )
+        b = tools.simulate_plan(
+            {
+                "upsert_activities": [
+                    dict(id="meal", type="food", duration_min=15, after=["battery"])
+                ]
+            }
+        )
+        self.assertEqual([v["facility_id"] for v in b["activities"]], ["CH02", "FD02"])
+        self.assertEqual(b["deadlines"]["scan"], FLIGHTS[b["profile"]["flight"]]["scan"])
+        self.assertNotEqual(b["deadlines"]["scan"], b["times"]["scan"])
+        c = tools.simulate_plan(
+            {
+                "remove_activities": ["meal"],
+                "upsert_activities": [dict(id="battery", duration_min=20)],
+            }
+        )
+        self.assertEqual([v["duration_s"] for v in c["activities"]], [1200])
+        self.assertEqual(tools.simulate_plan({}, base="formal")["activities"], [])
+        self.assertEqual(
+            tools.simulate_plan({}, base=a["candidate_id"])["activities"], a["activities"]
+        )
+
     def test_model_updates_without_matching_a_local_phrase(self):
         post = self.model(
             [
@@ -189,10 +239,8 @@ class Agent(unittest.TestCase):
     def test_invalid_call_is_returned_to_the_model_for_correction(self):
         post = self.model(
             [
-                reply(
-                    call("a", "unknown_tool"), call("b", "simulate_plan", changes={"coffee": 999})
-                ),
-                reply(call("c", "simulate_plan", changes={"coffee": 5})),
+                reply(call("a", "unknown_tool"), call("b", "simulate_plan", changes=visit(-1))),
+                reply(call("c", "simulate_plan", changes=visit(5))),
                 reply(text="按五分钟算好了。"),
             ]
         )
@@ -200,53 +248,55 @@ class Agent(unittest.TestCase):
         results = self.tool_results(post)
         self.assertIn("error", results["a"])
         self.assertIn("error", results["b"])
-        self.assertEqual(results["c"]["coffee_s"], 300)
-        self.assertEqual(self.state["preview"]["coffee"], 5)
+        self.assertEqual(results["c"]["activities"][0]["duration_s"], 300)
+        self.assertEqual(self.state["preview"]["activities"][0]["duration_min"], 5)
 
     def test_multiple_trials_model_selects_and_applies(self):
         def choose(url, **kwargs):
             last = kwargs["json"]["messages"][-1]
             if last["role"] == "user":
                 return reply(
-                    call("a", "simulate_plan", changes={"coffee": 5}),
-                    call("b", "simulate_plan", changes={"coffee": 15}),
+                    call("a", "simulate_plan", changes=visit(5)),
+                    call("b", "simulate_plan", changes=visit(15)),
                     call("c", "compare_plans"),
                 )
             if last["tool_call_id"] == "d":
                 return reply(text="我选第一种。")
             plans = json.loads(last["content"])["candidates"]
-            self.assertEqual([p["coffee_s"] for p in plans], [300, 900])
+            self.assertEqual([p["activities"][0]["duration_s"] for p in plans], [300, 900])
             return reply(call("d", "preview_plan", candidate_id=plans[0]["plan_version"]))
 
         self.model(choose)
         self.chat("对比一下两种停留时长")
-        self.assertEqual(self.state["preview"]["coffee"], 5)
-        self.assertEqual(self.state["profile"]["coffee"], 15)
+        self.assertEqual(self.state["preview"]["activities"][0]["duration_min"], 5)
+        self.assertEqual(self.state["profile"]["activities"], [])
         key = self.state["plan"]["plan_version"]
         self.model([reply(call("e", "apply_plan", candidate_id=key)), reply(text="采用了。")])
         self.assertEqual(self.chat("就照这个来"), "采用了。")
-        self.assertEqual(self.state["profile"]["coffee"], 5)
+        self.assertEqual(self.state["profile"]["activities"][0]["duration_min"], 5)
 
     def test_no_gate_leak_and_facility_status(self):
         from backend.tools import Tools
 
-        self.command("profile", scenario="DISRUPTION")
+        self.command("profile", scenario="DISRUPTION", flight="FL006")
         self.command("live")
         self.assertEqual(Tools(self.state).get_flight_info("FL001")["gate"], "G01")
+        self.command("advance", at=seconds("13:05"))
         self.command("advance", at=seconds("13:05"))
         self.assertTrue(Tools(self.state).get_facility_info("E1")["open"])
         self.command("advance", at=seconds("13:05"))
         self.assertFalse(Tools(self.state).get_facility_info("E1")["open"])
         self.assertEqual(Tools(self.state).get_flight_info("FL001")["gate"], "G04")
-        self.assertEqual(self.state["gate"], "G01")
+        self.assertEqual(self.state["gate"], "G02")
 
     def test_live_context_candidate_and_progress(self):
         self.command("live")
-        self.command("advance", at=seconds("12:30"))
+        t = next(e["start"] for e in self.state["plan"]["events"] if e["kind"] == "queue") + 60
+        self.command("advance", at=t)
         before = self.snapshot()
         post = self.model(
             [
-                reply(call("a", "simulate_plan", changes={"coffee": 5})),
+                reply(call("a", "simulate_plan", changes=visit(5))),
                 reply(text="现场试算。"),
             ]
         )
@@ -264,18 +314,21 @@ class Agent(unittest.TestCase):
             ]
         )
         self.chat("好")
-        self.assertEqual(self.state["profile"]["coffee"], 5)
+        self.assertEqual(self.state["profile"]["activities"][0]["duration_min"], 5)
         self.assertEqual(self.state["now"], before["now"])
         self.chat("还要等五分钟")
-        self.assertEqual(self.state["plan"]["times"]["bag"], "12:39")
-        self.command("advance", at=seconds("12:38"))
+        self.assertEqual(
+            seconds(self.state["plan"]["times"]["bag"]),
+            t + 300 + self.state["plan"]["steps"][0]["service"],
+        )
+        self.command("advance", at=t + 360)
         self.chat("已经交好了")
         self.assertEqual(self.state["done"], ["bag"])
 
     def test_stale_candidate_rejected_and_proposal_unchanged(self):
-        self.command("whatif", coffee=5)
+        self.command("whatif", **visit(5))
         old = self.state["plan"]["plan_version"]
-        self.command("whatif", coffee=10)
+        self.command("whatif", **visit(10))
         before = self.snapshot()
         post = self.model(
             [reply(call("a", "apply_plan", candidate_id=old)), reply(text="候选已更新。")]
@@ -284,10 +337,23 @@ class Agent(unittest.TestCase):
         self.assertIn("error", self.tool_results(post)["a"])
         self.assertEqual(self.snapshot(), before)
         self.command("reset")
-        self.command("gate")
+        self.command(
+            "profile",
+            activities=[
+                dict(
+                    id="plug",
+                    type="charge",
+                    duration_min=46,
+                    min_duration_min=5,
+                    after=["security"],
+                )
+            ],
+        )
+        self.command("gate", gate="G02")
+        self.assertIsNotNone(self.state["proposal"])
         before = self.snapshot()
         self.model(
-            [reply(call("b", "simulate_plan", changes={"coffee": 3})), reply(text="另一个选项。")]
+            [reply(call("b", "simulate_plan", changes=visit(3))), reply(text="另一个选项。")]
         )
         self.chat("如果只喝三分钟呢")
         self.assertEqual(self.snapshot(), before)
@@ -301,7 +367,10 @@ class Agent(unittest.TestCase):
             [request.kwargs["json"]["tool_choice"] for request in post.call_args_list],
             ["auto", "none"],
         )
-        self.assertEqual(self.tool_results(post)["a"]["plan"]["times"]["scan"], "13:28")
+        self.assertEqual(
+            self.tool_results(post)["a"]["plan"]["times"]["scan"],
+            self.state["plan"]["times"]["scan"],
+        )
 
     def test_model_failure_never_falls_back_to_local_reply(self):
         before = self.client.get(self.url.removesuffix("/commands")).json()

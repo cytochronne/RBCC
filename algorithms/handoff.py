@@ -2,9 +2,10 @@
 
 import hashlib
 import json
-from .optimizer import optimize
+from .optimizer import optimize, stamp
 from .routing import Router
 from .waiting import Missing
+from .routing import Blocked
 
 
 def solve(request_data):
@@ -16,6 +17,11 @@ def solve(request_data):
     meta["prediction_method"] = "table"
     meta["as_of"] = req.get("prediction", {}).get("as_of", j.get("at_s"))
     meta["risk_policy"] = "off"
+    meta["deadlines"] = {
+        task: stamp(j["flight"][task])
+        for task in ("checkin", "bag", "scan")
+        if task in j.get("flight", {})
+    }
     meta["source"] = req.get("source", "fixture")
     meta["date"] = j.get("day")
     meta["timezone"] = j.get("timezone")
@@ -28,26 +34,30 @@ def solve(request_data):
             raise Missing("unknown_position")
         if j.get("active") and j["active"].get("remaining_s") is None:
             raise Missing("remaining_time")
-        if j.get("active") and j["active"].get("task") not in j["done"]:
+        if j.get("active") and j["active"].get("task") not in j["done"] and not j.get("partial"):
             raise Missing("unconfirmed_progress")
         if "board" in j["done"] and j["mode"] == "live":
             result = dict(status="boarded", events=j["prefix"], steps=j["history"])
         else:
             result = optimize(j, Router(req["airport"], j["profile"], j["flight"]))
-    except (Missing, KeyError) as exc:
+    except (Missing, Blocked) as exc:
         result = dict(
-            status="needs_info", reason_codes=[str(exc)], events=[], steps=[], alternatives=[]
+            status="blocked" if isinstance(exc, Blocked) else "needs_info",
+            reason_codes=[str(exc)],
+            events=[],
+            steps=[],
+            alternatives=[],
         )
     result.update(meta)
     for key, default in dict(
         times={},
         margins_s={},
-        leave_by=None,
+        activities=[],
+        excluded_activities=[],
         reason_codes=[],
         prediction_details=[],
         alternatives=[],
         walk_m=0,
-        coffee_s=0,
     ).items():
         result.setdefault(key, default)
     result["next_action"] = next(
@@ -57,6 +67,6 @@ def solve(request_data):
     if result["status"] in ("blocked", "needs_info", "late"):
         result["next_action"] = None
     result["plan_version"] = hashlib.sha256(
-        json.dumps(result, sort_keys=True).encode()
+        json.dumps([result, j["profile"]], sort_keys=True).encode()
     ).hexdigest()[:16]
     return result

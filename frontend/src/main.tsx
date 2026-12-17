@@ -9,10 +9,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   ShieldCheck,
-  TrainFront,
-  Armchair,
   TicketCheck,
-  Coffee,
   Check,
   Pause,
   Play,
@@ -23,13 +20,11 @@ import {
   CheckCircle2,
   Luggage,
   PersonStanding,
-  ArrowRightLeft,
   X,
   AlarmClockPlus,
   Sparkles,
   AlertTriangle,
   Footprints,
-  Car,
   MessageCircleQuestion,
   ListChecks,
   BellRing,
@@ -44,10 +39,9 @@ import {
   duration,
   activeAt,
   stageName,
-  scenarios,
   stages,
 } from "./model";
-import Terminal from "./Map";
+import Terminal, { facilityIcons } from "./Map";
 import { AssistantReply } from "./AssistantReply";
 import { Settings } from "./Settings";
 import "./style.css";
@@ -56,14 +50,11 @@ const usable = (s: State) => !s.alert && ["ok", "tight"].includes(s.plan.status)
 const stopAt = (s: State) => s.plan.steps.at(-1)?.end ?? s.now;
 const icons: Record<string, typeof Plane> = {
   bag: Luggage,
-  buy: Coffee,
-  sit: Armchair,
   security: ShieldCheck,
   scan: TicketCheck,
   board: PlaneTakeoff,
   checkin: ClipboardList,
   border: TicketCheck,
-  wc: PersonStanding,
 };
 const logo = (
   <svg viewBox="0 0 40 40" className="logo" aria-hidden="true">
@@ -121,20 +112,21 @@ function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
               <PlaneTakeoff />
             </i>
             <div>
-              <strong>{f.id}</strong>
+              <strong>{f.number}</strong>
               <small>{s.date.replaceAll("-", ".")}</small>
             </div>
           </div>
           <div className="cities">
             <div>
-              云港<small>YGA · T1</small>
+              {s.catalog.airport}
+              <small>{s.catalog.terminal}</small>
             </div>
             <div className="air">
               <Plane />
             </div>
             <div>
               {f.destination}
-              <small>{f.code}</small>
+              <small>{f.airline}</small>
             </div>
           </div>
           <div className="stat">
@@ -241,7 +233,7 @@ function Timeline({
         <div ref={row} className="track">
           {list.map((e, i) => {
             const Icon =
-              i === 0 ? (p.origin === "M1" ? TrainFront : Car) : icons[e.task] || PersonStanding;
+              icons[e.task] || facilityIcons[g.facilities[e.dst]?.type] || PersonStanding;
             const done = !planMode && e.end <= t;
             return (
               <div
@@ -254,7 +246,11 @@ function Timeline({
                 <b>{clock(e.end)}</b>
                 <i>{done ? <Check /> : <Icon />}</i>
                 <span>
-                  {e.task === "scan" ? s.gate + " 检票" : e.task === "sit" ? "离开休息区" : e.label}
+                  {e.task === "scan"
+                    ? s.gate + " 检票"
+                    : "stay" in e && e.stay
+                      ? "离开" + e.label
+                      : e.label}
                 </span>
               </div>
             );
@@ -267,7 +263,8 @@ function Timeline({
         {planMode ? (
           <>
             <span>
-              {p.speed} 米/秒 · {p.step_free ? "无台阶" : "常规路线"} · {scenarios[p.scenario]}客流
+              {p.speed} 米/秒 · {p.step_free ? "无台阶" : "常规路线"} ·{" "}
+              {s.catalog.scenarios[p.scenario]}客流
             </span>
             <button
               className="primary"
@@ -374,11 +371,14 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
           </strong>
           <b>{clock(e.end, true)}</b>
           <p>
-            {clock(e.arrival, true)} 到达 · 路程 {duration(e.start, e.arrival)} 分钟 · 排队{" "}
-            {minutes(e.wait)} 分钟 · {e.task === "sit" ? "休息" : "办理"} {minutes(e.service)} 分钟
+            {clock(e.arrival, true)} 到达 · 路程 {minutes(e.move)} 分钟 · 排队 {minutes(e.wait)}{" "}
+            分钟 · 办理 {minutes(e.service)} 分钟
+            {!!e.stay && " · 停留 " + minutes(e.stay) + " 分钟"}
           </p>
-          {e.end - e.arrival > e.service + e.wait && (
-            <small>等待开放 {minutes(e.end - e.arrival - e.service - e.wait)} 分钟</small>
+          {e.end - e.start - e.move - e.stay > e.service + e.wait && (
+            <small>
+              等待开放 {minutes(e.end - e.start - e.move - e.stay - e.service - e.wait)} 分钟
+            </small>
           )}
           {s.plan.margins_s[e.task] != null && (
             <small>
@@ -393,9 +393,10 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
   );
 }
 
-function Guidance({ s, send }: { s: State; send: Send }) {
+function Guidance({ s, send, g }: { s: State; g: Geometry; send: Send }) {
   const p = s.preview || s.profile,
     plan = s.plan;
+  const offer = s.proposal || s.live_candidate;
   const alts = plan.alternatives;
   const [faster, other] = [...alts].sort((a, b) => a.end - b.end);
   const late = plan.first_late;
@@ -438,7 +439,9 @@ function Guidance({ s, send }: { s: State; send: Send }) {
           {pending
             ? "正在处理…"
             : s.provider
-              ? s.provider + " · " + (s.agent === "model" ? tools[s.tool ?? ""] || "对话" : "已配置")
+              ? s.provider +
+                " · " +
+                (s.agent === "model" ? tools[s.tool ?? ""] || "对话" : "已配置")
               : "未连接模型"}
         </small>
       </div>
@@ -464,8 +467,11 @@ function Guidance({ s, send }: { s: State; send: Send }) {
             {s.alert ||
               (late ? (
                 <>
-                  {plan.times[late]} 完成{title}，比截止时间晚 {minutes(-plan.margins_s[late])} 分钟。
+                  {plan.times[late]} 完成{title}，比截止时间晚 {minutes(-plan.margins_s[late])}{" "}
+                  分钟。
                 </>
+              ) : plan.reason_codes.includes("SEARCH_LIMIT") ? (
+                "达到搜索上限，尚未找到可行方案。可指定活动顺序或地点再试。"
               ) : plan.reason_codes.includes("BUFFER_REQUIRED") ? (
                 "无法严格保留检票余量，请提前抵达或调整目标。"
               ) : (
@@ -483,7 +489,7 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                 "已完成安检。"
               ) : (
                 <>
-                  建议从 <strong>安检 {plan.security}</strong> 通行，
+                  建议从 <strong>{g.facilities[plan.security].name}</strong> 通行，
                 </>
               )}
               预计 <strong>{plan.times.scan}</strong> 完成检票，{plan.times.board} 登机。
@@ -499,7 +505,7 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                   >
                     <span>
                       <ShieldCheck />
-                      安检 {a.security}
+                      {g.facilities[a.security].name}
                     </span>
                     <span>排队 {minutes(a.wait)} 分钟</span>
                     <b>{clock(a.end)} 完成</b>
@@ -507,31 +513,65 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                 ))}
                 {other && other.end !== faster.end && (
                   <small>
-                    {faster.security} 口{faster.move > other.move ? "多" : "少"}走{" "}
-                    {minutes(Math.abs(faster.move - other.move))} 分钟，
-                    {faster.wait > other.wait ? "多" : "少"}排{" "}
-                    {minutes(Math.abs(faster.wait - other.wait))} 分钟，早{" "}
-                    {minutes(other.end - faster.end)} 分钟通过
+                    {g.facilities[faster.security].name}
+                    {faster.move !== other.move &&
+                      (faster.move > other.move ? "多" : "少") +
+                        "走 " +
+                        minutes(Math.abs(faster.move - other.move)) +
+                        " 分钟，"}
+                    {faster.wait !== other.wait &&
+                      (faster.wait > other.wait ? "多" : "少") +
+                        "排 " +
+                        minutes(Math.abs(faster.wait - other.wait)) +
+                        " 分钟，"}
+                    早 {minutes(other.end - faster.end)} 分钟通过
                   </small>
                 )}
               </div>
             )}
-            {plan.times.sit && !s.done.includes("sit") && (
-              <div className="tip">
-                {plan.times.buy ? <Coffee /> : <Armchair />}
-                <div>
-                  <b>
-                    {clock(plan.steps.find((x) => x.task === "sit")!.arrival)} – {plan.times.sit} ·{" "}
-                    {plan.times.buy ? "云朵咖啡" : "安静休息区"}
-                  </b>
-                  <p>
-                    休息 {minutes(plan.coffee_s)} 分钟。
-                    {plan.leave_by
-                      ? "按余量目标，最晚 " + plan.leave_by + " 离开。"
-                      : "请留意后续办理时间。"}
-                  </p>
-                </div>
-              </div>
+            {plan.steps
+              .filter((st) => st.activity_ids.length && !s.done.includes(st.task))
+              .map((st) => {
+                const Icon = facilityIcons[g.facilities[st.dst].type] || PersonStanding;
+                return (
+                  <div className="tip" key={st.task}>
+                    <Icon />
+                    <div>
+                      <b>
+                        {clock(st.arrival)} – {clock(st.end)} · {st.label} {st.dst}
+                      </b>
+                      <p>
+                        停留 {minutes(st.stay)} 分钟
+                        {st.activity_ids.length > 1
+                          ? "（同时进行 " + st.activity_ids.length + " 项活动）"
+                          : ""}
+                        。{st.leave_by && "按检票余量目标，最晚 " + st.leave_by + " 离开。"}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            {plan.excluded_activities.map((a) => {
+              const reasons: Record<string, string> = {
+                BUFFER: "保留检票余量",
+                DEADLINE: "可能超时",
+                NO_FEASIBLE_ROUTE: "没有可行路线或时段",
+                LOWER_UTILITY: "优先安排其他活动",
+                SEARCH_LIMIT: "搜索达到上限",
+                PAST_STAGE: "已错过指定环节",
+              };
+              const activity = p.activities.find((x) => x.id === a.id);
+              const name = activity?.facility_id
+                ? g.facilities[activity.facility_id].name
+                : activity?.type;
+              return (
+                <p className="warning" key={a.id}>
+                  未安排 {name}（{a.id}）· {reasons[a.reason]}
+                </p>
+              );
+            })}
+            {plan.search?.limited && (
+              <p className="warning">已达到搜索上限，展示已找到的最佳路线。</p>
             )}
           </>
         )}
@@ -552,12 +592,11 @@ function Guidance({ s, send }: { s: State; send: Send }) {
         )}
       </div>
       <div className="suggestions">
-        {s.proposal ? (
+        {offer ? (
           <div className="proposal">
             <strong>
               <BellRing />
-              {s.gate} ·{" "}
-              {s.proposal.times.sit ? "建议 " + s.proposal.times.sit + " 出发" : "建议取消咖啡停留"}
+              {s.gate} · 建议 {offer.times.scan} 完成检票 · {offer.activities.length} 项活动
             </strong>
             <div className="actions">
               <button onClick={() => send("decline")}>保留原安排</button>
@@ -587,11 +626,23 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                 晚到 20 分钟
               </button>
             )}
-            {s.gate === "G01" && usable(s) && !s.done.includes("scan") && (
-              <button onClick={() => send("gate")}>
-                <ArrowRightLeft />
-                模拟换口
-              </button>
+            {usable(s) && !s.done.includes("scan") && (
+              <select
+                aria-label="模拟换口"
+                value=""
+                onChange={(e) => send("gate", { gate: e.target.value })}
+              >
+                <option value="" disabled>
+                  模拟换口
+                </option>
+                {s.catalog.gates
+                  .filter((id) => id !== s.gate && !s.closed.includes(id))
+                  .map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+              </select>
             )}
             {live ? (
               <select
@@ -602,9 +653,9 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                 <option value="" disabled>
                   模拟设施变化
                 </option>
-                {["E1", "E2", "E3", "E4", "SEC-A", "SEC-B", "CF02"].map((id) => (
+                {Object.keys(g.facilities).map((id) => (
                   <option key={id} value={id}>
-                    {s.closed.includes(id) ? "恢复" : "停用"} {id}
+                    {s.closed.includes(id) ? "恢复" : "停用"} {g.facilities[id].name} {id}
                   </option>
                 ))}
               </select>
@@ -658,7 +709,7 @@ function App() {
     tick(next.now);
   };
   useEffect(() => {
-    const id = localStorage.getItem("rbcc-journey");
+    const id = localStorage.getItem("rbcc-journey-v2");
     Promise.all([
       request("map"),
       id ? request("journeys/" + id).catch(() => request("journeys", {})) : request("journeys", {}),
@@ -666,7 +717,7 @@ function App() {
       .then(([data, journey]) => {
         geometry(data);
         save(journey);
-        localStorage.setItem("rbcc-journey", journey.id);
+        localStorage.setItem("rbcc-journey-v2", journey.id);
       })
       .catch((e) => warn(String(e)));
   }, []);
@@ -677,13 +728,17 @@ function App() {
       const prev = state.current!;
       const path = "journeys/" + prev.id;
       try {
-        const next: State = await request(path + "/commands", { action, args, revision: prev.revision });
+        const next: State = await request(path + "/commands", {
+          action,
+          args,
+          revision: prev.revision,
+        });
         if (
           next.proposal ||
           next.alert ||
           next.boarded ||
           next.now >= stopAt(next) ||
-          (next.reminder && !prev.reminder) ||
+          next.reminded.length > prev.reminded.length ||
           next.gate !== prev.gate ||
           !usable(next)
         )
@@ -738,14 +793,14 @@ function App() {
       <main className="wrap">
         <Terminal s={s} g={g} t={t} />
         <Timeline {...{ s, g, t, send, playing, play, speed, rate }} show={() => popup("detail")} />
-        <Guidance s={s} send={send} />
+        <Guidance s={s} g={g} send={send} />
       </main>
       {error && (
         <div className="toast" role="alert">
           {error}
         </div>
       )}
-      {dialog === "edit" && <Settings {...{ s, send, close }} />}
+      {dialog === "edit" && <Settings {...{ s, g, send, close }} />}
       {dialog === "detail" && <Details {...{ s, g, close }} />}
     </>
   );

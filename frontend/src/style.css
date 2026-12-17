@@ -1069,3 +1069,39 @@ dialog p {
     font-size: 12px;
   }
 }
+.activity-header {
+  margin-top: 20px;
+  border-top: 1px solid #dce5f2;
+  padding-top: 14px;
+}
+.activity {
+  margin: 12px 0;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid #dce5f2;
+  border-radius: 12px;
+  background: #f7faff;
+}
+.activity .fields {
+  margin-top: 8px;
+}
+.activity summary {
+  cursor: pointer;
+  margin-top: 10px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.activity .row,
+.activity-header {
+  justify-content: space-between;
+}
+.fields label {
+  min-width: 0;
+}
+.suggestions select {
+  max-width: 140px;
+}
+.track > div span {
+  text-align: center;
+  overflow-wrap: anywhere;
+}

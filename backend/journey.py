@@ -1,37 +1,35 @@
 """Single writer for a journey. Preview and simulated live clocks never share progress."""
 
-from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
 from algorithms.handoff import solve
-from algorithms.replanning import checkpoint
+from algorithms.routing import closed
+from algorithms.replanning import checkpoint, completed
 from algorithms.waiting import predict_wait, Missing, Blocked
-from .airport import environment, FLIGHTS, CAT, FAC, seconds, hhmm
-from .simulation import GATE_CHANGE, boundary, observation, note, publications
+from .airport import (
+    AIRPORT,
+    environment,
+    FLIGHTS,
+    CAT,
+    FAC,
+    GATES,
+    ORIGINS,
+    STOPS,
+    seconds,
+    hhmm,
+    gate_at,
+)
+from .simulation import boundary, observation, note, publications
+from .profile import Profile, edit_profile
 from . import deepseek
 
 
-class Profile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    flight: Literal["YG206", "FL001"] = "YG206"
-    scenario: Literal["NORMAL_DAY", "PEAK_HOUR", "DISRUPTION"] = "NORMAL_DAY"
-    start: str = Field("12:20", pattern=r"^(0[5-9]|1[0-9]|20):[0-5][0-9]$")
-    origin: Literal["M1", "D1", "D2"] = "M1"
-    speed: float = Field(0.8, ge=0.5, le=2)
-    step_free: bool = True
-    bag: bool = True
-    online: bool = True
-    coffee: int = Field(15, ge=0, le=30)
-    rest: int = Field(0, ge=0, le=30)
-    buffer: int = Field(10, ge=0, le=45)
-    strict_buffer: bool = False
-    wc: bool = False
-    prefer: Literal["time", "walk", "wait"] = "time"
+def starting_gate(profile):
+    return gate_at(profile["flight"], profile["scenario"], seconds(profile["start"]))
 
 
 def calculate(s, p, *, at=None, lock=False, remaining=None):
     f = FLIGHTS[p["flight"]]
     flight = {k: seconds(v) if isinstance(v, str) and ":" in v else v for k, v in f.items()}
-    flight["gate"] = s["gate"]
+    flight["gate"] = starting_gate(p) if at is None else s["gate"]
     j = dict(
         pos=p["origin"],
         at_s=seconds(p["start"]),
@@ -41,13 +39,18 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
         prefix=[],
         history=[],
         mode=s["mode"],
-        lock_coffee=lock,
+        locked={a["id"]: a for a in s["plan"]["activities"]} if lock else None,
         day=CAT["date"],
-        timezone="Asia/Shanghai",
+        timezone=AIRPORT["timezone"],
     )
     if at is not None:
         j.update(checkpoint(s["plan"], at, remaining))
-    as_of = -1 if at is None else at
+        prior = {a["id"]: a for a in s["profile"]["activities"]}
+        new = {a["id"]: a for a in p["activities"]}
+        for key in j["done"] + ((j["partial"] or {}).get("activity_ids", [])):
+            if key in prior and prior[key] != new.get(key):
+                raise ValueError("已开始或完成的活动不能改写，请只调整剩余活动")
+    as_of = seconds(p["start"]) if at is None else at
     env = environment(p["flight"], p["scenario"], as_of, s["closed"])
     return solve(
         dict(
@@ -57,7 +60,7 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
             airport=env,
             prediction={"method": "table", "as_of": as_of},
             source="airport_simulator",
-            data_version=p["flight"] + "-" + p["scenario"] + "-v1",
+            data_version=p["flight"] + "-" + p["scenario"] + "-" + CAT["version"],
         )
     )
 
@@ -69,13 +72,14 @@ def fresh(jid, revision=0):
         revision=revision,
         profile=p,
         mode="plan",
-        gate="G01",
+        gate=starting_gate(p),
         closed=[],
         now=seconds(p["start"]),
         messages=[],
         preview=None,
         proposal=None,
         reminder=False,
+        reminded=[],
         done=[],
         boarded=False,
     )
@@ -87,7 +91,7 @@ def install(s, profile):
     s.update(
         profile=profile,
         mode="plan",
-        gate="G01",
+        gate=starting_gate(profile),
         now=seconds(profile["start"]),
         preview=None,
         proposal=None,
@@ -95,6 +99,7 @@ def install(s, profile):
         done=[],
         boarded=False,
         reminder=False,
+        reminded=[],
         alert="",
     )
     s.pop("original", None)
@@ -104,14 +109,21 @@ def install(s, profile):
 def restore(s):
     if s.get("original"):
         s["plan"] = s.pop("original")
-    s.update(mode="plan", now=seconds(s["profile"]["start"]), preview=None)
+    s.update(
+        mode="plan",
+        now=seconds(s["profile"]["start"]),
+        preview=None,
+        gate=starting_gate(s["profile"]),
+    )
 
 
 def plan_status(plan):
+    if "SEARCH_LIMIT" in plan["reason_codes"] and not plan["steps"]:
+        return "已达到搜索上限，尚未找到可行方案。请缩小备选范围或指定先后顺序。"
     if plan["status"] == "blocked":
         if "BUFFER_REQUIRED" in plan["reason_codes"]:
             return "无法严格保留检票余量。请提前抵达，或调整余量目标。"
-        return "当前条件下没有合法通路。请检查停用设施、无台阶要求或更换入口。"
+        return "没有满足条件的路线。请核对活动顺序、开放时间和通行限制。"
     if plan["status"] == "needs_info":
         return "缺少可用的时段或进度信息，请核实出发时间与当前位置。"
     if plan["status"] == "late":
@@ -121,51 +133,56 @@ def plan_status(plan):
         return (
             f"{hhmm(step['arrival'])} 抵达，等候 {step['wait']/60:g} 分钟，办理 {step['service']/60:g} 分钟。"
             f"预计 {plan['times'][key]} 才能完成{name}，超时 {round(-plan['margins_s'][key]/60,2):g} 分钟。"
-            + (
-                "取消后面的咖啡也无法补救，建议提前到达。"
-                if key != "scan"
-                else "请尽早前往登机口并联系航司。"
-            )
+            + ("建议提前到达机场。" if key != "scan" else "请尽早前往登机口并联系航司。")
         )
     if plan["status"] == "boarded":
         return "已登机，本次出发行程已完成。祝旅途愉快！"
     margin = plan["margins_s"]["scan"]
-    return f"推荐安检 {plan['security']}，预计 {plan['times']['scan']} 完成检票，余量 {margin//60} 分钟。" + (
-        "仍低于你期望的缓冲时间。" if plan["status"] == "tight" else ""
+    return (
+        f"建议经{FAC[plan['security']]['name']}，预计 {plan['times']['scan']} 完成检票，余量 {margin//60} 分钟。"
+        + ("仍低于你期望的缓冲时间。" if plan["status"] == "tight" else "")
     )
 
 
-def replan(s, reason, remaining=None):
+def activity_changes(old, new):
+    before = {v["id"]: v for v in old["activities"]}
+    after = {v["id"]: v for v in new["activities"]}
+    changes = []
+    for key, a in before.items():
+        b = after.get(key)
+        place = FAC[a["facility_id"]]["name"]
+        if not b:
+            changes.append(f"取消{place}停留")
+        elif a["facility_id"] != b["facility_id"]:
+            changes.append(f"将{place}改到 {b['facility_id']}")
+        elif a["duration_s"] != b["duration_s"]:
+            changes.append(f"{place}停留改为 {b['duration_s']/60:g} 分钟")
+    return changes
+
+
+def replan(s, reason, remaining=None, *, edited=False):
     now = s["now"]
     old = s["plan"]
-    fixed = calculate(s, s["profile"], at=now, lock=True, remaining=remaining)
     new = calculate(s, s["profile"], at=now, remaining=remaining)
+    s["proposal"] = None
+    s.pop("live_trial", None)
     if new["status"] in ("blocked", "needs_info"):
         s["alert"] = reason + plan_status(new)
         s["failure"] = new
-        s["proposal"] = None
         note(s, s["alert"])
         return
     s["alert"] = ""
     s.pop("failure", None)
-    s["plan"] = fixed if fixed.get("steps") else new
-    s["proposal"] = None
-    if new.get("coffee_s", 0) < fixed.get("coffee_s", 0) and new["status"] in ("ok", "tight"):
-        s["proposal"] = new
-        delta = (fixed["coffee_s"] - new["coffee_s"]) // 60
-        suggestion = (
-            f"建议 {new['times']['sit']} 离开，提前 {delta} 分钟"
-            if "sit" in new["times"]
-            else "建议取消咖啡停留"
-        )
-        note(
-            s,
-            reason + f"原计划的检票余量为 {fixed['margins_s']['scan']/60:g} 分钟。"
-            f"{suggestion}，可保留 {new['margins_s']['scan']//60} 分钟余量。",
-        )
-    else:
-        s["plan"] = new
-        note(s, reason + plan_status(new))
+    s["plan"] = new
+    changes = activity_changes(old, new)
+    if not edited and changes and new["status"] in ("ok", "tight"):
+        fixed = calculate(s | {"plan": old}, s["profile"], at=now, lock=True, remaining=remaining)
+        if fixed["status"] in ("ok", "tight", "late"):
+            s["plan"] = fixed
+            s["proposal"] = new
+            note(s, reason + "建议" + "，".join(changes) + "。" + plan_status(new))
+    if not s["proposal"]:
+        note(s, reason + ("，".join(changes) + "。" if changes else "") + plan_status(new))
     s["change"] = {"from": old["plan_version"], "to": s["plan"]["plan_version"], "at": now}
 
 
@@ -186,7 +203,7 @@ def start_live(s):
         replan(s, "现场通告 · " + "，".join(e["title"] for e in updates) + "。")
 
 
-def progress(s, target, inject=False):
+def progress(s, target, inject=None):
     plan = s["plan"]
     if plan["status"] not in ("ok", "tight"):
         raise ValueError("当前方案不可执行，请先调整行程")
@@ -208,7 +225,10 @@ def progress(s, target, inject=False):
     target, kind, message = boundary(s, target, inject)
     s["now"] = target
     if kind == "gate":
-        if target >= plan["steps"][-2]["end"]:
+        if any(
+            e["task"] == "scan" and e["kind"] == "service" and e["start"] <= target
+            for e in plan["events"]
+        ):
             raise ValueError("已完成检票，无法模拟换口")
         previous, s["gate"] = s["gate"], message
         replan(s, f"登机口由 {previous} 变更为 {message}。")
@@ -216,9 +236,10 @@ def progress(s, target, inject=False):
         replan(s, message + "。")
     elif kind == "leave":
         s["reminder"] = True
-        note(s, f"现在是 {hhmm(target)}，请离开休息区，前往 {s['gate']}。")
+        s["reminded"].append(message["task"])
+        note(s, f"现在是 {hhmm(target)}，请离开{message['label']}，前往 {message['next']}。")
     plan = s["plan"]
-    s["done"] = [step["task"] for step in plan["steps"] if step["end"] <= target]
+    s["done"] = completed([step for step in plan["steps"] if step["end"] <= target])
     if "board" in s["done"]:
         s["boarded"] = True
         note(s, "模拟现场已确认登机，出发行程结束。")
@@ -239,8 +260,15 @@ def apply_command(s, cmd, args):
 FIXED_LIVE = ("flight", "origin", "start", "scenario", "bag", "online")
 
 
-def trial(s, changes):
-    profile = Profile.model_validate(s["profile"] | changes, strict=True).model_dump()
+def planning_base(s):
+    saved = s.get("live_trial")
+    if saved and saved["at"] == s["now"] and saved["base"] == s["plan"]["plan_version"]:
+        return saved["profile"]
+    return s["preview"] or s["profile"]
+
+
+def trial(s, changes, base=None):
+    profile = edit_profile(base or planning_base(s), changes)
     live = s["mode"] == "live"
     if live and any(profile[k] != s["profile"][k] for k in FIXED_LIVE):
         raise ValueError("现场试算只可调整剩余行程的条件")
@@ -259,7 +287,13 @@ def show_trial(s, profile, plan):
     else:
         if not s["preview"]:
             s["original"] = s["plan"]
-        s.update(mode="preview", preview=profile, now=seconds(profile["start"]), plan=plan)
+        s.update(
+            mode="preview",
+            preview=profile,
+            now=seconds(profile["start"]),
+            plan=plan,
+            gate=starting_gate(profile),
+        )
 
 
 def confirm_progress(s, task, at):
@@ -276,7 +310,7 @@ def confirm_progress(s, task, at):
         return
     replan(s, f"已确认 {hhmm(at)} 完成{current['label']}。", remaining=0)
     if not s.get("alert"):
-        s["done"] = [step["task"] for step in s["plan"]["steps"] if step["end"] <= at]
+        s["done"] = completed([step for step in s["plan"]["steps"] if step["end"] <= at])
 
 
 def execute(s, cmd, args):
@@ -310,7 +344,7 @@ def execute(s, cmd, args):
         if cmd == "delay":
             shift = int(args.get("minutes", 20))
             args = {"start": hhmm(seconds(p["start"]) + shift * 60)}
-        new = Profile.model_validate({**p, **args}).model_dump()
+        new = edit_profile(planning_base(s) if cmd != "profile" else p, args)
         if cmd != "profile":
             new, plan = trial(s, new)
             show_trial(s, new, plan)
@@ -321,8 +355,9 @@ def execute(s, cmd, args):
                 raise ValueError("现场模式只可调整剩余行程的条件，请重置后再试新的出发时间")
             if s["boarded"] or s["proposal"]:
                 raise ValueError("请先完成当前操作")
+            trial(s, new)
             s["profile"] = new
-            replan(s, "已根据当前位置重算。")
+            replan(s, "已根据当前位置重算。", edited=True)
         else:
             install(s, new)
             note(s, "已更新旅客条件。" + plan_status(s["plan"]))
@@ -340,10 +375,8 @@ def execute(s, cmd, args):
         s.pop("live_trial", None)
         if s["proposal"]:
             s["plan"] = s["proposal"]
-            s["profile"]["coffee"] = s["plan"]["coffee_s"] // 60
             s["proposal"] = None
-            leave = s["plan"]["times"].get("sit")
-            note(s, f"已调整提醒，请在 {leave} 离开休息区。" if leave else "已取消咖啡停留。")
+            note(s, "已采用调整后的行程。" + plan_status(s["plan"]))
         elif s["preview"]:
             install(s, s["preview"])
             note(s, "已采用预演方案。")
@@ -352,7 +385,7 @@ def execute(s, cmd, args):
             note(s, "已采用现场试算方案。" + plan_status(candidate))
     elif cmd == "decline" and s["proposal"]:
         s["proposal"] = None
-        note(s, "已保留原休息安排。" + plan_status(s["plan"]))
+        note(s, "已保留原安排。" + plan_status(s["plan"]))
     elif cmd in ("preview", "live"):
         if s["mode"] == "live":
             raise ValueError("请重置后开始另一次演示")
@@ -373,12 +406,16 @@ def execute(s, cmd, args):
         if cmd == "next":
             target = next((e["end"] for e in s["plan"]["steps"] if e["end"] > s["now"]), s["now"])
         elif cmd == "gate":
-            if s["gate"] != "G01" or s["plan"]["status"] not in ("ok", "tight"):
-                raise ValueError("当前无法注入换口事件")
-            target = max(s["now"], GATE_CHANGE)
+            target = s["now"]
         else:
             target = int(args["at"])
-        progress(s, target, cmd == "gate")
+        gate = None
+        if cmd == "gate":
+            choices = [k for k in GATES if k != s["gate"] and k not in s["closed"]]
+            gate = args.get("gate") or next(iter(choices), None)
+            if gate not in choices:
+                raise ValueError("请指定其他可用登机口")
+        progress(s, target, gate)
     elif cmd == "observe" and s["mode"] == "live" and not s["proposal"]:
         active = observation(s["plan"], s["now"])
         if not active or active["kind"] != "queue":
@@ -389,7 +426,7 @@ def execute(s, cmd, args):
         replan(s, f"已确认剩余排队 {remaining} 分钟。", remaining * 60)
     elif cmd == "closure" and s["mode"] == "live" and not s["proposal"]:
         station = args["station"]
-        if station not in ("E1", "E2", "E3", "E4", "SEC-A", "SEC-B", "CF02"):
+        if station not in FAC:
             raise ValueError("未知设施")
         if station in s["closed"]:
             s["closed"].remove(station)
@@ -404,7 +441,9 @@ def execute(s, cmd, args):
 def view(s):
     p = s["preview"] or s["profile"]
     t = s["now"]
-    env = environment(p["flight"], p["scenario"], t if s["mode"] == "live" else -1, s["closed"])
+    env = environment(
+        p["flight"], p["scenario"], t if s["mode"] == "live" else seconds(p["start"]), s["closed"]
+    )
     waits = {}
     for k, f in FAC.items():
         if f["has_queue"]:
@@ -415,6 +454,13 @@ def view(s):
     public = {
         k: v for k, v in s.items() if k not in ("original", "failure", "discussion", "live_trial")
     }
+    if s.get("live_trial"):
+        public["live_candidate"] = s["live_trial"]["plan"]
+    public["unavailable"] = [
+        k
+        for k, f in env["facilities"].items()
+        if not f["opens"] <= t < f["closes"] or closed(env, k, t)
+    ]
     public["active"] = observation(s["plan"], t)
     settings = deepseek.config()
     public["provider"] = (
@@ -423,4 +469,20 @@ def view(s):
     public["status"] = "boarded" if s["boarded"] else s.get("failure", s["plan"])["status"]
     if s.get("failure"):
         public["plan"] = s["failure"]
-    return dict(**public, flight=FLIGHTS[p["flight"]], waits=waits, date=CAT["date"])
+    return dict(
+        **public,
+        flight=FLIGHTS[p["flight"]] | {"gate": s["gate"]},
+        waits=waits,
+        date=CAT["date"],
+        catalog=dict(
+            flights=FLIGHTS,
+            origins=ORIGINS,
+            gates=list(GATES),
+            stops=list(STOPS),
+            scenarios=CAT["scenarios"],
+            start=CAT["start"],
+            end=CAT["end"],
+            terminal=AIRPORT["terminal"],
+            airport=AIRPORT["name"],
+        ),
+    )

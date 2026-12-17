@@ -1,29 +1,60 @@
 """Airport and journey operations exposed to the language model."""
 
+from algorithms.optimizer import stamp
 from algorithms.routing import closed
 from algorithms.waiting import Missing, predict_wait
 from .. import knowledge
-from ..airport import CAT, FAC, FLIGHTS, environment, hhmm, seconds, visible_events
-from ..journey import Profile, execute, show_trial, trial
+from ..airport import (
+    CAT,
+    FAC,
+    FLIGHTS,
+    FLIGHT_IDS,
+    GATES,
+    STOPS,
+    ACCESS,
+    environment,
+    hhmm,
+    seconds,
+    gate_at,
+)
+from ..journey import execute, show_trial, trial
+from ..profile import Profile
 from ..simulation import observation
 
-FLIGHT = {"type": "string", "enum": list(FLIGHTS)}
+FLIGHT = {"type": "string", "enum": list(FLIGHT_IDS)}
 STRING = {"type": "string"}
-CHANGES = {
-    "type": "object",
-    "properties": {
-        k: {a: b for a, b in v.items() if a not in ("default", "title")}
-        for k, v in Profile.model_json_schema()["properties"].items()
-    },
-    "additionalProperties": False,
-}
+
+
+def change_schema():
+    schema = Profile.model_json_schema()
+
+    def inline(value):
+        if isinstance(value, list):
+            return [inline(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "$ref" in value:
+            return inline(schema["$defs"][value["$ref"].split("/")[-1]])
+        return {k: inline(v) for k, v in value.items() if k not in ("default", "title", "$defs")}
+
+    result = inline(schema)
+    fields = result["properties"]
+    fields["upsert_activities"] = dict(
+        type="array", items=fields["activities"]["items"] | {"required": ["id"]}
+    )
+    fields["remove_activities"] = dict(type="array", items=STRING)
+    return result
+
+
+CHANGES = change_schema()
 # Schema for the model and a short activity label for the UI.
 REGISTRY = {
     "get_journey_context": ("读取正式条件、当前计划、现场进度和待确认方案", {}, [], "summary"),
+    "list_flights": ("列出模拟机场航班、目的地和起飞时间", {}, [], "summary"),
     "get_flight_info": ("查询航班及手续，默认当前航班", {"flight": FLIGHT}, [], "summary"),
     "get_facility_info": (
-        "不传 station 列出机场设施。传入设施编号查看位置、说明、开放状态及当前预计等待秒数。",
-        {"station": STRING},
+        "不传 station 列出机场设施，可按 type 筛选。传入设施编号查看位置、说明、开放状态及当前预计等待秒数。",
+        {"station": STRING, "type": STRING},
         [],
         "ask",
     ),
@@ -38,8 +69,8 @@ REGISTRY = {
         "ask",
     ),
     "simulate_plan": (
-        "在正式条件基础上按 changes 试算，显示预演或保留现场候选。返回候选编号和实际算入的步骤。",
-        {"changes": CHANGES},
+        "按 changes 试算。base 默认沿用当前试算，formal 从正式计划重新开始，也可传本轮候选编号，显示预演或保留现场候选。返回候选编号和实际算入的步骤。",
+        {"changes": CHANGES, "base": STRING},
         ["changes"],
         "whatif",
     ),
@@ -65,7 +96,12 @@ REGISTRY = {
         ["minutes"],
         "observe",
     ),
-    "simulate_gate_change": ("在演示中模拟登机口变更", {}, [], "gate"),
+    "simulate_gate_change": (
+        "在演示中模拟登机口变更",
+        {"gate": {"type": "string", "enum": list(GATES)}},
+        [],
+        "gate",
+    ),
 }
 
 
@@ -89,7 +125,7 @@ def definitions():
 
 
 def summary(plan):
-    return {
+    result = {
         key: plan[key]
         for key in (
             "plan_version",
@@ -97,16 +133,34 @@ def summary(plan):
             "times",
             "margins_s",
             "security",
-            "coffee_s",
+            "activities",
+            "excluded_activities",
+            "buffer_gap_s",
+            "search",
             "reason_codes",
-            "leave_by",
             "walk_m",
             "first_late",
-            "steps",
             "next_action",
         )
         if key in plan
     }
+    result["deadlines"] = plan["deadlines"]
+    result["steps"] = [
+        dict(
+            task=x["task"],
+            label=x["label"],
+            dst=x["dst"],
+            arrival=stamp(x["arrival"]),
+            end=stamp(x["end"]),
+            queue_min=x["wait"] / 60,
+            service_min=x["service"] / 60,
+            stay_min=x["stay"] / 60,
+            leave_by=x.get("leave_by"),
+            activity_ids=x["activity_ids"],
+        )
+        for x in plan["steps"]
+    ]
+    return result
 
 
 class Tools:
@@ -134,6 +188,7 @@ class Tools:
             now=hhmm(s["now"]),
             profile=s["profile"],
             preview=s["preview"],
+            live_trial_profile=s.get("live_trial", {}).get("profile"),
             done=s["done"],
             gate=s["gate"],
             current=observation(s["plan"], s["now"]) if s["mode"] == "live" else None,
@@ -142,32 +197,55 @@ class Tools:
             candidate=summary(candidate) if candidate and candidate is not s["plan"] else None,
         )
 
+    def list_flights(self):
+        return [
+            {k: v[k] for k in ("id", "number", "destination", "departure", "international")}
+            for v in FLIGHTS.values()
+        ]
+
     def get_flight_info(self, flight=None):
-        flight = flight or self.profile["flight"]
+        flight = FLIGHT_IDS[flight or self.profile["flight"]]
         s = self.state
         info = dict(FLIGHTS[flight])
-        if flight == s["profile"]["flight"]:
+        if flight == self.profile["flight"]:
             info["gate"] = s["gate"]
-        elif s["mode"] == "live":
-            for e in visible_events(flight, s["profile"]["scenario"], s["now"]):
-                if e["event_type"] == "GATE_CHANGE" and seconds(e["effective_at"]) <= s["now"]:
-                    info["gate"] = e["payload"]["new_gate"]
-        info["requires_border"] = info["international"]
+        else:
+            info["gate"] = gate_at(
+                flight,
+                self.profile["scenario"],
+                s["now"] if s["mode"] == "live" else seconds(self.profile["start"]),
+            )
         return info
 
-    def get_facility_info(self, station=None):
+    def get_facility_info(self, station=None, type=None):
         if not station:
-            return {key: [f["name"], f["floor_id"], f["type"]] for key, f in FAC.items()}
+            return {
+                key: dict(
+                    name=f["name"],
+                    floor=f["floor_id"],
+                    type=f["type"],
+                    access=ACCESS[f["zone_id"]],
+                    activity=key in STOPS,
+                )
+                for key, f in FAC.items()
+                if not type or f["type"] == type
+            }
         s, p = self.state, self.profile
         now = s["now"]
         env = environment(
-            p["flight"], p["scenario"], now if s["mode"] == "live" else -1, s["closed"]
+            p["flight"],
+            p["scenario"],
+            now if s["mode"] == "live" else seconds(p["start"]),
+            s["closed"],
         )
         f = env["facilities"][station]
         info = {
             k: f[k]
             for k in (
                 "facility_id",
+                "type",
+                "access",
+                "has_queue",
                 "name",
                 "floor_id",
                 "open_at",
@@ -181,7 +259,8 @@ class Tools:
         info.update(
             at=hhmm(now), open=f["opens"] <= now < f["closes"] and not closed(env, station, now)
         )
-        if info["open"]:
+        info["activity"] = station in STOPS
+        if info["open"] and f["has_queue"]:
             try:
                 info["wait_s"] = predict_wait(env, station, now)
             except Missing:
@@ -189,13 +268,18 @@ class Tools:
         return info
 
     def search_airport_policy(self, query, flight=None, flight_type=None):
-        scope = knowledge.scope_for(flight or self.profile["flight"])
+        scope = knowledge.scope_for(FLIGHT_IDS[flight or self.profile["flight"]])
         if flight_type:
             scope["flight_type"] = flight_type
         return knowledge.search_airport_policy(query, scope)
 
-    def simulate_plan(self, changes):
-        profile, plan = trial(self.state, changes)
+    def simulate_plan(self, changes, base=None):
+        source = (
+            self.state["profile"]
+            if base == "formal"
+            else self.candidates[base][0] if base and base != "current" else None
+        )
+        profile, plan = trial(self.state, changes, source)
         key = plan["plan_version"]
         self.candidates[key] = (profile, plan)
         return self.preview_plan(key)
@@ -203,7 +287,12 @@ class Tools:
     def preview_plan(self, candidate_id):
         profile, plan = self.candidates[candidate_id]
         show_trial(self.state, profile, plan)
-        return dict(candidate_id=candidate_id, profile=profile, **summary(plan))
+        return dict(
+            candidate_id=candidate_id,
+            profile=profile,
+            flight=self.get_flight_info(profile["flight"]),
+            **summary(plan)
+        )
 
     def compare_plans(self):
         original = self.state.get("original", self.state["plan"])
@@ -235,5 +324,5 @@ class Tools:
     def report_wait(self, minutes):
         return self._command("observe", minutes=minutes)
 
-    def simulate_gate_change(self):
-        return self._command("gate")
+    def simulate_gate_change(self, gate=None):
+        return self._command("gate", gate=gate)

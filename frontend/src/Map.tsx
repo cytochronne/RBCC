@@ -35,7 +35,7 @@ declare global {
   }
 }
 
-const icons: Record<string, typeof Info> = {
+export const facilityIcons: Record<string, typeof Info> = {
   elevator: ArrowUpDown,
   gate: Plane,
   security: ShieldCheck,
@@ -56,7 +56,6 @@ const icons: Record<string, typeof Info> = {
   stairs: ArrowUpRight,
   escalator: ArrowUpRight,
 };
-const floors: Record<string, string> = { L2: "安检候机层", L1: "出发大厅", B1: "交通连接层" };
 const hideLabels = [
   "Q",
   "IM02",
@@ -72,7 +71,9 @@ const hideLabels = [
   "WC02",
 ];
 function at(points: number[][], progress: number) {
-  const lengths = points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
+  const lengths = points
+    .slice(1)
+    .map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
   let left = progress * lengths.reduce((a, b) => a + b, 0);
   for (let i = 0; i < lengths.length; i++) {
     if (lengths[i] > 0 && left <= lengths[i])
@@ -91,9 +92,10 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
   const drag = useRef<number[]>();
   const plan = s.plan;
   const seg = activeAt(plan, t);
-  const node = seg?.src || plan.steps.at(-1)?.dst || "M1";
+  const floors = Object.fromEntries([...g.floors].reverse().map((f) => [f.floor_id, f.name]));
+  const node = seg?.src || plan.steps.at(-1)?.dst || (s.preview || s.profile).origin;
   const here = g.nodes[node].floor_id;
-  const floor = manual || (s.mode === "plan" ? "L2" : here);
+  const floor = manual || (s.mode === "plan" ? g.nodes[s.gate].floor_id : here);
   const factor = g.metres_per_unit;
   const xy = (id: string) => [g.nodes[id].x_m / factor, g.nodes[id].y_m / factor];
   const points = (e: Segment) => {
@@ -145,14 +147,14 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
     if (n === 1) move([0, 0]);
   };
   const selected = g.facilities[picked];
-  const visit = plan.steps.find((x) => x.dst === picked);
+  const visits = plan.steps.filter((x) => x.dst === picked);
   const overview = s.mode === "plan";
   return (
     <section className={"map section " + (full ? "full" : "")}>
       <div className="mapHead">
         <h2>
           <MapPin />
-          T1 航站楼 <span>/</span> {floors[floor]}
+          {s.catalog.terminal} 航站楼 <span>/</span> {floors[floor]}
         </h2>
         <div className="legend">
           <i />
@@ -246,14 +248,15 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
             .filter(([_, f]) => f.floor_id === floor)
             .map(([id, f]) => {
               const [x, y] = xy(id),
-                I = icons[f.type] || Info;
+                I = facilityIcons[f.type] || Info;
               const gate = f.type === "gate",
                 sec = f.type === "security";
-              const active = id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
-              const off = s.closed.includes(id) || s.waits[id] === null;
+              const active =
+                id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
+              const off = s.unavailable.includes(id) || s.waits[id] === null;
               const coffee = f.type === "coffee" || f.type === "food";
               const color = off ? "#8a96a7" : active ? "#1858e6" : coffee ? "#ad622f" : "#455e79";
-              const compact = hideLabels.includes(id);
+              const compact = !active && hideLabels.includes(id);
               const label = gate ? id : f.name;
               const w = sec ? 187 : gate ? 94 : compact ? 36 : Math.max(65, label.length * 19 + 46);
               const bg = off
@@ -310,7 +313,14 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                     </text>
                   )}
                   {id === s.gate && (
-                    <circle cx={w / 2 - 2} cy={-13} r="7" fill="#12c3a0" stroke="#fff" strokeWidth="2" />
+                    <circle
+                      cx={w / 2 - 2}
+                      cy={-13}
+                      r="7"
+                      fill="#12c3a0"
+                      stroke="#fff"
+                      strokeWidth="2"
+                    />
                   )}
                 </g>
               );
@@ -318,7 +328,11 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           {floor === here && !overview && !s.alert && plan.steps.length > 0 && (
             <g
               transform={
-                "translate(" + position[0] + " " + (position[1] - (seg?.kind === "move" ? 0 : 39)) + ")"
+                "translate(" +
+                position[0] +
+                " " +
+                (position[1] - (seg?.kind === "move" ? 0 : 39)) +
+                ")"
               }
               pointerEvents="none"
             >
@@ -373,20 +387,26 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
               {selected.eligibility}。{selected.description}
             </p>
             <small>
-              开放 {selected.open_at} – {selected.close_at}
+              {s.unavailable.includes(picked) ? "当前暂停服务 · " : ""}开放 {selected.open_at} –{" "}
+              {selected.close_at}
             </small>
             {s.waits[picked] !== undefined && (
               <p>
                 {s.waits[picked] == null
                   ? "暂无服务"
-                  : "当前等待 " + s.waits[picked] + " 分钟 · 办理 " + selected.processing_min + " 分钟"}
+                  : "当前等待 " +
+                    s.waits[picked] +
+                    " 分钟 · 办理 " +
+                    selected.processing_min +
+                    " 分钟"}
               </p>
             )}
-            {visit && (
-              <b>
+            {visits.map((visit) => (
+              <b key={visit.task}>
                 行程预计 {clock(visit.arrival)} 抵达 · 等候 {minutes(visit.wait)} 分钟
+                {!!visit.stay && " · 停留 " + minutes(visit.stay) + " 分钟"}
               </b>
-            )}
+            ))}
           </div>
         )}
       </div>
