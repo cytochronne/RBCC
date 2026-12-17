@@ -50,6 +50,7 @@ curl "http://127.0.0.1:8765/flights/FL001?scenario_id=DISRUPTION&time=13:03"
 | `tools/layout.py` | 三层平面、区域、墙、设施、入口、节点、折线、方向、权限、跨层连接 |
 | `tools/catalog.py` | 9 趟航班、办理时限、流程模板、5 类旅客、12 条手工路线 |
 | `tools/scenarios.py` | 时间关键帧、营业时段、三套情景的事件和模拟数据 |
+| [knowledge/](knowledge/) | 云港模拟政策原文、[版本及适用范围](knowledge/metadata.json)和只读加载器。产品后端按章节检索 |
 | `tools/build.py` | 用 Python 标准库生成 JSON、SQLite、CSV 和离线单文件 |
 | `web/model.js` | 按时刻读表、单旅客回放、排队时刻锁定、登机口变更分支 |
 | `web/map.js`、`web/icons.js` | SVG 建筑、设施、旅客、路线和图标 |
@@ -62,6 +63,8 @@ curl "http://127.0.0.1:8765/flights/FL001?scenario_id=DISRUPTION&time=13:03"
 | `tests/` | 几何、状态、时间语义、旅程与交互逻辑测试 |
 
 ## 修改后重建和验证
+
+只改模拟政策时，在 `knowledge/` 下编辑 Markdown 和 `metadata.json`。保留模拟标识、二级标题和关联设施编号，新增版本使用独立路径，旧版终止日不含当天。运行模拟器单元测试核对政策与机场数据，再从仓库根目录运行产品检索测试。政策原文独立于离线页面和地图，无需为此运行构建命令。
 
 ```bash
 python3 tools/build.py

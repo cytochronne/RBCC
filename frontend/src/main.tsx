@@ -433,18 +433,12 @@ function Guidance({ s, send }: { s: State; send: Send }) {
           <Sparkles />
         </i>
         <h2>云途助手</h2>
-        <small className={s.provider && s.agent !== "fallback" ? "blue" : ""}>
+        <small className={s.provider ? "blue" : ""}>
           {pending
             ? "正在处理…"
-            : s.agent === "fallback"
-              ? "模型不可用 · 本地回答"
-              : s.provider
-                ? s.agent === "model"
-                  ? s.provider + " · " + (tools[s.tool ?? ""] || "工具调用")
-                  : s.agent === "local"
-                    ? "本地操作"
-                    : s.provider + " · 已配置"
-                : "本地助手"}
+            : s.provider
+              ? s.provider + " · " + (s.agent === "model" ? tools[s.tool ?? ""] || "对话" : "已配置")
+              : "未连接模型"}
         </small>
       </div>
       <div className="feed" ref={box} aria-live="polite">

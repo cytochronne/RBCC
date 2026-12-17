@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT
 from .journey import fresh, apply_command, view
+from .runtime import ModelError
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
@@ -96,6 +98,14 @@ def execute(jid: str, command: Command):
     previous = state["plan"]["plan_version"], state["done"], state["reminder"]
     try:
         s = apply_command(state, command.action, command.args)
+    except ModelError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except httpx.TimeoutException as exc:
+        raise HTTPException(504, "模型请求超时，请重试。") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"模型服务返回 HTTP {exc.response.status_code}。") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "无法连接模型服务。") from exc
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(
             422, str(e) if type(e) is ValueError else "请检查行程条件和时间范围"

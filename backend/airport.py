@@ -104,6 +104,15 @@ with closing(sqlite3.connect((DATA / "airport.sqlite").as_uri() + "?mode=ro", ur
         TABLE.setdefault(station, {})[seconds(t)] = wait * 60
 
 
+def visible_events(flight, scenario, as_of):
+    for event in CAT["events"][scenario]:
+        if seconds(event["published_at"]) > as_of:
+            continue
+        if event["target_id"] in CAT["flights"] and event["target_id"] != flight:
+            continue
+        yield event
+
+
 def environment(flight, scenario, as_of, closed):
     # Never pass the director's all-day event list or realized waits to the solver.
     notices = [
@@ -113,8 +122,7 @@ def environment(flight, scenario, as_of, closed):
             end=seconds(e["until"]) if e["until"] else 86400,
             **e["payload"],
         )
-        for e in CAT["events"][scenario]
-        if seconds(e["published_at"]) <= as_of
+        for e in visible_events(flight, scenario, as_of)
     ]
     facilities = {
         k: dict(f, opens=seconds(f["open_at"]), closes=seconds(f["close_at"]))

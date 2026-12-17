@@ -17,7 +17,9 @@
 | `preview / live / advance / next / confirm` | 启动预演或模拟现场，按秒推进或逐项确认。现场只向前推进 |
 | `gate / closure / observe / accept / decline / reset` | 模拟换口、切换设施开放状态、确认剩余排队分钟数、接受或拒绝建议、重置当前行程 |
 
-[行程服务](../backend/journey.py) 根据[仿真时钟](../backend/simulation.py)和[机场适配器](../backend/airport.py)提供的状态调用 [PAJP](../algorithms/handoff.py)。[Agent](../backend/agent.py) 将文本解析为工具参数，与前端共用行程服务。模型不可用时仍可执行本地指令。单个行程同时保存一个正式计划和至多一个试算分支，页面以 HTTP 命令响应同步进度。尚未接入真实机场、后台推送、跨日行程和多次并行预演。
+[行程服务](../backend/journey.py) 根据[仿真时钟](../backend/simulation.py)和[机场适配器](../backend/airport.py)提供的状态调用 [PAJP](../algorithms/handoff.py)。[Agent](../backend/agent.py) 将用户原文和会话历史交给模型。模型自行选择工具并撰写回复，工具与前端按钮共用行程服务。模型不可用时文字对话提示错误，按钮仍可用。单个行程同时保存一个正式计划和至多一个试算分支，页面以 HTTP 命令响应同步进度。尚未接入真实机场、后台推送、跨日行程和多次并行预演。
+
+**政策问答和多轮规划已接入对话入口。** [Simulator 知识库](../simulator/knowledge/)维护五份模拟指南及适用范围。[检索模块](../backend/knowledge/)在本地筛选并返回原文章节。[Agent 运行模块](../backend/runtime.py)通过[工具注册表](../backend/tools/)查询行程、政策和设施，调用 PAJP 比较候选。现场试算保存独立候选，不覆盖待处理的换口建议。确认和进度更新仍由行程服务校验。详见[云港机场模拟政策知识库、RAG 与 Agent 实施计划](agent_plan.md)。
 
 ## 1. 已有实现如何复用
 
