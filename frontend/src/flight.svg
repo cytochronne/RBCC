@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 180" fill="none">
+  <defs>
+    <linearGradient id="mist" x2="0.1" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#91d3ff"/>
+    </linearGradient>
+    <linearGradient id="body" x2=".02" y2="1">
+      <stop stop-color="#fff"/><stop offset=".42" stop-color="#f6fcff"/>
+      <stop offset=".63" stop-color="#d5e9ff"/><stop offset=".88" stop-color="#8dafe0"/>
+      <stop offset="1" stop-color="#c7e1fa"/>
+    </linearGradient>
+    <linearGradient id="tail" x2=".1" y2="1">
+      <stop stop-color="#2e86ff"/><stop offset="1" stop-color="#1036a2"/>
+    </linearGradient>
+    <linearGradient id="wing" x2=".15" y2="1">
+      <stop stop-color="#fff"/><stop offset=".23" stop-color="#dbeeff"/>
+      <stop offset=".77" stop-color="#a2bfe8"/><stop offset="1" stop-color="#7395ca"/>
+    </linearGradient>
+    <linearGradient id="engine" x2="0" y2="1">
+      <stop stop-color="#589eff"/><stop offset=".42" stop-color="#1668e3"/>
+      <stop offset=".88" stop-color="#123493"/><stop offset="1" stop-color="#4a87cd"/>
+    </linearGradient>
+    <g id="cloud">
+      <path fill="url(#mist)" d="M0 98Q6 62 45 64Q52 34 90 38C116 -9 193 -10 213 45Q239 38 254 60Q290 59 306 98Z"/>
+      <path fill="#fff" opacity=".44" d="M42 80Q74 47 107 58C128 13 203 35 206 77Q235 56 255 93H36Z"/>
+    </g>
+    <g id="turbine">
+      <path d="M-24 -7L-38 -6L-39 5L-23 8" fill="#375484"/>
+      <path d="M-34 -9L-40 -8L-41 6L-34 9" fill="url(#wing)"/>
+      <path d="M0 -14L-29 -10Q-34 -4 -30 9L0 14" fill="url(#engine)"/>
+      <ellipse rx="9.5" ry="14.1" fill="#d8ebff"/>
+      <ellipse cx="1" rx="7" ry="12" fill="#112b61"/>
+      <ellipse cy="2" rx="4" ry="8" fill="#24437a"/>
+      <ellipse cy="1" rx="2" ry="3" fill="#a7c2db"/>
+    </g>
+  </defs>
+  <path stroke="white" opacity=".21" d="M-40 149L328 5M116 146L468 9M405 97L490 63"/>
+  <path fill="#fff" opacity=".2" d="M-45 157L190 65L-18 155M400 90L479 53L473 65M240 36L348 -11L302 12"/>
+  <use href="#cloud" transform="translate(329 67) scale(.76)" opacity=".42"/>
+  <use href="#cloud" transform="translate(45 126) scale(.75)" opacity=".36"/>
+  <use href="#cloud" transform="translate(192 119) scale(.78)" opacity=".7"/>
+  <use href="#cloud" transform="translate(319 98) scale(1.1)" opacity=".97"/>
+  <use href="#cloud" transform="translate(70 154) scale(.55)" opacity=".75"/>
+  <g transform="translate(254 85) rotate(-12)">
+    <path d="M-110 -8L-164 -59L-148 -59L-84 -17L-68 -11Z" fill="url(#tail)"/>
+    <path d="M-143 -47l24 8 -5 8 -4-5 -6 1 4-4Z" fill="#fff"/>
+    <path d="M35 -6L-36 -62L-17 -62L94 -5" fill="url(#wing)"/>
+    <path d="M-25 -62L-41 -74L-37 -63L-31 -59" fill="#2565d7"/>
+    <use href="#turbine" transform="translate(71 14) scale(.76)"/>
+    <path fill="url(#body)" stroke="#fff" stroke-width=".6" d="M-153 -8Q-135 -15 -84 -17L100 -19Q131 -19 143 -8Q163 0 158 7Q152 18 120 19L-62 18Q-98 18 -153 -8Z"/>
+    <path fill="url(#tail)" d="M-153 -8Q-132 -15 -87 -17L-114 6Q-126 4 -153 -8Z"/>
+    <path d="M-52 -12L106 -14" stroke="#fff" stroke-width="2"/>
+    <path d="M119 -12L131 -12L142 -6L128 -6ZM114 -11L117 -12L123 -6L115 -6Z" fill="#204881"/>
+    <path stroke="#44659b" stroke-linecap="round" stroke-width="2.9" stroke-dasharray=".3 5.3" d="M-88 -6L-25 -6M-11 -6L53 -7M61 -7L98 -7"/>
+    <path stroke="#738fb8" opacity=".8" d="M103 4V-10Q103 -12 106 -12T109 -10V4ZM-21 4V-10H-15V4ZM-98 2V-9H-93V2Z"/>
+    <path d="M-104 -2L-157 16L-173 14L-132 -2Z" fill="url(#wing)"/>
+    <path d="M-27 10Q-22 8 49 6L-65 56L-86 55Z" fill="#658cc5"/>
+    <path d="M-45 8L45 6L-70 51L-98 49Z" fill="url(#wing)"/>
+    <path d="M-95 48L-120 33L-115 43L-98 50L-80 50" fill="#2360ce"/>
+    <path d="M43 6L-71 51L-96 49" stroke="#f5faff" stroke-width="2"/>
+    <path d="M-59 40L-26 18L3 16" stroke="#7196c9" opacity=".7"/>
+    <path d="M15 13L44 11L56 25L16 27" fill="#708ec2"/>
+    <use href="#turbine" transform="translate(57 30) scale(1.12)"/>
+    <path d="M-8 26L-25 33M-33 36L-47 41" stroke="#7695c0" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

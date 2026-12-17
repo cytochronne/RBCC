@@ -7,7 +7,7 @@ from algorithms.replanning import checkpoint
 from algorithms.waiting import predict_wait, Missing, Blocked
 from .airport import environment, FLIGHTS, CAT, FAC, seconds, hhmm
 from .simulation import GATE_CHANGE, boundary, observation, note, publications
-from . import agent
+from . import agent, providers
 
 
 class Profile(BaseModel):
@@ -349,10 +349,8 @@ def view(s):
                 waits[k] = None
     public = {k: v for k, v in s.items() if k not in ("original", "failure")}
     public["active"] = observation(s["plan"], t)
-    settings = agent.deepseek.config()
-    public["provider"] = (
-        ("DeepSeek" if settings[0] == agent.deepseek.ENDPOINT else "LLM") if settings else None
-    )
+    settings = providers.config()
+    public["provider"] = settings.name if settings else None
     public["status"] = "boarded" if s["boarded"] else s.get("failure", s["plan"])["status"]
     if s.get("failure"):
         public["plan"] = s["failure"]

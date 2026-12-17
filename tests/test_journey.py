@@ -19,7 +19,13 @@ class Journey(unittest.TestCase):
         db = patch.object(main, "DB", Path(temp.name) / "demo.sqlite")
         db.start()
         self.addCleanup(db.stop)
-        env = patch.dict(os.environ, {"RBCC_LLM_URL": ""})
+        local = patch("backend.providers.LOCAL", {})
+        local.start()
+        self.addCleanup(local.stop)
+        env = patch.dict(os.environ, {
+            "RBCC_LLM_URL": "", "RBCC_AI_PROVIDER": "", "OPENAI_API_KEY": "",
+            "OPENAI_MODEL": "", "RBCC_OFFLINE": "0",
+        })
         env.start()
         self.addCleanup(env.stop)
         self.client = TestClient(main.app)
@@ -186,6 +192,44 @@ class Journey(unittest.TestCase):
                 self.assertIsNone(s["provider"])
                 self.assertEqual(s["agent"], "local")
                 self.assertEqual(post.call_count, 1)
+
+    def test_openai_tool_uses_only_the_official_backend_endpoint(self):
+        tool = {"function": {"name": "profile", "arguments": json.dumps({"bag": False})}}
+        reply = {"choices": [{"message": {"tool_calls": [tool]}}]}
+        settings = {
+            "RBCC_AI_PROVIDER": "openai", "OPENAI_API_KEY": "test-only-key",
+            "RBCC_LLM_URL": "https://example.invalid", "RBCC_LLM_KEY": "unrelated",
+            "RBCC_LLM_MODEL": "demo",
+        }
+        with patch.dict(os.environ, settings), patch("backend.agent.httpx.post") as post:
+            post.return_value.raise_for_status.return_value.json.return_value = reply
+            s = self.command("chat", text="帮我去掉托运")
+            self.assertEqual(post.call_args.args[0], "https://api.openai.com/v1/chat/completions")
+            self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-only-key")
+            body = post.call_args.kwargs["json"]
+            self.assertEqual(body["model"], "gpt-4.1-mini")
+            self.assertFalse(body["parallel_tool_calls"])
+            self.assertNotIn("thinking", body)
+            self.assertEqual(s["provider"], "OpenAI")
+            self.assertEqual(s["agent"], "model")
+            self.assertFalse(s["profile"]["bag"])
+            self.assertNotIn("test-only-key", json.dumps(s))
+            with patch.dict(os.environ, {"RBCC_OFFLINE": "1"}):
+                self.assertIsNone(self.command("chat", text="比较安检")["provider"])
+                self.assertEqual(post.call_count, 1)
+
+    def test_backend_file_and_openai_unavailable(self):
+        local = {"OPENAI_API_KEY": "file-only-key", "OPENAI_MODEL": "selected-model"}
+        with patch("backend.providers.LOCAL", local), patch(
+            "backend.agent.httpx.post", side_effect=httpx.ReadTimeout("timeout")
+        ) as post:
+            os.environ.pop("OPENAI_API_KEY")
+            s = self.command("chat", text="比较安检")
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "selected-model")
+            self.assertEqual(s["provider"], "OpenAI")
+            self.assertEqual(s["agent"], "fallback")
+            self.assertIn("6 分钟", s["messages"][-1]["text"])
+            self.assertNotIn("file-only-key", json.dumps(s))
 
     def test_map_and_page(self):
         for path in ("/", "/base-map.js", "/assets/main.js", "/assets/main.css"):

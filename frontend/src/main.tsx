@@ -6,6 +6,8 @@ import {
   Map,
   Navigation,
   Route,
+  ChevronRight,
+  CalendarDays,
   RotateCcw,
   SlidersHorizontal,
   ShieldCheck,
@@ -72,99 +74,166 @@ const logo = (
   </svg>
 );
 
-function Header({ s, send, edit }: { s: State; send: Send; edit: () => void }) {
-  const p = s.preview || s.profile,
-    f = s.flight;
-  const deadline = s.plan.first_late || "scan",
-    margin = s.plan.margins_s?.[deadline];
+function CurrentTask({ s, g, t }: { s: State; g: Geometry; t: number }) {
+  const step = s.plan.steps.find((item) => item.end > t);
+  const at = activeAt(s.plan, t);
+  const title = s.boarded
+    ? "已完成登机"
+    : s.proposal
+      ? "请在助手中确认调整"
+      : !usable(s)
+        ? "请查看行程诊断"
+        : !step
+          ? "预演结束"
+          : g.nodes[step.dst].floor_id + " · " + step.label;
+  return (
+    <div className="mobileOnly currentTask">
+      <div>
+        <small>
+          {s.flight.id} · {s.flight.destination} · {s.mode === "preview" ? "地图预演" : "模拟现场"}
+        </small>
+        <strong>{title}</strong>
+        {step && at && usable(s) && !s.proposal && (
+          <span>
+            {stageName[at.kind]}中 · 预计 {clock(step.end)} 完成
+          </span>
+        )}
+      </div>
+      <div>
+        <small>登机口</small>
+        <b>{s.gate}</b>
+        <span>{s.flight.scan} 截止检票</span>
+      </div>
+    </div>
+  );
+}
+
+function Header({
+  s,
+  g,
+  t,
+  send,
+  edit,
+  assistant,
+  showAssistant,
+}: {
+  g: Geometry;
+  t: number;
+  s: State;
+  send: Send;
+  edit: () => void;
+  assistant: boolean;
+  showAssistant: (visible: boolean) => void;
+}) {
+  const f = s.flight;
+  const deadline = s.plan.first_late || "scan";
+  const margin = s.plan.margins_s?.[deadline];
   const deadlineName = deadline === "bag" ? "托运" : deadline === "checkin" ? "值机" : "检票";
   return (
     <>
       <header>
         <div className="wrap">
           <div className="brand">
-            {logo}云途<span>机场出发助手</span>
+            {logo}云途<span>GateMate</span>
           </div>
-          <nav>
+          <nav aria-label="出行模式">
             {[Route, Map, Navigation].map((Icon, i) => {
               const id = (["plan", "preview", "live"] as const)[i];
               return (
                 <button
                   key={id}
-                  className={s.mode === id ? "chosen" : ""}
+                  aria-pressed={s.mode === id && !assistant}
                   disabled={s.mode === "live" && id !== "live"}
-                  onClick={() => s.mode !== id && send(id)}
+                  onClick={() => {
+                    showAssistant(false);
+                    if (s.mode !== id) send(id);
+                  }}
                 >
                   <Icon />
                   {stages[id]}
                 </button>
               );
             })}
+            <button
+              className="mobileOnly"
+              aria-pressed={assistant}
+              onClick={() => showAssistant(true)}
+            >
+              <Sparkles />
+              云途助手
+              {(s.proposal || s.alert || s.reminder) && !assistant && <i className="attention" />}
+            </button>
           </nav>
           <div className="controls">
             <span className="sim">
               <i />
               模拟数据
             </span>
-            <button className="plain" onClick={() => send("reset")}>
+            <button
+              className="plain reset"
+              aria-label="重置"
+              title="重置"
+              onClick={() => send("reset")}
+            >
               <RotateCcw />
-              重置
+            </button>
+            <button className="edit" disabled={s.boarded || !!s.proposal} onClick={edit}>
+              <SlidersHorizontal />
+              调整行程
             </button>
           </div>
         </div>
       </header>
-      <div className="wrap">
-        <section className="section ticket">
-          <div className="flight">
-            <i>
+      <div className="wrap pass">
+        {s.mode !== "plan" && <CurrentTask {...{ s, g, t }} />}
+        <section className="section ticket" aria-label="航班信息">
+          <div className="sky">
+            <div className="flight">
               <PlaneTakeoff />
-            </i>
-            <div>
               <strong>{f.id}</strong>
-              <small>{s.date.replaceAll("-", ".")}</small>
+              <CalendarDays />
+              {s.date.replaceAll("-", ".")}
+            </div>
+            <div className="cities">
+              <div>
+                YGA<small>云港 · T1</small>
+              </div>
+              <div className="air">
+                <Plane />
+              </div>
+              <div>
+                {f.code}
+                <small>{f.destination}</small>
+              </div>
             </div>
           </div>
-          <div className="cities">
-            <div>
-              云港<small>YGA · T1</small>
+          <div className="stub">
+            <div className="stat">
+              <small>计划起飞</small>
+              <b>{f.departure}</b>
             </div>
-            <div className="air">
-              <Plane />
+            <div className="stat">
+              <small>登机口</small>
+              <b className="blue">{s.gate}</b>
             </div>
-            <div>
-              {f.destination}
-              <small>{f.code}</small>
+            <div className="stat">
+              <small>{deadlineName}截止</small>
+              <b>{f[deadline as "bag" | "checkin" | "scan"]}</b>
+            </div>
+            <div className="stat">
+              <small>{deadlineName}余量</small>
+              <b className={s.plan.status === "ok" && !s.alert ? "green" : "orange"}>
+                {margin == null || s.alert ? (
+                  "—"
+                ) : (
+                  <>
+                    {margin >= 0 ? "+" : ""}
+                    {minutes(margin)} <em>分钟</em>
+                  </>
+                )}
+              </b>
             </div>
           </div>
-          <div className="stat">
-            <small>计划起飞</small>
-            <b>{f.departure}</b>
-          </div>
-          <div className="stat">
-            <small>登机口</small>
-            <b className="blue">{s.gate}</b>
-          </div>
-          <div className="stat">
-            <small>{deadlineName}截止</small>
-            <b>{f[deadline as "bag" | "checkin" | "scan"]}</b>
-          </div>
-          <div className="stat">
-            <small>{deadlineName}余量</small>
-            <b className={s.plan.status === "ok" && !s.alert ? "green" : "orange"}>
-              {margin == null || s.alert ? (
-                "—"
-              ) : (
-                <>
-                  {margin >= 0 ? "+" : ""}
-                  {minutes(margin)} <em>分钟</em>
-                </>
-              )}
-            </b>
-          </div>
-          <button disabled={s.boarded || !!s.proposal} onClick={edit}>
-            <SlidersHorizontal />
-            调整行程
-          </button>
         </section>
       </div>
     </>
@@ -181,7 +250,10 @@ function Timeline({
   speed,
   rate,
   show,
+  focus,
+  assistant,
 }: {
+  assistant: boolean;
   s: State;
   g: Geometry;
   t: number;
@@ -191,6 +263,7 @@ function Timeline({
   speed: number;
   rate: (v: number) => void;
   show: () => void;
+  focus: (id: string) => void;
 }) {
   const p = s.preview || s.profile,
     plan = s.plan;
@@ -211,7 +284,7 @@ function Timeline({
           behavior: "smooth",
         });
     }
-  }, [current?.task, planMode]);
+  }, [current?.task, planMode, assistant]);
   const list = [
     { task: "origin", label: g.facilities[p.origin].name, end: first, dst: p.origin },
     ...steps,
@@ -233,7 +306,7 @@ function Timeline({
         )}
         <button className="plain blue" onClick={show}>
           <ListChecks />
-          查看明细
+          查看明细 <ChevronRight />
         </button>
       </div>
       {steps.length && !s.alert ? (
@@ -243,8 +316,10 @@ function Timeline({
               i === 0 ? (p.origin === "M1" ? TrainFront : Car) : icons[e.task] || PersonStanding;
             const done = !planMode && e.end <= t;
             return (
-              <div
+              <button
                 key={e.task}
+                title={"地图定位 · " + e.label}
+                onClick={() => focus(e.task === "board" ? s.gate : e.dst)}
                 className={
                   (done ? "past " : current?.task === e.task && !planMode ? "current " : "") +
                   (plan.first_late === e.task ? "miss" : "")
@@ -255,7 +330,7 @@ function Timeline({
                 <span>
                   {e.task === "scan" ? s.gate + " 检票" : e.task === "sit" ? "离开休息区" : e.label}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -265,7 +340,8 @@ function Timeline({
       <div className="playback">
         {planMode ? (
           <>
-            <span>
+            <span className="preferences">
+              <PersonStanding />
               {p.speed} 米/秒 · {p.step_free ? "无台阶" : "常规路线"} · {scenarios[p.scenario]}客流
             </span>
             <button
@@ -304,8 +380,7 @@ function Timeline({
                         : "预演结束"
                       : at
                         ? stageName[at.kind] +
-                          " · " +
-                          at.label +
+                          (at.label === stageName[at.kind] ? "中" : " · " + at.label) +
                           (at.kind === "queue" ? " 余 " + minutes(at.end - t) + " 分" : "")
                         : ""}
             </span>
@@ -361,7 +436,7 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
           <ListChecks />
           各环节明细
         </h2>
-        <button className="plain" onClick={close}>
+        <button className="plain" onClick={close} aria-label="关闭明细">
           <X />
         </button>
       </div>
@@ -392,11 +467,22 @@ function Details({ s, g, close }: { s: State; g: Geometry; close: () => void }) 
   );
 }
 
-function Guidance({ s, send }: { s: State; send: Send }) {
+function Guidance({
+  s,
+  send,
+  close,
+  visible,
+}: {
+  s: State;
+  send: Send;
+  close: () => void;
+  visible: boolean;
+}) {
   const p = s.preview || s.profile,
     plan = s.plan;
   const alts = plan.alternatives;
   const [faster, other] = [...alts].sort((a, b) => a.end - b.end);
+  const longestWait = Math.max(1, ...alts.map((option) => option.wait));
   const late = plan.first_late;
   const title = late === "bag" ? "托运" : late === "checkin" ? "值机" : "检票";
   const [text, input] = useState("");
@@ -414,8 +500,9 @@ function Guidance({ s, send }: { s: State; send: Send }) {
   };
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [s.messages.at(-1)?.text, s.mode, s.proposal, pending]);
+    if (box.current)
+      box.current.scrollTop = pending || s.messages.length ? box.current.scrollHeight : 0;
+  }, [s.messages.at(-1)?.text, s.mode, s.proposal, pending, visible]);
   const live = s.mode === "live";
   const ask = async (text: string) => {
     if (pending) return;
@@ -446,6 +533,9 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                     : s.provider + " · 已配置"
                 : "本地助手"}
         </small>
+        <button className="plain mobileOnly" aria-label="返回行程" onClick={close}>
+          <X />
+        </button>
       </div>
       <div className="feed" ref={box} aria-live="polite">
         {s.boarded ? (
@@ -469,7 +559,8 @@ function Guidance({ s, send }: { s: State; send: Send }) {
             {s.alert ||
               (late ? (
                 <>
-                  {plan.times[late]} 完成{title}，比截止时间晚 {minutes(-plan.margins_s[late])} 分钟。
+                  {plan.times[late]} 完成{title}，比截止时间晚 {minutes(-plan.margins_s[late])}{" "}
+                  分钟。
                 </>
               ) : plan.reason_codes.includes("BUFFER_REQUIRED") ? (
                 "无法严格保留检票余量，请提前抵达或调整目标。"
@@ -496,7 +587,9 @@ function Guidance({ s, send }: { s: State; send: Send }) {
             </div>
             {!s.done.includes("security") && alts.length > 0 && (
               <div className="comparison">
-                <h3>安检方案对比</h3>
+                <h3>
+                  安检方案对比<small>预计排队时长</small>
+                </h3>
                 {alts.map((a) => (
                   <div
                     key={a.security}
@@ -506,7 +599,10 @@ function Guidance({ s, send }: { s: State; send: Send }) {
                       <ShieldCheck />
                       安检 {a.security}
                     </span>
-                    <span>排队 {minutes(a.wait)} 分钟</span>
+                    <span className="meter">
+                      <i style={{ width: (100 * a.wait) / longestWait + "%" }} />
+                    </span>
+                    <span>{minutes(a.wait)} 分钟</span>
                     <b>{clock(a.end)} 完成</b>
                   </div>
                 ))}
@@ -651,6 +747,14 @@ function App() {
   const [playing, play] = useState(false),
     [speed, rate] = useState(180);
   const [time, tick] = useState(0);
+  const [focus, locate] = useState<{ id: string }>();
+  const [assistant, showAssistant] = useState(false);
+  useEffect(() => {
+    const layout = window.matchMedia("(max-width: 980px)");
+    const reset = () => showAssistant(false);
+    layout.addEventListener("change", reset);
+    return () => layout.removeEventListener("change", reset);
+  }, []);
   const state = useRef<State>();
   const queue = useRef(Promise.resolve());
   const save = (next: State) => {
@@ -678,7 +782,11 @@ function App() {
       const prev = state.current!;
       const path = "journeys/" + prev.id;
       try {
-        const next: State = await request(path + "/commands", { action, args, revision: prev.revision });
+        const next: State = await request(path + "/commands", {
+          action,
+          args,
+          revision: prev.revision,
+        });
         if (
           next.proposal ||
           next.alert ||
@@ -690,6 +798,18 @@ function App() {
         )
           play(false);
         save(next);
+        if (window.matchMedia("(max-width: 980px)").matches) {
+          if (["reset", "plan", "accept", "decline"].includes(action)) showAssistant(false);
+          else if (
+            next.proposal ||
+            (next.alert && !prev.alert) ||
+            (next.reminder && !prev.reminder) ||
+            next.boarded ||
+            action === "delay" ||
+            (action === "profile" && !usable(next))
+          )
+            showAssistant(true);
+        }
       } catch (e) {
         play(false);
         warn((e as Error).message);
@@ -735,12 +855,28 @@ function App() {
   const t = playing ? time : s.now;
   return (
     <>
-      <Header s={s} send={send} edit={() => popup("edit")} />
-      <main className="wrap">
-        <Terminal s={s} g={g} t={t} />
-        <Timeline {...{ s, g, t, send, playing, play, speed, rate }} show={() => popup("detail")} />
-        <Guidance s={s} send={send} />
-      </main>
+      <div className={assistant ? "app assistantOpen" : "app"}>
+        <Header
+          {...{ s, g, t, send, assistant }}
+          showAssistant={(visible) => {
+            if (visible) play(false);
+            showAssistant(visible);
+          }}
+          edit={() => popup("edit")}
+        />
+        <main className="wrap">
+          <Terminal {...{ s, g, t, focus, playing }} pause={() => play(false)} />
+          <Timeline
+            {...{ s, g, t, send, playing, play, speed, rate, assistant }}
+            show={() => popup("detail")}
+            focus={(id) => {
+              play(false);
+              locate({ id });
+            }}
+          />
+          <Guidance s={s} send={send} visible={assistant} close={() => showAssistant(false)} />
+        </main>
+      </div>
       {error && (
         <div className="toast" role="alert">
           {error}

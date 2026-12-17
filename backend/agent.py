@@ -6,7 +6,7 @@ import re
 import httpx
 
 from .airport import FAC, hhmm
-from . import deepseek
+from . import providers
 
 
 def local(text):
@@ -99,9 +99,14 @@ def interpret(text, profile, context=None):
     cmd, args = local(text)
     if cmd in ("gate", "accept", "decline", "plan", "confirm", "observe", "leave", "next_action"):
         return cmd, args, "local"
-    settings = deepseek.config()
+    settings = providers.config()
     if settings:
-        url, model, key = settings
+        name, url, model, key = settings
+        options = {"temperature": 0, "max_tokens": 320}
+        if name == "OpenAI":
+            options = {"max_completion_tokens": 512, "parallel_tool_calls": False, "store": False}
+        elif name == "DeepSeek":
+            options["thinking"] = {"type": "disabled"}
         tools = [
             ("profile", "修改明确指定的个人条件，只传变化字段"),
             ("whatif", "假设调整条件，不改变原计划"),
@@ -137,9 +142,7 @@ def interpret(text, profile, context=None):
                 timeout=15,
                 json={
                     "model": model,
-                    "temperature": 0,
-                    **({"thinking": {"type": "disabled"}} if url == deepseek.ENDPOINT else {}),
-                    "max_tokens": 320,
+                    **options,
                     "tool_choice": "required",
                     "messages": [
                         {

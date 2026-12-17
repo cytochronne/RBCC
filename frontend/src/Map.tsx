@@ -5,6 +5,12 @@ import {
   LocateFixed,
   ArrowUpDown,
   Plane,
+  Search,
+  Droplets,
+  ChevronRight,
+  ShoppingCart,
+  ParkingSquare,
+  Baby,
   TrainFront,
   Coffee,
   ShieldCheck,
@@ -47,7 +53,10 @@ const icons: Record<string, typeof Info> = {
   exit: DoorOpen,
   seat: Armchair,
   wc: Toilet,
-  family: Toilet,
+  family: Baby,
+  water: Droplets,
+  cart: ShoppingCart,
+  park: ParkingSquare,
   shop: ShoppingBag,
   checkin: Ticket,
   passport: Ticket,
@@ -72,7 +81,9 @@ const hideLabels = [
   "WC02",
 ];
 function at(points: number[][], progress: number) {
-  const lengths = points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
+  const lengths = points
+    .slice(1)
+    .map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
   let left = progress * lengths.reduce((a, b) => a + b, 0);
   for (let i = 0; i < lengths.length; i++) {
     if (lengths[i] > 0 && left <= lengths[i])
@@ -82,7 +93,98 @@ function at(points: number[][], progress: number) {
   return points.at(-1)!;
 }
 
-export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number }) {
+function FacilitySearch({
+  g,
+  select,
+  close,
+}: {
+  g: Geometry;
+  select: (id: string) => void;
+  close: () => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [query, search] = useState("");
+  useEffect(() => modal.current?.showModal(), []);
+  const results = Object.entries(g.facilities).filter(([id, f]) =>
+    (
+      id +
+      " " +
+      f.name +
+      " " +
+      f.floor_id +
+      " " +
+      floors[f.floor_id] +
+      (f.type === "gate" ? " 登机口" : "") +
+      (f.type === "water" ? " 茶水间" : "") +
+      (f.type === "access" ? " 轮椅" : "")
+    )
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  return (
+    <dialog className="finder" aria-label="查找设施" ref={modal} onCancel={close}>
+      <div className="row">
+        <h2>
+          <Search />
+          查找设施
+        </h2>
+        <button className="plain" aria-label="关闭搜索" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <input
+        type="search"
+        placeholder="搜索设施、编号或楼层"
+        aria-label="搜索设施"
+        value={query}
+        onChange={(e) => search(e.target.value)}
+      />
+      <div className="keywords">
+        {["母婴室", "无障碍", "饮水", "卫生间", "电梯"].map((name) => (
+          <button key={name} onClick={() => search(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="results">
+        {!results.length && <p>没有匹配的设施，请尝试其他名称或编号。</p>}
+        {results.map(([id, f]) => {
+          const Icon = icons[f.type] || Info;
+          return (
+            <button key={id} onClick={() => select(id)}>
+              <Icon />
+              <span>
+                {f.name} {f.name !== id && id}
+              </span>
+              <small>
+                {f.floor_id} · {floors[f.floor_id]}
+              </small>
+              <ChevronRight />
+            </button>
+          );
+        })}
+      </div>
+    </dialog>
+  );
+}
+
+export default function Terminal({
+  s,
+  g,
+  t,
+  focus,
+  pause,
+  playing,
+}: {
+  s: State;
+  g: Geometry;
+  t: number;
+  focus?: { id: string };
+  pause: () => void;
+  playing: boolean;
+}) {
+  const [searching, search] = useState(false);
+  const map = useRef<HTMLElement>(null);
   const [manual, level] = useState<string | null>(null);
   const [picked, pick] = useState("");
   const [full, expand] = useState(false);
@@ -114,7 +216,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
     level(null);
     reset();
     pick("");
-  }, [s.mode, s.gate]);
+  }, [s.mode, s.gate, playing]);
   useEffect(() => {
     if (!manual) {
       reset();
@@ -144,11 +246,27 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
     scale(n);
     if (n === 1) move([0, 0]);
   };
+  function locate(id: string) {
+    const [x, y] = xy(id);
+    const k = window.matchMedia("(max-width: 700px)").matches ? 2.5 : 1.75;
+    level(g.nodes[id].floor_id);
+    pick(id);
+    scale(k);
+    const bound = (value: number, extent: number) => {
+      const limit = extent * (1 - 1 / k);
+      return Math.max(-limit, Math.min(limit, value));
+    };
+    move([bound(x - 560, 602), bound(y - 307, 333)]);
+    map.current?.scrollIntoView({ block: "nearest" });
+  }
+  useEffect(() => {
+    if (focus) locate(focus.id);
+  }, [focus]);
   const selected = g.facilities[picked];
   const visit = plan.steps.find((x) => x.dst === picked);
   const overview = s.mode === "plan";
   return (
-    <section className={"map section " + (full ? "full" : "")}>
+    <section ref={map} className={"map section " + (full ? "full" : "")}>
       <div className="mapHead">
         <h2>
           <MapPin />
@@ -159,10 +277,31 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           {s.plan.status === "late" ? "诊断路线" : "推荐路线"} <b />
           服务设施
         </div>
+        <button
+          className="find"
+          aria-label="查找设施"
+          onClick={() => {
+            pause();
+            search(true);
+          }}
+        >
+          <Search />
+          <span>查找设施</span>
+        </button>
         <button className="plain" aria-label="切换大地图" onClick={() => expand(!full)}>
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
+      {searching && (
+        <FacilitySearch
+          g={g}
+          close={() => search(false)}
+          select={(id) => {
+            search(false);
+            locate(id);
+          }}
+        />
+      )}
       <div
         className="canvas"
         onWheel={(e) => {
@@ -171,6 +310,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
       >
         <svg
           className="airport"
+          style={{ touchAction: zoom === 1 && !full ? "pan-y" : "none" }}
           viewBox={[
             -42 + pan[0] + 602 * (1 - 1 / zoom),
             -26 + pan[1] + 333 * (1 - 1 / zoom),
@@ -188,7 +328,9 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           onPointerMove={(e) => {
             if (drag.current && e.buttons) {
               const [x, y, a, b] = drag.current,
-                k = 1204 / zoom / e.currentTarget.clientWidth;
+                k =
+                  Math.max(1204 / e.currentTarget.clientWidth, 666 / e.currentTarget.clientHeight) /
+                  zoom;
               const bound = (v: number, l: number) => Math.min(l, Math.max(-l, v));
               move([
                 bound(a + (x - e.clientX) * k, 602 * (1 - 1 / zoom)),
@@ -249,11 +391,12 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                 I = icons[f.type] || Info;
               const gate = f.type === "gate",
                 sec = f.type === "security";
-              const active = id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
+              const active =
+                id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
               const off = s.closed.includes(id) || s.waits[id] === null;
               const coffee = f.type === "coffee" || f.type === "food";
               const color = off ? "#8a96a7" : active ? "#1858e6" : coffee ? "#ad622f" : "#455e79";
-              const compact = hideLabels.includes(id);
+              const compact = hideLabels.includes(id) && picked !== id;
               const label = gate ? id : f.name;
               const w = sec ? 187 : gate ? 94 : compact ? 36 : Math.max(65, label.length * 19 + 46);
               const bg = off
@@ -310,7 +453,14 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
                     </text>
                   )}
                   {id === s.gate && (
-                    <circle cx={w / 2 - 2} cy={-13} r="7" fill="#12c3a0" stroke="#fff" strokeWidth="2" />
+                    <circle
+                      cx={w / 2 - 2}
+                      cy={-13}
+                      r="7"
+                      fill="#12c3a0"
+                      stroke="#fff"
+                      strokeWidth="2"
+                    />
                   )}
                 </g>
               );
@@ -318,7 +468,11 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           {floor === here && !overview && !s.alert && plan.steps.length > 0 && (
             <g
               transform={
-                "translate(" + position[0] + " " + (position[1] - (seg?.kind === "move" ? 0 : 39)) + ")"
+                "translate(" +
+                position[0] +
+                " " +
+                (position[1] - (seg?.kind === "move" ? 0 : 39)) +
+                ")"
               }
               pointerEvents="none"
             >
@@ -332,6 +486,7 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
           {Object.keys(floors).map((f) => (
             <button
               key={f}
+              aria-pressed={floor === f}
               className={floor === f ? "selected" : ""}
               onClick={() => {
                 level(f);
@@ -361,35 +516,39 @@ export default function Terminal({ s, g, t }: { s: State; g: Geometry; t: number
             <LocateFixed />
           </button>
         </div>
-        {selected && (
-          <div className="details">
-            <button className="plain" onClick={() => pick("")} title="关闭详情">
-              <X />
-            </button>
-            <strong>
-              {selected.name} · {picked}
-            </strong>
-            <p>
-              {selected.eligibility}。{selected.description}
-            </p>
-            <small>
-              开放 {selected.open_at} – {selected.close_at}
-            </small>
-            {s.waits[picked] !== undefined && (
-              <p>
-                {s.waits[picked] == null
-                  ? "暂无服务"
-                  : "当前等待 " + s.waits[picked] + " 分钟 · 办理 " + selected.processing_min + " 分钟"}
-              </p>
-            )}
-            {visit && (
-              <b>
-                行程预计 {clock(visit.arrival)} 抵达 · 等候 {minutes(visit.wait)} 分钟
-              </b>
-            )}
-          </div>
-        )}
       </div>
+      {selected && (
+        <div className={"details " + (xy(picked)[0] < 560 ? "east" : "")}>
+          <button className="plain" onClick={() => pick("")} title="关闭详情">
+            <X />
+          </button>
+          <strong>
+            {selected.name} · {picked}
+          </strong>
+          <p>
+            {selected.eligibility}。{selected.description}
+          </p>
+          <small>
+            开放 {selected.open_at} – {selected.close_at}
+          </small>
+          {s.waits[picked] !== undefined && (
+            <p>
+              {s.waits[picked] == null
+                ? "暂无服务"
+                : "当前等待 " +
+                  s.waits[picked] +
+                  " 分钟 · 办理 " +
+                  selected.processing_min +
+                  " 分钟"}
+            </p>
+          )}
+          {visit && (
+            <b>
+              行程预计 {clock(visit.arrival)} 抵达 · 等候 {minutes(visit.wait)} 分钟
+            </b>
+          )}
+        </div>
+      )}
     </section>
   );
 }

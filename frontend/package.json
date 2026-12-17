@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outdir=dist --legal-comments=linked"
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --loader:.svg=dataurl --outdir=dist --legal-comments=linked"
   },
   "dependencies": {
     "lucide-react": "0.468.0",
