@@ -25,6 +25,24 @@ python -m backend --no-browser
 
 新版网页沿用原来的行程 API 和模拟机场数据。顶部导航（手机上位于底部）分为 **My trip**（航班、时间线与预演）、**Ask**（AI 对话与路线建议）、**Map**（原三层 2D 地图及现场模拟）和 **Airport help**（从模拟地图查询服务设施）。点击服务设施会定位到所处楼层并显示详情，不会自动改动行程，也不会发出真实协助请求。模拟机场和航班仍然不是实时白云机场数据。
 
+macOS 安装 Python 3.11 或更新版本后，在仓库根目录打开终端，首次运行如下命令。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m backend --port 8770
+```
+
+以后只需运行最后一行。打开 http://127.0.0.1:8770/ 。使用独立端口可以避免打开仍在运行的旧版 Demo。
+
+### 轮椅路线演示
+
+1. 在 **Map** 页的地图上方点击 **Wheelchair**，或在 **My trip → Edit trip** 中勾选并保存。轮椅模式强制无台阶通行，跨楼层只采用地图明确标为无障碍的直梯。在预演中切换属于试算，点击 **Use this plan** 后再进入现场。
+2. 默认航班 MOCK123 从地铁 M1 出发，依次乘 E2（B1 到 L1）和 E4（L1 到 L2）。点击直梯编号定位。进入 **Live guidance**，在 **Facilities** 里关闭 E2，改走 E1。再关闭 E1 后路线中断，重新开放任意一部即可恢复。
+3. **Map → Assistance** 或 **Airport help → Wheelchair assistance** 可定位 L2 的 ASST01。需要经过协助点时，在 **Edit trip** 点 **Add assistance stop**，可编辑停留分钟数，默认只经过。开启轮椅模式不会自动增加此站，也不会预约轮椅。
+
+接口沿用行程命令，`profile` 和 `whatif` 接受 `wheelchair: true`，默认关闭。以上能力由云港模拟路网、设施开放时间和已公布的停用信息决定，未核验实际通道宽度、坡度或摆渡车上下车条件。
+
 ### 演示步骤
 
 1. 在 **Edit trip** 查看航班、入口、客流和服务点。默认选择模拟器目录中的 MOCK123（FL001），11:30 从地铁站出发，已线上值机、有托运、走无台阶路线，初始没有途中活动。

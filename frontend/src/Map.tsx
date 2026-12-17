@@ -26,7 +26,15 @@ import {
   MapPin,
   Car,
 } from "lucide-react";
-import { Geometry, State, Segment, activeAt, clock, minutes } from "./model";
+import {
+  Geometry,
+  State,
+  Send,
+  Segment,
+  activeAt,
+  clock,
+  minutes,
+} from "./model";
 
 declare function architecture(floor: string): string;
 declare global {
@@ -90,11 +98,13 @@ export default function Terminal({
   g,
   t,
   focus,
+  send,
 }: {
   s: State;
   g: Geometry;
   t: number;
   focus?: { id: string; sequence: number };
+  send: Send;
 }) {
   const [manual, level] = useState<string | null>(null);
   const [picked, pick] = useState("");
@@ -103,6 +113,13 @@ export default function Terminal({
   const [pan, move] = useState([0, 0]);
   const drag = useRef<number[]>();
   const plan = s.plan;
+  const wheelchair = (s.preview || s.profile).wheelchair;
+  const Traveler = wheelchair ? Accessibility : PersonStanding;
+  const assistance = s.catalog.stops.find(
+    (id) => g.facilities[id].type === "access",
+  );
+  const lifts = plan.events.filter((e) => e.type === "elevator" && e.end > t);
+  const blocked = plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE");
   const seg = activeAt(plan, t);
   const floors = Object.fromEntries(
     [...g.floors].reverse().map((f) => [f.floor_id, f.name]),
@@ -130,6 +147,11 @@ export default function Terminal({
     move([0, 0]);
     scale(1);
   };
+  function locate(id: string) {
+    level(g.nodes[id].floor_id);
+    reset();
+    pick(id);
+  }
   useEffect(() => {
     level(null);
     reset();
@@ -186,6 +208,8 @@ export default function Terminal({
     if (n === 1) move([0, 0]);
   };
   const selected = g.facilities[picked];
+  const centerY = -26 + pan[1] + 333;
+  const mobilityDetails = selected?.type === "access" || selected?.lift_id;
   const visits = plan.steps.filter((x) => x.dst === picked);
   const overview = s.mode === "plan";
   return (
@@ -201,6 +225,21 @@ export default function Terminal({
           Facilities
         </div>
         <button
+          type="button"
+          className="wheelchairToggle"
+          aria-pressed={wheelchair}
+          disabled={s.boarded || !!s.proposal || !!s.live_candidate}
+          title="Step-free paths and accessible lifts only"
+          onClick={() =>
+            send(s.mode === "preview" ? "whatif" : "profile", {
+              wheelchair: !wheelchair,
+            })
+          }
+        >
+          <Accessibility aria-hidden="true" />
+          Wheelchair
+        </button>
+        <button
           className="plain"
           aria-label="Toggle full map"
           onClick={() => expand(!full)}
@@ -208,6 +247,37 @@ export default function Terminal({
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
+      {wheelchair && (
+        <div className="liftRoute" role="group" aria-label="Wheelchair route">
+          {blocked ? (
+            <strong role="alert">No wheelchair route available</strong>
+          ) : lifts.length ? (
+            lifts.map((e) => (
+              <button
+                key={e.start}
+                className="liftLink"
+                title={g.facilities[e.src].name + " at " + clock(e.start)}
+                onClick={() => locate(e.src)}
+              >
+                <ArrowUpDown aria-hidden="true" />
+                <b>{g.facilities[e.src].lift_id}</b>
+                {g.nodes[e.src].floor_id} → {g.nodes[e.dst].floor_id}
+              </button>
+            ))
+          ) : (
+            <span>
+              {plan.steps.length
+                ? "No more lift transfers"
+                : "Check your route"}
+            </span>
+          )}
+          {assistance && (
+            <button className="helpLink" onClick={() => locate(assistance)}>
+              Assistance
+            </button>
+          )}
+        </div>
+      )}
       <div
         className="canvas"
         onWheel={(e) => {
@@ -218,7 +288,7 @@ export default function Terminal({
           className="airport"
           viewBox={[
             -42 + pan[0] + 602 * (1 - 1 / zoom),
-            -26 + pan[1] + 333 * (1 - 1 / zoom),
+            centerY - 333 / zoom,
             1204 / zoom,
             666 / zoom,
           ].join(" ")}
@@ -299,7 +369,10 @@ export default function Terminal({
                 I = facilityIcons[f.type] || Info;
               const gate = f.type === "gate",
                 sec = f.type === "security";
+              const routeLift =
+                wheelchair && lifts.some((e) => e.src === id || e.dst === id);
               const active =
+                routeLift ||
                 id === s.gate ||
                 id === picked ||
                 plan.steps.some((st) => st.dst === id);
@@ -312,8 +385,16 @@ export default function Terminal({
                   : coffee
                     ? "#ad622f"
                     : "#455e79";
-              const compact = hideLabels.includes(id);
-              const label = gate ? id : f.type === "wc" ? "WC" : f.name;
+              const compact =
+                hideLabels.includes(id) && !(wheelchair && f.type === "access");
+              const label =
+                wheelchair && f.lift_id
+                  ? f.lift_id + (off ? " closed" : " lift")
+                  : gate
+                    ? id
+                    : f.type === "wc"
+                      ? "WC"
+                      : f.name;
               const w = sec
                 ? 187
                 : gate
@@ -323,13 +404,15 @@ export default function Terminal({
                     : Math.max(65, label.length * 8.5 + 40);
               const bg = off
                 ? "#e0e6ee"
-                : active
-                  ? "#087e83"
-                  : coffee
-                    ? "#fff2da"
-                    : sec
-                      ? "#dbe9fb"
-                      : "#f4f8fd";
+                : routeLift
+                  ? "#007466"
+                  : active
+                    ? "#087e83"
+                    : coffee
+                      ? "#fff2da"
+                      : sec
+                        ? "#dbe9fb"
+                        : "#f4f8fd";
               const fg = active && !off ? "white" : color;
               const wait = s.waits[id];
               return (
@@ -345,7 +428,10 @@ export default function Terminal({
                   transform={"translate(" + x + " " + y + ")"}
                   onClick={() => pick(picked === id ? "" : id)}
                 >
-                  <title>{f.name}</title>
+                  <title>
+                    {f.name}
+                    {off ? " · Unavailable" : ""}
+                  </title>
                   <rect
                     x={-w / 2}
                     y="-17"
@@ -406,7 +492,7 @@ export default function Terminal({
             >
               <circle r="34" fill="#087e83" opacity=".15" />
               <circle r="22" fill="#13545a" stroke="#fff" strokeWidth="4" />
-              <PersonStanding x={-15} y={-15} size={30} color="white" />
+              <Traveler x={-15} y={-15} size={30} color="white" />
             </g>
           )}
         </svg>
@@ -444,20 +530,46 @@ export default function Terminal({
           </button>
         </div>
         {selected && (
-          <div className="details">
+          <div
+            className={
+              mobilityDetails
+                ? "details mobilityDetails" +
+                  (xy(picked)[1] < centerY ? " below" : "")
+                : "details"
+            }
+          >
             <button
               className="plain"
-              onClick={() => pick("")}
+              onClick={() => {
+                pick("");
+                if (wheelchair && !overview) level(null);
+              }}
               title="Close details"
             >
               <X />
             </button>
             <strong>
-              {selected.name} · {picked}
+              {selected.name} · {selected.lift_id || picked}
             </strong>
             <p>
-              {selected.eligibility}. {selected.description}
+              {s.unavailable.includes(picked) && selected.lift_id
+                ? "Lift unavailable"
+                : selected.type === "elevator"
+                  ? selected.wheelchair_lift
+                    ? "Wheelchair accessible"
+                    : "Wheelchair access unconfirmed"
+                  : selected.type === "access"
+                    ? "Ask staff here about wheelchair assistance. No booking is made."
+                    : selected.eligibility + ". " + selected.description}
             </p>
+            {lifts
+              .filter((e) => picked === e.src || picked === e.dst)
+              .map((e) => (
+                <b key={e.start}>
+                  {clock(e.start)} · {g.nodes[e.src].floor_id} →{" "}
+                  {g.nodes[e.dst].floor_id}
+                </b>
+              ))}
             <small>
               {s.unavailable.includes(picked) ? "Unavailable · " : ""}Hours{" "}
               {selected.open_at} – {selected.close_at}

@@ -96,6 +96,19 @@ class Agent(unittest.TestCase):
             m["tool_call_id"]: json.loads(m["content"]) for m in messages if m["role"] == "tool"
         }
 
+    def test_wheelchair_tool_returns_verified_lifts_and_landing_status(self):
+        post = self.model([
+            reply(call("a", "update_profile", changes={"wheelchair": True})),
+            reply(call("b", "get_facility_info", station="E4T")),
+            reply(text="Use lifts E2 and E4."),
+        ])
+        self.chat("I use a wheelchair. Please update my route.")
+        results = self.tool_results(post)
+        self.assertTrue(self.state["profile"]["wheelchair"])
+        self.assertEqual([row["id"] for row in results["a"]["plan"]["lifts"]], ["E2", "E4"])
+        self.assertTrue(results["b"]["wheelchair_lift"])
+        self.assertEqual(results["b"]["lift_id"], "E4")
+
     def test_every_chat_goes_to_model_without_local_actions(self):
         prompts = [
             "同意",

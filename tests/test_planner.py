@@ -17,6 +17,7 @@ from backend.airport import (
     environment,
     seconds,
     hhmm,
+    wheelchair_edge,
 )
 from backend.journey import fresh, trial
 
@@ -167,6 +168,58 @@ class Planner(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "opening" for e in a["events"]))
         with patch("algorithms.optimizer.SEARCH_LIMIT", 2):
             self.assertIn("SEARCH_LIMIT", self.solve_for()["reason_codes"])
+
+    def test_wheelchair_routes_across_flight_catalog(self):
+        nodes = AIRPORT["nodes"]
+        edges = {e["id"]: e for e in EDGES}
+        for flight, row in CAT["flights"].items():
+            with self.subTest(flight=flight):
+                start = hhmm(
+                    max(seconds(CAT["start"]), seconds(row["deadlines"]["departure"]) - 150 * 60)
+                )
+                plan = self.solve_for(flight=flight, start=start, wheelchair=True, online=False)
+                self.assertEqual(plan["status"], "ok")
+                for event in plan["events"]:
+                    if event["kind"] != "move":
+                        continue
+                    self.assertTrue(edges[event["edge_id"]]["wheelchair"])
+                    if nodes[event["src"]]["floor_id"] != nodes[event["dst"]]["floor_id"]:
+                        self.assertEqual(event["type"], "elevator")
+
+    def test_wheelchair_requires_verified_lifts_even_if_a_path_is_mislabeled(self):
+        connectors = {c["connector_id"]: c for c in AIRPORT["connectors"]}
+        for edge in AIRPORT["edges"]:
+            connector = connectors.get(edge["connector_id"])
+            if not connector:
+                continue
+            with self.subTest(edge=edge["edge_id"]):
+                self.assertFalse(wheelchair_edge(edge, None))
+                self.assertFalse(wheelchair_edge(edge, dict(connector, accessible=False)))
+                self.assertEqual(
+                    wheelchair_edge(dict(edge, step_free=True), dict(connector, accessible=True)),
+                    edge["edge_type"] == "elevator",
+                )
+                self.assertFalse(wheelchair_edge(dict(edge, step_free=False), connector))
+                self.assertFalse(wheelchair_edge(edge, dict(connector, to_node="unknown")))
+
+    def test_wheelchair_checks_lift_hours_and_outage_during_ride(self):
+        env = environment("FL001", "NORMAL_DAY", -1, ["E1"])
+        t = seconds("11:40")
+        profile = dict(self.state["profile"], wheelchair=True)
+        # E2 is the only remaining connection. Its upper landing closes during the ride.
+        env["facilities"] = dict(
+            env["facilities"], E2T=dict(env["facilities"]["E2T"], closes=t + 30)
+        )
+        router = Router(env, profile, FLIGHTS["FL001"])
+        self.assertEqual(router.path("E2", "E2T", t - 600)[0]["type"], "elevator")
+        with self.assertRaises(Blocked):
+            router.path("E2", "E2T", t)
+        env = environment("FL001", "NORMAL_DAY", -1, ["E1"])
+        env["notices"].append(dict(station="E2", status="closed", start=t + 30, end=t + 300))
+        router = Router(env, profile, FLIGHTS["FL001"])
+        with self.assertRaises(Blocked):
+            router.path("E2", "E2T", t)
+        self.assertEqual(router.path("E2", "E2T", t + 300)[0]["type"], "elevator")
 
     def test_no_legal_connection_and_wrong_direction(self):
         self.state["closed"] = ["E1", "E2"]

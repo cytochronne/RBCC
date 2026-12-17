@@ -47,6 +47,16 @@ for events in CAT["events"].values():
 FAC = AIRPORT["facilities"]
 NODES = AIRPORT["nodes"]
 CONNECT = {c["connector_id"]: c for c in AIRPORT["connectors"]}
+# A lift has a separate map marker at each landing, but one operating state.
+LIFT_ID = {
+    node: c["from_node"]
+    for c in CONNECT.values()
+    if c["type"] == "elevator"
+    for node in (c["from_node"], c["to_node"])
+}
+for node, lift in LIFT_ID.items():
+    if node in FAC:
+        FAC[node]["lift_id"] = lift
 ACCESS = {z["zone_id"]: z["access"] for z in AIRPORT["zones"]}
 
 
@@ -57,6 +67,24 @@ def seconds(t):
 
 def hhmm(t):
     return f"{t//3600:02d}:{t//60%60:02d}"
+
+
+def wheelchair_edge(edge, connector):
+    """Fail closed on ambiguous floor changes, even if a path is marked step-free."""
+    src, dst = edge["from_node"], edge["to_node"]
+    if not edge["step_free"] or edge["edge_type"] in ("stairs", "escalator"):
+        return False
+    if any(k in FAC and not FAC[k].get("step_free") for k in (src, dst, edge["facility_id"])):
+        return False
+    if NODES[src]["floor_id"] == NODES[dst]["floor_id"] and edge["edge_type"] != "elevator":
+        return True
+    return bool(
+        connector
+        and connector["type"] == edge["edge_type"] == "elevator"
+        and connector.get("accessible") is True
+        and {src, dst} == {connector["from_node"], connector["to_node"]}
+        and all(FAC.get(k, {}).get("type") == "elevator" for k in (src, dst))
+    )
 
 
 def graph():
@@ -79,10 +107,15 @@ def graph():
             both=e["direction"] == "bidirectional",
             condition=e["condition"],
             step_free=e["step_free"],
+            wheelchair=wheelchair_edge(e, c),
         )
 
 
 EDGES = list(graph())
+for edge in EDGES:
+    if edge["kind"] == "elevator" and edge["wheelchair"]:
+        for node in (edge["src"], edge["dst"]):
+            FAC[node]["wheelchair_lift"] = True
 GATES = {e["guard"]: e["dst"] for e in EDGES if e["kind"] in ("bus", "bridge")}
 ORIGINS = [
     k
@@ -185,7 +218,7 @@ def gate_at(flight, scenario, as_of):
 def environment(flight, scenario, as_of, closed):
     notices = [
         dict(
-            station=e["target_id"],
+            station=LIFT_ID.get(e["target_id"], e["target_id"]),
             start=seconds(e["effective_at"]),
             end=seconds(e["until"]) if e["until"] else 86400,
             **e["payload"],
@@ -217,5 +250,6 @@ def environment(flight, scenario, as_of, closed):
         table=table,
         step_s=CAT["step_min"] * 60,
         notices=notices,
-        closed=closed,
+        closed=[LIFT_ID.get(station, station) for station in closed],
+        lift_ids=LIFT_ID,
     )

@@ -10,6 +10,7 @@ from .airport import (
     FLIGHTS,
     CAT,
     FAC,
+    LIFT_ID,
     GATES,
     ORIGINS,
     STOPS,
@@ -122,6 +123,8 @@ def plan_status(plan):
     if "SEARCH_LIMIT" in plan["reason_codes"] and not plan["steps"]:
         return "Search limit reached. Narrow your choices or specify an order."
     if plan["status"] == "blocked":
+        if "NO_WHEELCHAIR_ROUTE" in plan["reason_codes"]:
+            return "No wheelchair route available. Check lift closures and stops or ask staff for help."
         if "BUFFER_REQUIRED" in plan["reason_codes"]:
             return "Arrive earlier or reduce your required gate buffer."
         return "No route fits these conditions. Check stop order, opening hours and access."
@@ -432,14 +435,17 @@ def execute(s, cmd, args):
             raise ValueError("Enter a wait of 0 to 120 minutes.")
         replan(s, f"Updated wait to {remaining} min. ", remaining * 60)
     elif cmd == "closure" and s["mode"] == "live" and not s["proposal"]:
-        station = args["station"]
+        station = LIFT_ID.get(args["station"], args["station"])
         if station not in FAC:
             raise ValueError("Unknown facility.")
         if station in s["closed"]:
             s["closed"].remove(station)
         else:
             s["closed"].append(station)
-        replan(s, FAC[station]["name"] + (" closed. " if station in s["closed"] else " reopened. "))
+        label = FAC[station]["name"]
+        if station in LIFT_ID:
+            label += " " + station
+        replan(s, label + (" closed. " if station in s["closed"] else " reopened. "))
     else:
         raise ValueError("This action is unavailable at this stage.")
     return s

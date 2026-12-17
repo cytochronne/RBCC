@@ -29,6 +29,7 @@ export interface Profile {
   start: string;
   origin: string;
   step_free: boolean;
+  wheelchair: boolean;
   online: boolean;
   bag: boolean;
   activities: Activity[];
@@ -59,6 +60,7 @@ export interface Segment {
   start: number;
   end: number;
   kind: string;
+  type?: string;
   edge_id?: string;
 }
 export interface Plan {
@@ -79,7 +81,13 @@ export interface Plan {
   }[];
   excluded_activities: { id: string; reason: string }[];
   search?: { limited: boolean };
-  alternatives: { security: string; end: number; wait: number; move: number; status: string }[];
+  alternatives: {
+    security: string;
+    end: number;
+    wait: number;
+    move: number;
+    status: string;
+  }[];
   first_late?: string;
   walk_m: number;
   reason_codes: string[];
@@ -130,6 +138,8 @@ export interface Geometry {
       floor_id: string;
       name: string;
       type: string;
+      lift_id?: string;
+      wheelchair_lift?: boolean;
       open_at: string;
       close_at: string;
       processing_min: number;
@@ -152,7 +162,11 @@ export const clock = (n: number, full = false) =>
     .map((i) => String(i).padStart(2, "0"))
     .join(":");
 export const minutes = (n: number) => Number((n / 60).toFixed(1));
-export const stages = { plan: "Plan trip", preview: "Route preview", live: "Live guidance" };
+export const stages = {
+  plan: "Plan trip",
+  preview: "Route preview",
+  live: "Live guidance",
+};
 export const activeAt = (plan: Plan, t: number) =>
   plan.events.find((e) => e.start <= t && t < e.end);
 export const duration = (a: number, b: number) => minutes(b - a);

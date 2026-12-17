@@ -193,6 +193,54 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.client.get(self.path).json(), s)
         self.assertEqual(self.command("observe", minutes=2)["status"], "ok")
 
+    def test_wheelchair_choice_preview_and_assistance_are_independent(self):
+        self.assertFalse(self.state["profile"]["wheelchair"])
+        self.command("profile", step_free=False)
+        s = self.command("whatif", wheelchair=True)
+        self.assertTrue(s["preview"]["step_free"])
+        self.assertFalse(s["profile"]["wheelchair"])
+        s = self.command("accept")
+        self.assertTrue(s["profile"]["wheelchair"])
+        self.assertEqual(s["plan"]["activities"], [])
+        s = self.command(
+            "profile",
+            step_free=False,
+            activities=[dict(id="help", facility_id="ASST01", duration_min=0)],
+        )
+        self.assertTrue(s["profile"]["step_free"])
+        self.assertEqual(s["plan"]["activities"][0]["facility_id"], "ASST01")
+        self.assertEqual(self.client.get(self.path).json(), s)
+        self.command("preview")
+        self.command("next")
+        s = self.command("live")
+        self.assertTrue(s["profile"]["wheelchair"])
+        self.assertEqual(s["done"], [])
+
+    def test_wheelchair_outage_across_both_floors(self):
+        def lifts():
+            moves = [e for e in self.state["plan"]["events"] if e["kind"] == "move"]
+            self.assertFalse(any(e["type"] in ("stairs", "escalator") for e in moves))
+            return [e["src"] for e in moves if e["type"] == "elevator"]
+
+        self.command("profile", wheelchair=True)
+        self.command("live")
+        self.assertEqual(lifts(), ["E2", "E4"])
+        s = self.command("closure", station="E2T")
+        self.assertTrue({"E2", "E2T"} <= set(s["unavailable"]))
+        self.assertEqual(lifts(), ["E1", "E4"])
+        self.command("next")
+        self.command("closure", station="E4")
+        self.assertEqual(lifts(), ["E1", "E3"])
+        s = self.command("closure", station="E3T")
+        self.assertEqual(s["status"], "blocked")
+        self.assertIn("NO_WHEELCHAIR_ROUTE", s["plan"]["reason_codes"])
+        self.assertFalse(s["plan"]["events"])
+        self.command("next", 422)
+        s = self.command("closure", station="E3")
+        self.assertEqual(s["status"], "ok")
+        self.assertEqual(s["done"], ["bag"])
+        self.assertEqual(lifts(), ["E1", "E3"])
+
     def test_blockage_and_recovery(self):
         self.command("live")
         self.command("closure", station="E1")

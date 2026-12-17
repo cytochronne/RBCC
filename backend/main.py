@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .airport import ROOT, AIRPORT
+from .airport import ROOT, AIRPORT, LIFT_ID
 from .journey import fresh, apply_command, view
 from .runtime import ModelError
 
@@ -45,6 +45,10 @@ def load(jid):
     state = json.loads(row[0])
     if "activities" not in state["profile"]:
         raise HTTPException(409, "Your older trip is saved. Start a new trip on the current map.")
+    for profile in (state["profile"], state.get("preview"), state.get("live_trial", {}).get("profile")):
+        if profile:
+            profile.setdefault("wheelchair", False)
+    state["closed"] = list(dict.fromkeys(LIFT_ID.get(k, k) for k in state["closed"]))
     return state
 
 

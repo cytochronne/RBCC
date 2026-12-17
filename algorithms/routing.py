@@ -11,9 +11,13 @@ class Blocked(Exception):
         self.code = code
 
 
-def closed(env, station, t):
+def closed(env, station, t, until=None):
+    station = env.get("lift_ids", {}).get(station, station)
     return station in env["closed"] or any(
-        e["station"] == station and e.get("status") == "closed" and e["start"] <= t < e["end"]
+        e["station"] == station
+        and e.get("status") == "closed"
+        and e["start"] < (until if until is not None else t + 1)
+        and t < e["end"]
         for e in env["notices"]
     )
 
@@ -21,10 +25,13 @@ def closed(env, station, t):
 class Router:
     def __init__(self, env, profile, flight):
         self.env = env
+        self.wheelchair = profile.get("wheelchair", False)
         self.adj = defaultdict(list)
         self.cache = {}
         for e in env["edges"]:
             if profile["step_free"] and not e["step_free"]:
+                continue
+            if self.wheelchair and not e.get("wheelchair"):
                 continue
             cond = e["condition"]
             if cond == "assigned_gate" and e["guard"] != flight["gate"]:
@@ -37,7 +44,7 @@ class Router:
                 self.adj[e["dst"]].append((e["src"], duration, e))
 
     def path(self, src, dst, start):
-        key = src, dst, start if self.env["notices"] else None
+        key = src, dst, start if self.env["notices"] or self.wheelchair else None
         if key in self.cache:
             return self.cache[key]
         best, previous = {src: 0}, {}
@@ -64,8 +71,17 @@ class Router:
                 self.cache[key] = path[::-1]
                 return self.cache[key]
             for v, dt, edge in self.adj[u]:
+                if self.wheelchair and edge["kind"] == "elevator":
+                    # Check the lift at the expected ride time, not just trip creation.
+                    enter = start + cost
+                    exit_at = enter + dt
+                    landings = [self.env["facilities"][node] for node in (u, v)]
+                    if closed(self.env, u, enter, exit_at) or any(
+                        enter < f["opens"] or exit_at > f["closes"] for f in landings
+                    ):
+                        continue
                 guard = edge["guard"]
-                leaving = guard and src in (
+                leaving = guard and self.env.get("lift_ids", {}).get(src, src) in (
                     guard,
                     self.env["facilities"].get(guard, {}).get("exit_node"),
                 )

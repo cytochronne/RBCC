@@ -175,6 +175,16 @@ def summary(plan):
         if key in plan
     }
     result["deadlines"] = plan["deadlines"]
+    result["lifts"] = [
+        dict(
+            id=FAC[e["src"]].get("lift_id", e["src"]),
+            from_floor=NODES[e["src"]]["floor_id"],
+            to_floor=NODES[e["dst"]]["floor_id"],
+            at=stamp(e["start"]),
+        )
+        for e in plan["events"]
+        if e.get("type") == "elevator"
+    ]
     result["steps"] = [
         dict(
             task=x["task"],
@@ -321,6 +331,8 @@ class Tools:
         info.update(
             at=hhmm(now), open=f["opens"] <= now < f["closes"] and not closed(env, station, now)
         )
+        if f["type"] == "elevator":
+            info.update(lift_id=f.get("lift_id"), wheelchair_lift=f.get("wheelchair_lift", False))
         info["activity"] = station in STOPS
         if info["open"] and f["has_queue"]:
             try:

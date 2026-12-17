@@ -165,13 +165,15 @@ function TripOverview({
     (e) => !s.done.includes(e.task) && (s.mode === "plan" || e.end > t),
   );
   const okay = usable(s);
-  const title = s.boarded
-    ? "You're on board"
-    : !okay
-      ? "Check your timing"
-      : s.plan.status === "tight"
-        ? "Your timing is tight"
-        : "You're on time";
+  const title = s.plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE")
+    ? "No wheelchair route available"
+    : s.boarded
+      ? "You're on board"
+      : !okay
+        ? "Check your timing"
+        : s.plan.status === "tight"
+          ? "Your timing is tight"
+          : "You're on time";
   return (
     <div className="journey-overview">
       <section className="section ticket" aria-label="Flight information">
@@ -284,7 +286,12 @@ function TripOverview({
           {s.mode === "plan"
             ? "Airport start " + p.start
             : "Simulated time " + clock(t)}{" "}
-          <span>·</span> {p.step_free ? "Step-free" : "Standard route"}
+          <span>·</span>{" "}
+          {p.wheelchair
+            ? "Wheelchair"
+            : p.step_free
+              ? "Step-free"
+              : "Standard route"}
         </div>
         {!s.boarded && (
           <button
@@ -316,7 +323,13 @@ function ModeControls({ s, send }: { s: State; send: Send }) {
           key={id}
           className={s.mode === id ? "selected" : ""}
           aria-pressed={s.mode === id}
-          disabled={(s.mode === "live" && id !== "live") || !!s.proposal}
+          disabled={
+            (s.mode === "live" && id !== "live") ||
+            !!s.proposal ||
+            (id === "live" &&
+              !!s.preview &&
+              s.preview.wheelchair !== s.profile.wheelchair)
+          }
           onClick={() => s.mode !== id && send(id)}
         >
           <Icon /> {stages[id]}
@@ -421,8 +434,13 @@ function Timeline({
         {planMode ? (
           <>
             <span>
-              {p.speed} m/s · {p.step_free ? "Step-free" : "Standard route"} ·{" "}
-              {s.catalog.scenarios[p.scenario]}
+              {p.speed} m/s ·{" "}
+              {p.wheelchair
+                ? "Wheelchair"
+                : p.step_free
+                  ? "Step-free"
+                  : "Standard route"}{" "}
+              · {s.catalog.scenarios[p.scenario]}
             </span>
             <button
               className="primary"
@@ -667,6 +685,8 @@ function Guidance({
                 "Search limit reached. Try specifying a location or the order of your stops."
               ) : plan.reason_codes.includes("BUFFER_REQUIRED") ? (
                 "Arrive earlier or reduce the required gate buffer."
+              ) : plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE") ? (
+                "No wheelchair route available. Check lift closures and stops or ask staff for help."
               ) : (
                 "Check the timing, access rules and facility closures."
               ))}
@@ -881,6 +901,11 @@ function JourneyActions({ s, send, g }: { s: State; send: Send; g: Geometry }) {
           </button>
         ) : s.preview ? (
           <>
+            {s.preview.wheelchair !== s.profile.wheelchair && (
+              <small>
+                Choose which route to keep before starting live guidance.
+              </small>
+            )}
             <button onClick={() => send("plan")}>
               <RotateCcw />
               Back to plan
@@ -924,12 +949,18 @@ function JourneyActions({ s, send, g }: { s: State; send: Send; g: Geometry }) {
                 <option value="" disabled>
                   Facilities
                 </option>
-                {Object.keys(g.facilities).map((id) => (
-                  <option key={id} value={id}>
-                    {s.closed.includes(id) ? "Reopen" : "Close"}{" "}
-                    {g.facilities[id].name} {id}
-                  </option>
-                ))}
+                {Object.keys(g.facilities)
+                  .filter(
+                    (id) =>
+                      !g.facilities[id].lift_id ||
+                      g.facilities[id].lift_id === id,
+                  )
+                  .map((id) => (
+                    <option key={id} value={id}>
+                      {s.closed.includes(id) ? "Reopen" : "Close"}{" "}
+                      {g.facilities[id].name} {id}
+                    </option>
+                  ))}
               </select>
             ) : null}
           </>
@@ -965,9 +996,15 @@ function Help({
   ];
   const [group, select] = useState(groups[0].title);
   const active = groups.find((x) => x.title === group)!;
-  const facilities = Object.entries(g.facilities).filter(([, f]) =>
-    active.types.includes(f.type),
-  );
+  const facilities = Object.entries(g.facilities)
+    .filter(
+      ([id, f]) =>
+        active.types.includes(f.type) && (!f.lift_id || f.lift_id === id),
+    )
+    .sort(
+      ([, a], [, b]) =>
+        Number(b.type === "access") - Number(a.type === "access"),
+    );
   return (
     <section className="help-panel section">
       <div className="help-intro">
@@ -995,6 +1032,46 @@ function Help({
       <div className="facility-list">
         {facilities.map(([id, f]) => {
           const Icon = facilityIcons[f.type] || Info;
+          if (f.lift_id) {
+            const landings = Object.entries(g.facilities).filter(
+              ([, other]) => other.lift_id === id,
+            );
+            return (
+              <div
+                key={id}
+                className="facility-card lift-card"
+                role="group"
+                aria-label={f.name + " " + id}
+              >
+                <span className="facility-icon">
+                  <Icon />
+                </span>
+                <div>
+                  <strong>
+                    {f.name} · {id}
+                  </strong>
+                  <small>
+                    {landings.some(([key]) => s.unavailable.includes(key))
+                      ? "Unavailable"
+                      : f.wheelchair_lift
+                        ? "Wheelchair accessible"
+                        : "Access unconfirmed"}
+                  </small>
+                  <div className="lift-entrances">
+                    {landings.map(([key, landing]) => (
+                      <button
+                        key={key}
+                        onClick={() => locate(key)}
+                        aria-label={"Show " + id + " on " + landing.floor_id}
+                      >
+                        {landing.floor_id}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          }
           return (
             <button
               className="facility-card"
@@ -1006,7 +1083,8 @@ function Help({
               </span>
               <span>
                 <strong>
-                  {f.name} · {id}
+                  {f.type === "access" ? "Wheelchair assistance" : f.name} ·{" "}
+                  {id}
                 </strong>
                 <small>
                   {f.floor_id} ·{" "}
@@ -1239,7 +1317,7 @@ function App() {
           </div>
           <div className="map-column">
             <div className="map-panel">
-              <Terminal s={s} g={g} t={t} focus={focus} />
+              <Terminal s={s} g={g} t={t} focus={focus} send={send} />
               {tab === "trip" && (
                 <button className="map-link" onClick={() => navigate("map")}>
                   <Map /> Explore airport map{" "}

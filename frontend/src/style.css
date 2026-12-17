@@ -709,6 +709,48 @@ h3 {
   border-radius: 3px;
   margin-left: 5px;
 }
+.wheelchairToggle {
+  color: var(--blue);
+  font-size: 13px;
+  border-color: #b7dad5;
+  padding: 6px 11px;
+}
+.wheelchairToggle[aria-pressed="true"] {
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.wheelchairToggle[aria-pressed="true"]:hover:not(:disabled) {
+  color: white;
+  background: #006455;
+}
+.liftRoute {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: 13px;
+  color: var(--blue);
+  background: #eaf4ee;
+  border-bottom: 1px solid #c2e6e1;
+}
+.liftRoute button {
+  padding: 4px 8px;
+  gap: 5px;
+  border-color: #b7dad5;
+}
+.liftRoute strong {
+  color: #a43622;
+}
+.liftRoute .helpLink {
+  margin-left: auto;
+  background: transparent;
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .canvas {
   flex: 1;
   position: relative;
@@ -775,6 +817,14 @@ h3 {
 }
 .details strong {
   font-size: 15px;
+}
+.details.mobilityDetails {
+  inset: 10px 10px auto auto;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+}
+.details.mobilityDetails.below {
+  inset: auto auto 10px 10px;
 }
 .details b {
   display: block;
@@ -1091,6 +1141,21 @@ h3 {
   margin-top: 4px;
   font-weight: 400;
 }
+.lift-card {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+.lift-entrances {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.lift-entrances button {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--accent);
+  background: #eef5ee;
+}
 .facility-icon {
   color: var(--accent);
   background: #e6efe5;
@@ -1180,6 +1245,33 @@ dialog p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 13px 14px;
   margin-top: 16px;
+}
+.mobility {
+  border: 1px solid #c9e3df;
+  background: #eef5ee;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.mobility label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  color: var(--blue);
+}
+.mobility small {
+  color: #425d69;
+}
+.mobility input {
+  margin-left: auto;
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+.mobility button {
+  padding: 6px 0 0;
+  white-space: normal;
+  font-size: 13px;
 }
 .fields label {
   font-size: 13px;
@@ -1283,7 +1375,7 @@ dialog p {
   .legend {
     display: none;
   }
-  .mapHead > button {
+  .mapHead .wheelchairToggle {
     margin-left: auto;
   }
 }
@@ -1475,11 +1567,40 @@ dialog p {
     min-height: 52px;
   }
   .mapHead {
-    padding: 9px 13px;
+    gap: 5px;
+    padding: 8px;
     min-height: 55px;
   }
   .mapHead h2 {
-    font-size: 14px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .mapHead h2 svg,
+  .liftLink svg {
+    display: none;
+  }
+  .wheelchairToggle {
+    font-size: 12px;
+    gap: 4px;
+    padding: 7px;
+  }
+  .liftRoute {
+    font-size: 12px;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .liftRoute button {
+    padding: 8px 5px;
+  }
+  .details.mobilityDetails {
+    top: 56px;
+    max-height: calc(100% - 116px);
+    max-width: 70%;
+    padding: 10px;
+    line-height: 1.5;
+  }
+  .details.mobilityDetails.below {
+    bottom: 56px;
   }
   .tools {
     flex-direction: row;
@@ -1553,6 +1674,12 @@ dialog p {
   }
 }
 @media (max-width: 365px) {
+  .header-inner {
+    gap: 4px;
+  }
+  .brand {
+    gap: 5px;
+  }
   .wrap {
     width: calc(100% - 20px);
   }

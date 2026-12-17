@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X, Check, SlidersHorizontal } from "lucide-react";
+import { Accessibility, X, Check, SlidersHorizontal } from "lucide-react";
 import { State, Profile, Send, Geometry, Activity } from "./model";
 
 export function Settings({
@@ -58,8 +58,8 @@ export function Settings({
       <label className="check">
         <input
           type="checkbox"
-          disabled={live && ["bag", "online"].includes(k)}
-          checked={!!p[k]}
+          disabled={(live && ["bag", "online"].includes(k)) || (k === "step_free" && p.wheelchair)}
+          checked={!!p[k] || (k === "step_free" && p.wheelchair)}
           onChange={(e) => set(k, e.target.checked)}
         />
         {label}
@@ -75,8 +75,31 @@ export function Settings({
   }
   const activityName = (a: Activity) =>
     a.facility_id ? place(a.facility_id) : automatic[a.type || ""] || "Choose a stop";
+  const assistance = catalog.stops.find((id) => g.facilities[id].type === "access");
+  function addStop(facility = "") {
+    let n = p.activities.length + 1;
+    while (p.activities.some((a) => a.id === "visit" + n)) n++;
+    edit({
+      ...p,
+      activities: [
+        ...p.activities,
+        {
+          id: "visit" + n,
+          facility_id: facility,
+          duration_min: facility ? 0 : 10,
+          required: true,
+          priority: 5,
+          after: [],
+          before: [],
+        },
+      ],
+    });
+  }
   function replace(index: number, patch: Partial<Activity>) {
-    edit({ ...p, activities: p.activities.map((a, i) => (i === index ? { ...a, ...patch } : a)) });
+    edit({
+      ...p,
+      activities: p.activities.map((a, i) => (i === index ? { ...a, ...patch } : a)),
+    });
   }
   function remove(id: string) {
     edit({
@@ -119,6 +142,27 @@ export function Settings({
             ? "Only the remaining route will change. Completed steps stay on record."
             : "Adjust your flight, arrival and preferences to recalculate the route."}
         </p>
+        <div className="mobility">
+          <label>
+            <Accessibility aria-hidden="true" />
+            <strong>Wheelchair</strong>
+            <input
+              type="checkbox"
+              checked={p.wheelchair}
+              onChange={(e) => set("wheelchair", e.target.checked)}
+              aria-describedby="wheelchair-help"
+            />
+          </label>
+          <small id="wheelchair-help">Use step-free paths and accessible lifts only.</small>
+          {p.wheelchair &&
+            assistance &&
+            !s.done.includes("security") &&
+            !p.activities.some((a) => a.type === "access" || a.facility_id === assistance) && (
+              <button type="button" className="plain blue" onClick={() => addStop(assistance)}>
+                + Add assistance stop · {g.facilities[assistance].floor_id} {assistance}
+              </button>
+            )}
+        </div>
         <div className="fields">
           {select(
             "flight",
@@ -148,7 +192,7 @@ export function Settings({
               onChange={(e) => set("start", e.target.value)}
             />
           </label>
-          {number("speed", "Walking speed (m/s)", 2, 0.5, 0.05)}
+          {number("speed", "Travel speed (m/s)", 2, 0.5, 0.05)}
           {select("prefer", "Route preference", {
             time: "Fastest route",
             walk: "Less walking",
@@ -162,29 +206,7 @@ export function Settings({
         </div>
         <div className="row activity-header">
           <h3>Stops along the way</h3>
-          <button
-            type="button"
-            className="blue"
-            onClick={() => {
-              let n = p.activities.length + 1;
-              while (p.activities.some((a) => a.id === "visit" + n)) n++;
-              edit({
-                ...p,
-                activities: [
-                  ...p.activities,
-                  {
-                    id: "visit" + n,
-                    facility_id: "",
-                    duration_min: 10,
-                    required: true,
-                    priority: 5,
-                    after: [],
-                    before: [],
-                  },
-                ],
-              });
-            }}
-          >
+          <button type="button" className="blue" onClick={() => addStop()}>
             + Add stop
           </button>
         </div>
@@ -272,7 +294,9 @@ export function Settings({
                       <select
                         value={a[order][0] || ""}
                         onChange={(e) =>
-                          replace(i, { [order]: e.target.value ? [e.target.value] : [] })
+                          replace(i, {
+                            [order]: e.target.value ? [e.target.value] : [],
+                          })
                         }
                       >
                         <option value="">Any time</option>
@@ -320,7 +344,10 @@ export function Settings({
                       onChange={(e) =>
                         replace(i, {
                           time_window: e.target.checked
-                            ? { start: p.start, end: catalog.flights[p.flight].scan }
+                            ? {
+                                start: p.start,
+                                end: catalog.flights[p.flight].scan,
+                              }
                             : null,
                         })
                       }
@@ -344,7 +371,12 @@ export function Settings({
                           type="time"
                           value={a.time_window![k]}
                           onChange={(e) =>
-                            replace(i, { time_window: { ...a.time_window!, [k]: e.target.value } })
+                            replace(i, {
+                              time_window: {
+                                ...a.time_window!,
+                                [k]: e.target.value,
+                              },
+                            })
                           }
                         />
                       </label>
