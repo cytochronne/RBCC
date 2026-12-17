@@ -19,6 +19,7 @@ from .airport import (
 )
 from .simulation import boundary, observation, note, publications
 from .profile import Profile, edit_profile
+from .protocol import visible_messages
 from . import deepseek
 
 
@@ -454,6 +455,7 @@ def view(s):
     public = {
         k: v for k, v in s.items() if k not in ("original", "failure", "discussion", "live_trial")
     }
+    public["messages"] = visible_messages(s["messages"])
     if s.get("live_trial"):
         public["live_candidate"] = s["live_trial"]["plan"]
     public["unavailable"] = [

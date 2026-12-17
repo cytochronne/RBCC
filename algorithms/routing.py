@@ -6,7 +6,9 @@ from math import ceil
 
 
 class Blocked(Exception):
-    pass
+    def __init__(self, station, code="NO_ROUTE"):
+        super().__init__(station)
+        self.code = code
 
 
 def closed(env, station, t):

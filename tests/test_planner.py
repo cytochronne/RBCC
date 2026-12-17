@@ -112,7 +112,11 @@ class Planner(unittest.TestCase):
         bad = stop(facility_id="CH01", after=["security"])
         self.assertEqual(self.solve_for(activities=[bad])["status"], "blocked")
         bad = stop(facility_id="CH02", time_window={"start": "12:00", "end": "12:05"})
-        self.assertEqual(self.solve_for(activities=[bad])["status"], "blocked")
+        missed = self.solve_for(activities=[bad])
+        self.assertEqual(missed["status"], "blocked")
+        self.assertTrue(
+            any(c["dst"] == "CH02" and c["reason"] == "WINDOW_MISSED" for c in missed["conflicts"])
+        )
         for acts in [
             [stop(type="charge", after=["a"])],
             [stop(type="wc", before=["gone"])],

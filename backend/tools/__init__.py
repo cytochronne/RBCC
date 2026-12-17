@@ -1,5 +1,7 @@
 """Airport and journey operations exposed to the language model."""
 
+from copy import deepcopy
+
 from algorithms.optimizer import stamp
 from algorithms.routing import closed
 from algorithms.waiting import Missing, predict_wait
@@ -10,6 +12,7 @@ from ..airport import (
     FLIGHTS,
     FLIGHT_IDS,
     GATES,
+    NODES,
     STOPS,
     ACCESS,
     environment,
@@ -17,7 +20,7 @@ from ..airport import (
     seconds,
     gate_at,
 )
-from ..journey import execute, show_trial, trial
+from ..journey import execute, planning_base, show_trial, starting_gate, trial
 from ..profile import Profile
 from ..simulation import observation
 
@@ -39,6 +42,9 @@ def change_schema():
 
     result = inline(schema)
     fields = result["properties"]
+    activity = fields["activities"]["items"]["properties"]
+    activity["after"]["description"] = "仅填旅客明确要求先完成的任务。不指定紧邻关系。"
+    activity["before"]["description"] = "仅填旅客明确要求后完成的任务。只说在某任务后时省略。"
     fields["upsert_activities"] = dict(
         type="array", items=fields["activities"]["items"] | {"required": ["id"]}
     )
@@ -69,7 +75,7 @@ REGISTRY = {
         "ask",
     ),
     "simulate_plan": (
-        "按 changes 试算。base 默认沿用当前试算，formal 从正式计划重新开始，也可传本轮候选编号，显示预演或保留现场候选。返回候选编号和实际算入的步骤。",
+        "按 changes 试算。base 默认沿用当前可用候选，formal 从正式计划开始。失败时看 planning_feedback，修正时把失败的 candidate_id 作为 base 传回。只有可行候选会更新预演或现场候选。",
         {"changes": CHANGES, "base": STRING},
         ["changes"],
         "whatif",
@@ -150,6 +156,7 @@ def summary(plan):
             task=x["task"],
             label=x["label"],
             dst=x["dst"],
+            floor_id=NODES[x["dst"]]["floor_id"],
             arrival=stamp(x["arrival"]),
             end=stamp(x["end"]),
             queue_min=x["wait"] / 60,
@@ -161,6 +168,37 @@ def summary(plan):
         for x in plan["steps"]
     ]
     return result
+
+
+def ordering_diagnostics(state, profile, conflicts):
+    """Probe new ordering edges on copies. These are explanations, never candidates."""
+    unreachable = {c["task"] for c in conflicts if c["reason"] == "NO_ROUTE"}
+    previous = {a["id"]: a for a in planning_base(state)["activities"]}
+    probes = 0
+    for activity in profile["activities"]:
+        key = activity["id"]
+        if key not in unreachable or key in state["done"]:
+            continue
+        for field in ("before", "after"):
+            for reference in activity[field]:
+                if reference in previous.get(key, {}).get(field, []):
+                    continue
+                if probes >= 4:
+                    return
+                probes += 1
+                edit = {"id": key, field: [x for x in activity[field] if x != reference]}
+                _, alternative = trial(state, {"upsert_activities": [edit]}, base=profile)
+                if alternative["status"] not in ("ok", "tight"):
+                    continue
+                stop = next((a for a in alternative["activities"] if a["id"] == key), None)
+                if stop:
+                    yield dict(
+                        activity=key,
+                        without={field: reference},
+                        facility_id=stop["facility_id"],
+                        order=[step["task"] for step in alternative["steps"]],
+                        status=alternative["status"],
+                    )
 
 
 class Tools:
@@ -280,19 +318,58 @@ class Tools:
             else self.candidates[base][0] if base and base != "current" else None
         )
         profile, plan = trial(self.state, changes, source)
+        return self._candidate(profile, plan)
+
+    def _candidate(self, profile, plan):
         key = plan["plan_version"]
         self.candidates[key] = (profile, plan)
         return self.preview_plan(key)
 
     def preview_plan(self, candidate_id):
         profile, plan = self.candidates[candidate_id]
-        show_trial(self.state, profile, plan)
-        return dict(
+        gate = self.state["gate"] if self.state["mode"] == "live" else starting_gate(profile)
+        result = dict(
             candidate_id=candidate_id,
             profile=profile,
-            flight=self.get_flight_info(profile["flight"]),
+            flight=FLIGHTS[profile["flight"]] | {"gate": gate},
             **summary(plan)
         )
+        if plan["status"] in ("ok", "tight"):
+            show_trial(self.state, profile, plan)
+        else:
+            # Failure is a branch for this turn only. Keep the last usable plan
+            # and let the model distinguish traveller constraints from guesses.
+            conflicts = plan.get("conflicts", [])
+            checks = list(ordering_diagnostics(self.state, profile, conflicts))
+            if checks:
+                # Other rejected branches may mention perfectly reachable stops.
+                # Report the ordering conflicts verified by an actual re-solve.
+                focus = {check["activity"] for check in checks}
+                conflicts = [c for c in conflicts if c["task"] in focus]
+                result["reason_codes"] = ["ORDER_CONFLICT"]
+            result["planning_feedback"] = dict(
+                retry_base=candidate_id,
+                ordering_checks=checks,
+                conflicts=[
+                    (
+                        c
+                        | {
+                            "access": ACCESS[FAC[c["dst"]]["zone_id"]],
+                            "floor_id": FAC[c["dst"]]["floor_id"],
+                        }
+                        if c["dst"] in FAC
+                        else c
+                    )
+                    for c in conflicts[:12]
+                ],
+                done=self.state["done"],
+                guidance=(
+                    "本次未应用。对照旅客原话核对 ordering_checks 中的 without。"
+                    "若旅客明确说过该限制，停止调用工具，直接解释冲突并询问是否可以改成所示顺序。"
+                    "若该限制是你自行推断的，用 simulate_plan 按原活动编号更正并重试。"
+                ),
+            )
+        return result
 
     def compare_plans(self):
         original = self.state.get("original", self.state["plan"])
@@ -304,9 +381,15 @@ class Tools:
 
     def _command(self, action, **args):
         # Button notifications stay out of the model's conversation.
-        messages = self.state["messages"]
-        execute(self.state, action, args)
-        self.state["messages"] = messages
+        draft = deepcopy(self.state)
+        execute(draft, action, args)
+        if action == "profile":
+            plan = draft.get("failure", draft["plan"])
+            if plan["status"] not in ("ok", "tight"):
+                return self._candidate(draft["profile"], plan)
+        draft["messages"] = self.state["messages"]
+        self.state.clear()
+        self.state.update(draft)
         return self.get_journey_context()
 
     def update_profile(self, changes):

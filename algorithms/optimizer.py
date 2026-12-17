@@ -82,8 +82,10 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
             close = min(close, seconds(a["time_window"]["end"]))
         if t < opening:
             emit("opening", opening - t, node)
-        if t >= close or closed(env, dst, t):
-            raise Blocked(dst)
+        if t >= close:
+            raise Blocked(dst, "WINDOW_MISSED" if close < f["closes"] else "CLOSED")
+        if closed(env, dst, t):
+            raise Blocked(dst, "CLOSED")
         wait = predict_wait(env, dst, t)
         if f["has_queue"]:
             slot = env["step_s"]
@@ -245,6 +247,7 @@ def optimize(j, router):
     overdue = set()
     errors = set()
     missing = set()
+    conflicts = set()
     explored = 0
     attempts = 0
 
@@ -300,11 +303,13 @@ def optimize(j, router):
                 attempts += 1
                 try:
                     step, leg, at = visit(j, router, spec, dst, node, t, start, active)
-                except Blocked:
+                except Blocked as exc:
                     errors.add(dst)
+                    conflicts.add((key, node, dst, exc.code))
                     continue
                 except Missing:
                     missing.add(dst)
+                    conflicts.add((key, node, dst, "WAIT_UNKNOWN"))
                     continue
                 elapsed = active["stay"] if active else 0
                 options = [0]
@@ -359,6 +364,8 @@ def optimize(j, router):
                         end = at + stay - elapsed
                         if not fits(env, step, end):
                             errors.add(dst)
+                            code = "STAY_EXCEEDS_WINDOW" if end > step["close"] else "CLOSED"
+                            conflicts.add((key, node, dst, code))
                             continue
                         new = dict(
                             step,
@@ -458,6 +465,10 @@ def optimize(j, router):
         return dict(
             status="needs_info" if missing or limited else "blocked",
             reason_codes=["SEARCH_LIMIT"] if limited else sorted(missing or errors),
+            conflicts=[
+                dict(task=task, src=src, dst=dst, reason=reason)
+                for task, src, dst, reason in sorted(conflicts)
+            ],
             events=[],
             steps=[],
             alternatives=[],
