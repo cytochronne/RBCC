@@ -4,6 +4,21 @@
 
 **机场状态模型归机场环境层，2D 地图归产品前端的展示层。** 两者通过同一份带版本的路网关联。算法决定走哪条路、何时到达，仿真引擎推进虚拟时间，行程服务记录旅客确认的进度，Agent 根据这些结果解释建议。
 
+## P0 已落地的接口与边界
+
+当前采用单进程 FastAPI 和本地 SQLite。下文描述长期目标，特别是第 5 节的细分接口和第 7 节的目录。Demo 的实际入口与操作如下。
+
+| 入口 | 实现 |
+| --- | --- |
+| `POST /api/journeys`、`GET /api/journeys/{id}` | [产品 API](../backend/main.py) 创建默认行程或读取当前状态。浏览器用行程 ID 恢复现场 |
+| `GET /api/map`、`GET /base-map.js` | 提供 T1 几何和原 SVG 建筑绘制函数。[地图组件](../frontend/src/Map.tsx) 使用求解器返回的边 ID 和行进方向 |
+| `POST /api/journeys/{id}/commands` | 请求体包含 `revision`、`action` 和 `args`。行程服务按版本更新，冲突返回 409，参数或阶段不符返回 422 |
+| `profile / chat / whatif / delay / plan` | 直接修改正式条件、发送对话、试算条件、试算延误、恢复正式计划 |
+| `preview / live / advance / next / confirm` | 启动预演或模拟现场，按秒推进或逐项确认。现场只向前推进 |
+| `gate / closure / observe / accept / decline / reset` | 模拟换口、切换设施开放状态、确认剩余排队分钟数、接受或拒绝建议、重置当前行程 |
+
+[行程服务](../backend/journey.py) 根据[仿真时钟](../backend/simulation.py)和[机场适配器](../backend/airport.py)提供的状态调用 [PAJP](../algorithms/handoff.py)。[Agent](../backend/agent.py) 将文本解析为工具参数，与前端共用行程服务。模型不可用时仍可执行本地指令。单个行程同时保存一个正式计划和至多一个试算分支，页面以 HTTP 命令响应同步进度。尚未接入真实机场、后台推送、跨日行程和多次并行预演。
+
 ## 1. 已有实现如何复用
 
 ### 1.1 机场状态模型提供哪些事实
@@ -172,7 +187,7 @@ flowchart TD
 
 ## 6. 用同一位旅客走通四幕演示
 
-以下是方案第 6–8 页的目标数据。建议为它建立独立的 `demo_story` 场景，以便从地铁下车点开始验证整条路线。
+以下是方案第 6–8 页的目标数据。独立的 [demo_story](../scenarios/demo_story.json) 场景从地铁下车点开始验证整条路线，操作参见 [README](../README.md)。
 
 | 操作 | 应用行为与可检查的结果 |
 | --- | --- |
@@ -185,7 +200,7 @@ flowchart TD
 
 ## 7. 目标目录和实施顺序
 
-当前已有 `doc/`、`simulator/` 和 `scripts/`。以下为目标布局，保留原有离线入口和只读服务。
+以下为目标布局。P0 优先按 Python 模块和 React 组件划分职责，保留原有离线入口和只读服务。
 
 ```text
 RBCC/

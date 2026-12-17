@@ -26,3 +26,6 @@ Desktop.ini
 *.sqlite-shm
 *.sqlite-journal
 AeroSim-*.json
+
+# Local demo sessions and browser checks
+/.rbcc/

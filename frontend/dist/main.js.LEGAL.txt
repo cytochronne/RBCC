@@ -1,0 +1,106 @@
+Bundled license information:
+
+react/cjs/react.production.min.js:
+  /**
+   * @license React
+   * react.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
+scheduler/cjs/scheduler.production.min.js:
+  /**
+   * @license React
+   * scheduler.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
+react-dom/cjs/react-dom.production.min.js:
+  /**
+   * @license React
+   * react-dom.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
+react/cjs/react-jsx-runtime.production.min.js:
+  /**
+   * @license React
+   * react-jsx-runtime.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
+lucide-react/dist/esm/shared/src/utils.js:
+lucide-react/dist/esm/defaultAttributes.js:
+lucide-react/dist/esm/Icon.js:
+lucide-react/dist/esm/createLucideIcon.js:
+lucide-react/dist/esm/icons/accessibility.js:
+lucide-react/dist/esm/icons/alarm-clock-plus.js:
+lucide-react/dist/esm/icons/armchair.js:
+lucide-react/dist/esm/icons/arrow-right-left.js:
+lucide-react/dist/esm/icons/arrow-up-down.js:
+lucide-react/dist/esm/icons/arrow-up-right.js:
+lucide-react/dist/esm/icons/arrow-up.js:
+lucide-react/dist/esm/icons/bell-ring.js:
+lucide-react/dist/esm/icons/briefcase.js:
+lucide-react/dist/esm/icons/car.js:
+lucide-react/dist/esm/icons/check.js:
+lucide-react/dist/esm/icons/circle-check.js:
+lucide-react/dist/esm/icons/clipboard-list.js:
+lucide-react/dist/esm/icons/clock-3.js:
+lucide-react/dist/esm/icons/coffee.js:
+lucide-react/dist/esm/icons/door-open.js:
+lucide-react/dist/esm/icons/footprints.js:
+lucide-react/dist/esm/icons/info.js:
+lucide-react/dist/esm/icons/list-checks.js:
+lucide-react/dist/esm/icons/locate-fixed.js:
+lucide-react/dist/esm/icons/luggage.js:
+lucide-react/dist/esm/icons/map-pin.js:
+lucide-react/dist/esm/icons/map.js:
+lucide-react/dist/esm/icons/maximize.js:
+lucide-react/dist/esm/icons/message-circle-question.js:
+lucide-react/dist/esm/icons/minimize.js:
+lucide-react/dist/esm/icons/minus.js:
+lucide-react/dist/esm/icons/navigation.js:
+lucide-react/dist/esm/icons/pause.js:
+lucide-react/dist/esm/icons/person-standing.js:
+lucide-react/dist/esm/icons/plane-takeoff.js:
+lucide-react/dist/esm/icons/plane.js:
+lucide-react/dist/esm/icons/play.js:
+lucide-react/dist/esm/icons/plug.js:
+lucide-react/dist/esm/icons/plus.js:
+lucide-react/dist/esm/icons/rotate-ccw.js:
+lucide-react/dist/esm/icons/route.js:
+lucide-react/dist/esm/icons/shield-check.js:
+lucide-react/dist/esm/icons/shopping-bag.js:
+lucide-react/dist/esm/icons/skip-forward.js:
+lucide-react/dist/esm/icons/sliders-horizontal.js:
+lucide-react/dist/esm/icons/sparkles.js:
+lucide-react/dist/esm/icons/ticket-check.js:
+lucide-react/dist/esm/icons/ticket.js:
+lucide-react/dist/esm/icons/toilet.js:
+lucide-react/dist/esm/icons/train-front.js:
+lucide-react/dist/esm/icons/triangle-alert.js:
+lucide-react/dist/esm/icons/utensils.js:
+lucide-react/dist/esm/icons/x.js:
+lucide-react/dist/esm/lucide-react.js:
+  /**
+   * @license lucide-react v0.468.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   */
