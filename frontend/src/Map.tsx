@@ -1,8 +1,17 @@
 import { ClockBar } from "./LiveClock";
+import {
+  elapsedText,
+  RouteChoices,
+  servicePhase,
+  visitLabel,
+} from "./LiveActions";
 import { canRun, stopAt } from "./model";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   MessageCircle,
+  Footprints,
+  Luggage,
+  SlidersHorizontal,
   Pause,
   Play,
   Plus,
@@ -31,7 +40,15 @@ import {
   MapPin,
   Car,
 } from "lucide-react";
-import { Geometry, State, Segment, activeAt, clock, minutes } from "./model";
+import {
+  Geometry,
+  State,
+  Segment,
+  Send,
+  activeAt,
+  clock,
+  minutes,
+} from "./model";
 
 declare function architecture(floor: string): string;
 declare global {
@@ -93,7 +110,8 @@ function at(points: number[][], progress: number) {
 export default function Terminal({
   s,
   g,
-  t,
+  t: wallTime,
+  send,
   focus,
   playing,
   play,
@@ -106,6 +124,7 @@ export default function Terminal({
   editTime,
 }: {
   speed: number;
+  send: Send;
   rate: (value: number) => void;
   editTime: () => void;
   s: State;
@@ -126,10 +145,13 @@ export default function Terminal({
   const [pan, move] = useState([0, 0]);
   const drag = useRef<number[]>();
   const live = s.mode === "live";
+  const [choices, showChoices] = useState(false);
+  const t = s.stationary ? s.now : wallTime;
   const [target, aim] = useState<string>();
   const pointer = useRef<{ id: number; x: number; y: number }>();
   const plan = s.plan;
   const seg = s.missed ? undefined : activeAt(plan, t);
+  const phase = servicePhase(s, g, seg, t);
   const floors = Object.fromEntries(
     [...g.floors].reverse().map((f) => [f.floor_id, f.name]),
   );
@@ -145,21 +167,84 @@ export default function Terminal({
     g.nodes[id].x_m / factor,
     g.nodes[id].y_m / factor,
   ];
+  // The solver's control node is at the sign. Approach its public side,
+  // then follow the side aisle after service instead of crossing the desk.
+  const aisle = (id: string) => {
+    const type = g.facilities[id]?.type;
+    const [x, y] = xy(id);
+    if (type === "checkin" || type === "bag")
+      return { x, y, offset: 44, side: 99, front: 48 };
+    if (type === "security") return { x, y, offset: 69, side: 111, front: 61 };
+    if (type === "passport") return { x, y, offset: 30, side: 107, front: 38 };
+    if (type === "gate") return { x, y, offset: 62, side: 64, front: 32 };
+  };
+  const atFacility = (id: string) => {
+    const [x, y] = xy(id);
+    // Keep the stop name visible next to the traveler.
+    return ["coffee", "food", "wc", "family", "shop"].includes(
+      g.facilities[id]?.type,
+    )
+      ? [x, y + 35]
+      : [x, y];
+  };
   const points = (e: Segment) => {
     const edge = g.edges.find((x) => x.edge_id === e.edge_id);
     if (!edge) return [xy(e.src)];
     const pts = edge.polyline_m.map((p) => p.map((x) => x / factor));
-    return e.src === edge.from_node ? pts : pts.reverse();
+    const from = aisle(e.src),
+      to = aisle(e.dst);
+    if (from) {
+      const { x, y, offset, side, front } = from;
+      return [
+        [x + offset, y + front],
+        [x + side, y + front],
+        [x + side, xy(e.dst)[1]],
+        xy(e.dst),
+      ];
+    }
+    if (to) {
+      const { x, y, offset, front } = to;
+      const start = xy(e.src);
+      if (g.facilities[e.dst]?.type === "gate")
+        return [start, [x + offset, y + front]];
+      return [
+        start,
+        [x - offset, start[1]],
+        [x - offset, y + front],
+        ...(e === seg &&
+        plan.events.some(
+          (ev) => ev.kind === "queue" && ev.dst === e.dst && ev.start === e.end,
+        )
+          ? []
+          : [[x + offset, y + front]]),
+      ];
+    }
+    if (e.src !== edge.from_node) pts.reverse();
+    pts[0] = atFacility(e.src);
+    pts[pts.length - 1] = atFacility(e.dst);
+    return pts;
   };
+  const desk = aisle(node);
+  const ratio = seg ? (t - seg.start) / (seg.end - seg.start) : 0;
+  const atDesk =
+    desk &&
+    seg &&
+    (seg.kind === "queue" || seg.kind === "service" || seg.kind === "opening");
   const position = target
-    ? xy(target)
+    ? atFacility(target)
     : seg?.kind === "move" && g.nodes[seg.dst].floor_id === here
-      ? at(points(seg), (t - seg.start) / (seg.end - seg.start))
-      : xy(node);
+      ? at(points(seg), ratio)
+      : atDesk
+        ? [
+            desk.x + desk.offset * (seg.kind === "queue" ? 2 * ratio - 1 : 1),
+            desk.y + desk.front,
+          ]
+        : atFacility(node);
   const destinations = (s.live_nodes || []).filter(
     (id) => g.nodes[id].floor_id === here,
   );
   const draggable = live && destinations.length > 0 && !s.boarded;
+  const walking = live && !s.missed && !s.boarded && !s.done.includes("scan");
   const go = (id: string) => {
     level(null);
     pick("");
@@ -291,6 +376,15 @@ export default function Terminal({
           <b />
           Facilities
         </div>
+        {walking && (
+          <button
+            className="route-trigger"
+            disabled={!!s.proposal || !!s.live_candidate}
+            onClick={() => showChoices(true)}
+          >
+            <SlidersHorizontal /> Route choices
+          </button>
+        )}
         <button
           className="plain"
           aria-label="Toggle full map"
@@ -301,29 +395,72 @@ export default function Terminal({
       </div>
       {!overview && (
         <div className={"simulation-bar " + (live ? "live" : "preview")}>
-          {live && <ClockBar {...{ s, t, speed, rate }} edit={editTime} />}
+          {live && (
+            <ClockBar {...{ s, speed, rate }} t={wallTime} edit={editTime} />
+          )}
           <span className="mode-name">{live ? "Live" : "Preview"}</span>
           <span className="motion-hint" aria-live="polite">
             {target
-              ? g.facilities[target]?.name || "Walkway"
-              : s.boarded
-                ? "On board"
-                : s.alert
-                  ? "Route blocked"
-                  : live
-                    ? floor !== here
-                      ? "Follow traveler to move"
-                      : draggable
-                        ? seg && t === seg.start && g.facilities[node]
-                          ? `${g.facilities[node].name} · Drag to move`
-                          : "Drag the red dot to move"
-                        : "Following your route"
-                    : seg?.label || "Preview complete"}
+              ? visitLabel(g, target, g.facilities[target]?.name || "Walkway")
+              : s.stationary
+                ? s.stationary.label +
+                  " · " +
+                  elapsedText(wallTime - s.stationary.since)
+                : s.boarded
+                  ? "On board"
+                  : s.alert
+                    ? "Route blocked"
+                    : live
+                      ? floor !== here
+                        ? "Follow traveler to move"
+                        : draggable
+                          ? seg && t === seg.start && g.facilities[node]
+                            ? `${g.facilities[node].name} · Drag to move`
+                            : "Drag the red dot to move"
+                          : "Following your route"
+                      : phase?.label || seg?.label || "Preview complete"}
           </span>
+          {walking && (
+            <button
+              className={
+                "person-control" + (s.stationary ? " moving-again" : "")
+              }
+              title={
+                s.stationary
+                  ? "Continue from here"
+                  : "Stay here while airport time advances"
+              }
+              disabled={!canRun(s) || (!s.stationary && !draggable)}
+              onClick={() => send(s.stationary ? "resume" : "hold")}
+            >
+              {s.stationary ? (
+                <>
+                  <Footprints /> Resume walk
+                </>
+              ) : (
+                <>
+                  <PersonStanding /> Stop here
+                </>
+              )}
+            </button>
+          )}
           {!s.boarded && (
             <button
               className="bar-control"
-              aria-label={playing ? "Pause movement" : "Resume movement"}
+              aria-label={
+                live
+                  ? playing
+                    ? "Pause clock"
+                    : "Resume clock"
+                  : playing
+                    ? "Pause movement"
+                    : "Resume movement"
+              }
+              title={
+                playing
+                  ? "Pause the entire simulation"
+                  : "Resume the simulation clock"
+              }
               disabled={
                 !!s.proposal ||
                 !!s.live_candidate ||
@@ -334,6 +471,11 @@ export default function Terminal({
               onClick={() => play(!playing)}
             >
               {playing ? <Pause /> : <Play />}
+              {live && (
+                <span className="clock-label">
+                  {playing ? "Pause clock" : "Run clock"}
+                </span>
+              )}
             </button>
           )}
           <button
@@ -348,6 +490,9 @@ export default function Terminal({
             <MessageCircle /> Ask
           </button>
         </div>
+      )}
+      {choices && walking && (
+        <RouteChoices {...{ s, g, send }} close={() => showChoices(false)} />
       )}
       <div
         className="canvas"
@@ -537,19 +682,84 @@ export default function Terminal({
                 </g>
               );
             })}
+          {floor === here &&
+            !overview &&
+            !s.alert &&
+            desk &&
+            seg?.kind === "queue" && (
+              <g
+                pointerEvents="none"
+                transform={`translate(${desk.x} ${desk.y + desk.front})`}
+              >
+                <path
+                  d={`M${-desk.offset} 0 H${desk.offset}`}
+                  stroke="#2961ae"
+                  strokeDasharray="6 5"
+                  strokeWidth="4"
+                />
+                {[0.25, 0.5, 0.75, 1]
+                  .filter((n) => n > ratio + 0.11)
+                  .map((n) => (
+                    <circle
+                      key={n}
+                      cx={desk.offset * (n * 2 - 1)}
+                      cy={0}
+                      r={8}
+                      fill="#89a1bf"
+                      stroke="white"
+                      strokeWidth="2"
+                    />
+                  ))}
+              </g>
+            )}
+          {floor === here &&
+            !overview &&
+            !s.alert &&
+            desk &&
+            phase?.baggage && (
+              <g
+                className="bag-belt"
+                transform={`translate(${desk.x} ${desk.y + 47})`}
+                pointerEvents="none"
+              >
+                <rect
+                  x="-84"
+                  y="-15"
+                  width="108"
+                  height="30"
+                  rx="15"
+                  fill="#364959"
+                  stroke="#fff"
+                  strokeWidth="3"
+                />
+                <path
+                  d="M-74 0 H15"
+                  stroke="#90a5b3"
+                  strokeWidth="17"
+                  strokeDasharray="4 6"
+                  strokeDashoffset={-100 * phase.progress}
+                />
+                <g transform={`translate(${10 - 80 * phase.progress} 0)`}>
+                  <rect
+                    x="-17"
+                    y="-19"
+                    width="34"
+                    height="38"
+                    rx="8"
+                    fill="#ffcf6c"
+                    stroke="#fff"
+                    strokeWidth="2"
+                  />
+                  <Luggage x={-14} y={-14} size={28} color="#66410a" />
+                </g>
+              </g>
+            )}
           {floor === here && !overview && !s.alert && plan.steps.length > 0 && (
             <g
               className={live ? "traveler live-dot" : "traveler"}
               data-draggable={draggable}
               aria-label={live ? "Live position" : "Preview position"}
-              transform={
-                "translate(" +
-                position[0] +
-                " " +
-                (position[1] -
-                  (seg?.kind === "move" || target || s.missed ? 0 : 39)) +
-                ")"
-              }
+              transform={"translate(" + position[0] + " " + position[1] + ")"}
               pointerEvents={draggable ? "all" : "none"}
               onPointerDown={(e) => {
                 if (!draggable || !e.isPrimary || e.button !== 0) return;
@@ -573,7 +783,7 @@ export default function Terminal({
             >
               {live ? (
                 <>
-                  <circle r="54" fill="transparent" />
+                  <circle r="47" fill="transparent" />
                   <circle r="36" fill="#dc3e38" opacity=".16" />
                   <circle
                     r="17"
@@ -581,6 +791,14 @@ export default function Terminal({
                     strokeWidth="5"
                     fill="#d52f2b"
                   />
+                  {s.stationary && (
+                    <path
+                      d="M-5 -7V7 M5 -7V7"
+                      stroke="white"
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                    />
+                  )}
                 </>
               ) : (
                 <>
@@ -592,6 +810,16 @@ export default function Terminal({
             </g>
           )}
         </svg>
+        {phase && !overview && !picked && !s.stationary && floor === here && (
+          <div className="process-badge">
+            <phase.Icon />
+            <div>
+              <strong>{phase.label}</strong>
+              <small>{phase.remaining} left</small>
+              <progress value={phase.progress} max={1} />
+            </div>
+          </div>
+        )}
         <div className="levels tools">
           {Object.keys(floors).map((f) => (
             <button

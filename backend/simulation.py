@@ -21,6 +21,8 @@ def boundary(state, target, inject):
     if inject:
         events.append((now, 0, "gate", inject))
     steps = state["plan"]["steps"]
+    if state.get("stationary"):
+        steps = []  # Only airport announcements apply while the traveler is stopped.
     for step, nxt in zip(steps, steps[1:]):
         if step["stay"] and step["task"] not in state["reminded"] and now < step["end"] <= target:
             events.append(

@@ -22,6 +22,7 @@ export interface Flight {
   bag: string;
   checkin: string;
   requires_border: boolean;
+  bag_station: string;
 }
 export interface Profile {
   flight: string;
@@ -93,6 +94,7 @@ export interface Plan {
   walk_m: number;
   reason_codes: string[];
 }
+export type StopRecord = { since: number; node: string; label: string };
 export interface State {
   id: string;
   revision: number;
@@ -129,6 +131,9 @@ export interface State {
   reminder: boolean;
   boarded: boolean;
   live_nodes?: string[];
+  stationary?: StopRecord;
+  breaks?: (StopRecord & { until: number })[];
+  lane?: string | null;
   urgency?: string;
   after_counter?: boolean;
   timing?: {
@@ -166,6 +171,7 @@ export interface Geometry {
     from_node: string;
     to_node: string;
     edge_id: string;
+    edge_type: string;
     polyline_m: number[][];
     connector_id?: string;
   }[];
@@ -220,7 +226,9 @@ export function seconds(value: string) {
   return 3600 * hours + 60 * minutes + secs;
 }
 export const stopAt = (s: State) =>
-  s.missed ? seconds(s.catalog.end) : (s.plan.steps.at(-1)?.end ?? s.now);
+  s.missed || s.stationary
+    ? seconds(s.catalog.end)
+    : (s.plan.steps.at(-1)?.end ?? s.now);
 export const canRun = (s: State) =>
   !s.alert &&
   !s.boarded &&

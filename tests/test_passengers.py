@@ -200,3 +200,120 @@ class PassengerTest(unittest.TestCase):
         self.assertEqual(at_desk["missed"]["task"], "scan")
         self.assertIn("WC01", at_desk["live_nodes"])
         self.assertFalse(self.act("move", node="WC01")["boarded"])
+
+    def test_clock_moves_but_stopped_traveler_stays_on_same_edge(self):
+        self.start()
+        self.act("hold", 422)
+        self.act("live")
+        initial = self.act("advance", at=seconds("11:31"))["active"]
+        self.act("hold")
+        for t in ("11:33", "11:38", "11:40"):
+            s = self.act("jump", time=t)
+            self.assertEqual(s["now"], seconds(t))
+            self.assertEqual(s["active"], initial)
+            self.assertEqual(s["done"], [])
+        self.assertEqual(len([e for e in s["plan"]["events"] if e["kind"] == "idle"]), 1)
+        self.act("next", 422)
+        self.act("resume")
+        s = self.act("advance", at=seconds("11:40") + 5)
+        self.assertEqual(s["active"]["elapsed_s"], initial["elapsed_s"] + 5)
+        self.assertEqual(s["breaks"][0]["until"] - s["breaks"][0]["since"], 540)
+
+    def test_stopped_can_miss_deadline_and_still_drag(self):
+        self.start()
+        self.act("live")
+        self.act("hold")
+        s = self.act("jump", time="12:40")
+        self.assertIn("risk", s["urgency"])
+        self.assertEqual(s["active"]["src"], "M1")
+        missed = self.act("jump", time="13:00")
+        self.assertEqual(missed["missed"]["task"], "checkin")
+        self.assertEqual(missed["done"], [])
+        self.assertNotIn("stationary", missed)
+        self.assertEqual(self.act("move", node="T1", stay=True)["missed"]["node"], "T1")
+
+    def test_scenes_are_independent_live_trips_with_real_progress(self):
+        self.register()
+        before = self.start()
+        for scene, kind in [("bag", "service"), ("security", "queue")]:
+            trip = self.start(scene=scene)
+            self.assertEqual(trip["active"]["kind"], kind)
+            self.assertEqual(trip["mode"], "live")
+            self.assertEqual(self.act("hold")["now"], trip["now"])
+            self.assertEqual(self.act("advance", at=trip["now"] + 60)["active"], trip["active"])
+        self.assertIn("stationary", self.start(scene="shop"))
+        trip = self.start(scene="risk")
+        self.assertEqual(trip["now"], seconds("13:28"))
+        self.assertEqual(trip["status"], "late")
+        self.assertEqual(trip["revision"], 0)
+        self.act("skip_meals")
+        self.act("resume")
+        self.assertTrue(self.act("jump", time="14:00")["boarded"])
+        self.assertEqual(self.client.get("/api/journeys/" + before["id"]).json(), before)
+
+    def test_switch_security_exits_queue_without_passing_screening(self):
+        self.start()
+        self.act("live")
+        self.act("lane", 422, lane="G01")
+        self.act("lane", lane="SEC-B")
+        line = next(
+            e
+            for e in self.trip["plan"]["events"]
+            if e["task"] == "security" and e["kind"] == "queue"
+        )
+        self.act("advance", at=line["start"] + 20)
+        switched = self.act("lane", lane="SEC-A")
+        self.assertEqual(switched["plan"]["security"], "SEC-A")
+        self.assertGreater(switched["now"], line["start"] + 20)
+        self.assertNotIn("security", switched["done"])
+        self.assertNotIn("DF01", switched["live_nodes"])
+        self.act("next")
+        self.act("lane", 422, lane="SEC-B")
+
+    def test_shop_stop_recovery_including_gate_change_and_skipping_coffee(self):
+        self.start()
+        self.act("live")
+        self.act("lane", lane="SEC-B")
+        for _ in range(3):
+            self.act("next")
+        self.act("profile", speed=1.3)
+        self.act("gate", gate="G03")
+        self.act(
+            "profile",
+            activities=[
+                {"id": "coffee", "type": "coffee", "duration_min": 10, "after": ["security"]}
+            ],
+        )
+        self.act("move", node="DF01", stay=True)
+        s = self.act("jump", time="13:28")
+        self.assertEqual(s["stationary"]["label"], "Shopping")
+        self.assertLess(s["plan"]["margins_s"]["scan"], 0)
+        self.assertIn("Skip food", s["urgency"])
+        s = self.act("skip_meals")
+        self.assertGreater(s["plan"]["margins_s"]["scan"], 0)
+        self.assertEqual(s["active"]["src"], "DF01")
+        self.assertEqual(s["gate"], "G03")
+        self.assertEqual(s["stationary"]["node"], "DF01")
+        self.act("resume")
+        self.assertTrue(self.act("jump", time="14:00")["boarded"])
+
+    def test_leave_visit_early_keeps_other_activities_and_elapsed_time(self):
+        self.start()
+        self.act(
+            "profile",
+            activities=[
+                {"id": "latte", "facility_id": "CF02", "duration_min": 10},
+                {"id": "meal", "facility_id": "FD02", "after": ["latte"], "duration_min": 20},
+                {"id": "power", "facility_id": "CH02", "after": ["meal"], "duration_min": 5},
+            ],
+        )
+        self.act("live")
+        visit = next(e for e in self.trip["plan"]["events"] if e["kind"] == "stay")
+        self.act("advance", at=visit["start"] + 30)
+        self.act("hold")
+        self.act("advance", at=visit["start"] + 45)
+        skipped = self.act("skip_meals")
+        self.assertEqual(skipped["now"], visit["start"] + 45)
+        self.assertEqual(skipped["active"]["src"], "CF02")
+        self.assertEqual([a["id"] for a in skipped["plan"]["activities"]], ["power"])
+        self.assertEqual(len(self.act("resume")["breaks"]), 1)

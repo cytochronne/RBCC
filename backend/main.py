@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT, LIFT_ID
-from . import accounts
+from . import accounts, rehearsal
 from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
 
@@ -108,6 +108,7 @@ class Command(BaseModel):
 
 
 class TripStart(BaseModel, extra="forbid", strict=True):
+    scene: Literal["bag", "security", "shop", "risk"] | None = None
     online: bool = False
     bag: bool = True
     counter_bag: bool = True
@@ -131,10 +132,17 @@ def create(request: Request, response: Response, options: TripStart | None = Non
             owner = accounts.issue(db, request, response, accounts.guest_id())
         prefs = accounts.who(db, owner)
         support = accounts.support_for(db, owner)
-        defaults = options.model_dump() if options else {}
+        defaults = options.model_dump(exclude={"scene"}) if options else {}
         defaults["prefer"] = prefs["prefer"]
+        if options and options.scene:
+            defaults = {"counter_bag": True}
         s = fresh(uuid.uuid4().hex, access=support.wheelchair is True if support else None,
                   defaults=defaults)
+        if options and options.scene:
+            try:
+                rehearsal.load_scene(s, options.scene)
+            except ValueError as exc:
+                raise HTTPException(422, "This demo scene is unavailable.") from exc
         db.execute("INSERT INTO journeys VALUES(?,?,?)", (s["id"], 0, stored(s, owner)))
         db.execute("INSERT INTO trip_owners(id,owner) VALUES(?,?)", (s["id"], owner))
         log(db, s, "create")

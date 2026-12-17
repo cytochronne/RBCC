@@ -176,7 +176,9 @@ export function TimeDialog({
         )}
         <p>
           {jump
-            ? "Advance along the route from " +
+            ? (s.stationary
+                ? "Stay here and advance the clock from "
+                : "Advance along the route from ") +
               clock(s.now, true) +
               ". Airport updates and deadlines still apply."
             : running

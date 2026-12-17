@@ -264,6 +264,8 @@ class Tools:
             done=s["done"],
             gate=s["gate"],
             missed=s.get("missed"),
+            stopped_since=(s.get("stationary") or {}).get("since"),
+            preferred_security=s.get("lane") or "auto",
             timing_advice=s.get("urgency"),
             current=observation(s["plan"], s["now"]) if s["mode"] == "live" and not s.get("missed") else None,
             plan=summary(s.get("failure", s["plan"])),

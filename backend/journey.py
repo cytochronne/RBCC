@@ -23,7 +23,7 @@ from .airport import (
 from .simulation import boundary, observation, note, publications
 from .profile import Profile, edit_profile
 from .protocol import visible_messages
-from . import deepseek, movement, live
+from . import deepseek, movement, live, stops
 
 
 def starting_gate(profile):
@@ -48,6 +48,7 @@ def calculate(s, p, *, at=None, lock=False, remaining=None, position=None):
         prefix=[],
         history=[],
         mode=s["mode"],
+        lane=s.get("lane"),
         locked={a["id"]: a for a in s["plan"]["activities"]} if lock else None,
         day=CAT["date"],
         timezone=AIRPORT["timezone"],
@@ -210,6 +211,7 @@ def move_traveler(s, target):
         s["now"] += options[target][0]
         s["missed"]["node"] = target
         return
+    stops.finish(s)
     position = movement.relocate(s, routing_profile(s, p), target)
     plan = calculate(s, p, at=position["at_s"], position=position)
     if plan["status"] in ("blocked", "needs_info"):
@@ -265,7 +267,7 @@ def progress(s, target, inject=None):
     if not plan["steps"]:
         raise ValueError("No active route.")
     start, end = plan["steps"][0]["start"], plan["steps"][-1]["end"]
-    target = min(max(start, target), end)
+    target = min(max(start, target), seconds(CAT["end"]) if s.get("stationary") else end)
     if s["mode"] == "preview":
         s["now"] = target
         return
@@ -276,6 +278,26 @@ def progress(s, target, inject=None):
     if s["proposal"]:
         raise ValueError("Accept the change or keep your original plan.")
     if s["boarded"]:
+        return
+    if s.get("stationary"):
+        # A previously safe forecast can expire while the traveler stands still.
+        target = min([target] + [at for at, _, _ in live.deadlines(s) if at >= s["now"]])
+        target, kind, message = boundary(s, target, inject)
+        stops.delay(s, target)
+        if kind == "gate":
+            if any(e["task"] == "scan" and e["kind"] == "service" and e["start"] <= target
+                   for e in plan["events"]):
+                raise ValueError("The gate cannot change during the scan.")
+            s["gate"] = message
+            note(s, f"Gate changed to {message}.")
+        elif kind == "notice":
+            note(s, message)
+        updated = calculate(s, s["profile"], at=target)
+        if updated["status"] in ("blocked", "needs_info"):
+            s["alert"] = plan_status(updated)
+            s["failure"] = updated
+        else:
+            s["plan"] = updated
         return
     deadline = live.first_miss(s)
     if deadline:
@@ -378,6 +400,32 @@ def confirm_progress(s, task, at):
         s["done"] = completed([step for step in s["plan"]["steps"] if step["end"] <= at])
 
 
+def choose_lane(s, lane):
+    lanes = {key for key, facility in FAC.items() if facility["type"] == "security"}
+    if lane not in lanes | {"auto"} or "security" in s["done"]:
+        raise ValueError("Choose an available checkpoint before screening.")
+    event = stops.current(s)
+    position = None
+    if event and event["task"] == "security":
+        if event["kind"] == "service":
+            raise ValueError("Security screening has already started.")
+        if (event["kind"] == "queue" or event.get("type") == "queue") and lane != s["plan"]["security"]:
+            # Leave through the public entrance. The time already spent in line is lost.
+            entrance = movement.missed_location(s)
+            position = movement.relocate(s, routing_profile(s, s["profile"]), entrance)
+            s["now"] = position["at_s"]
+            if s.get("stationary"):
+                s["stationary"]["node"] = entrance
+    s["lane"] = None if lane == "auto" else lane
+    plan = calculate(s, s["profile"], at=s["now"], position=position)
+    if plan["status"] not in ("ok", "tight", "late"):
+        raise ValueError("That lane is unavailable from here. Try automatic routing.")
+    s.update(plan=plan, alert="")
+    s.pop("failure", None)
+    step = next(st for st in plan["steps"] if st["task"] == "security")
+    note(s, f"{step['label']} selected. Estimated wait on arrival: {step['wait'] // 60} min.")
+
+
 def execute(s, cmd, args):
     p = s["profile"]
     if cmd == "restart_live" and s["mode"] == "live":
@@ -409,7 +457,33 @@ def execute(s, cmd, args):
         return s
     if cmd == "move":
         move_traveler(s, args["node"])
+        if args.get("stay") and not s.get("missed"):
+            stops.begin(s, args["node"])
         return s
+    if cmd in ("hold", "resume", "skip_meals", "leave_stop", "lane"):
+        if s["mode"] != "live" or s["proposal"] or s.get("live_trial") or "scan" in s["done"]:
+            raise ValueError("This action needs an active Live route.")
+        if cmd == "hold":
+            stops.begin(s)
+        elif cmd == "resume":
+            stops.finish(s)
+        elif cmd == "lane":
+            choose_lane(s, args["lane"])
+        else:
+            removed, position = stops.leave(s, cmd == "skip_meals")
+            updated = edit_profile(p, {"remove_activities": removed})
+            plan = calculate(s, updated, at=s["now"], position=position)
+            if plan["status"] not in ("ok", "tight", "late"):
+                raise ValueError(plan_status(plan))
+            saved = plan["margins_s"]["scan"] - s["plan"]["margins_s"]["scan"]
+            s.update(profile=updated, plan=plan, alert="")
+            s.pop("failure", None)
+            change = "Skipped food and coffee." if cmd == "skip_meals" else "Stop ended."
+            gain = f" Saved {round(saved / 60, 1):g} min." if saved >= 6 else ""
+            note(s, f"{change}{gain} Gate scan now expected at {plan['times']['scan']}.")
+        return s
+    if s.get("stationary") and cmd in ("next", "confirm", "observe"):
+        raise ValueError("Resume walking before continuing.")
     if cmd not in ("next_action", "accept"):
         s.pop("live_trial", None)
     if cmd == "next_action":

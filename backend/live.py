@@ -3,6 +3,7 @@
 from .airport import FLIGHTS, hhmm, seconds
 from .movement import missed_location
 from .simulation import note
+from .stops import finish
 
 NAMES = {"checkin": "Check-in", "bag": "Bag drop", "scan": "Gate scan"}
 
@@ -38,6 +39,7 @@ def timing(s):
 
 def mark_missed(s, deadline, node=None):
     at, key, _ = deadline
+    finish(s)
     if node is None:
         node = missed_location(s)
     s["missed"] = {"task": key, "label": NAMES[key], "at": at, "node": node}
@@ -65,16 +67,23 @@ def refresh(s, node=None):
     key = info["task"]
     cutoff = hhmm(info["cutoff"])
     eta = s["plan"]["times"][key]
+    meals = any(
+        a["type"] in ("coffee", "food") and a["id"] not in s["done"]
+        for a in s["profile"]["activities"]
+    )
     if info["level"] == "late":
+        advice = (
+            "Skip food and coffee to save time. Check the new estimate before leaving."
+            if meals else "Ask airline staff for help now or check rebooking options."
+        )
         text = (
-            f"{info['label']} is at risk. Estimated finish {eta}, cutoff {cutoff}. "
-            "Ask airline staff for help now or check rebooking options."
+            f"{info['label']} is at risk. Estimated finish {eta}, cutoff {cutoff}. {advice}"
         )
     else:
-        text = (
-            f"{info['label']} closes at {cutoff}. Estimated finish {eta}. "
-            "Head there now and skip optional stops."
+        advice = "Skip food and coffee to save time." if meals else (
+            "Resume walking now." if s.get("stationary") else "Head there now."
         )
+        text = f"{info['label']} closes at {cutoff}. Estimated finish {eta}. {advice}"
     s["urgency"] = text
     # Keep one up-to-date reminder per at-risk stage while dragging. Do not
     # overwrite conversation history once the passenger has replied.

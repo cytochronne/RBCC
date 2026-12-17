@@ -33,7 +33,8 @@ def tasks(j, env):
             else:
                 required("bag", [f["bag_station"]], "bag")
         elif stage == "security" and f["requires_security"]:
-            required("security", controls["security"])
+            lane = j.get("lane")
+            required("security", controls["security"] if not lane else controls["security"] & {lane})
         elif stage == "immigration" and f["requires_border"]:
             required("border", controls["immigration"])
         elif stage == "gate":
