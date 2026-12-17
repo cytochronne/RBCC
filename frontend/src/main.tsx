@@ -177,8 +177,8 @@ function TripOverview({
   const step = s.plan.steps.find(
     (e) => !s.done.includes(e.task) && (s.mode === "plan" || e.end > t),
   );
-  const title = s.plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE")
-    ? "No wheelchair route available"
+  const title = s.plan.reason_codes.includes("NO_ROUTE")
+    ? "No route available"
     : s.boarded
       ? "You're on board"
       : !okay
@@ -271,19 +271,11 @@ function TripOverview({
           </div>
           <div>
             <small>Airport entry</small>
-            <strong>
-              {g.facilities[p.origin]?.name || p.origin} · {p.start}
-            </strong>
+            <strong>{g.facilities[p.origin]?.name || p.origin}</strong>
           </div>
           <div>
-            <small>Mobility preference</small>
-            <strong>
-              {p.wheelchair
-                ? "Wheelchair"
-                : p.step_free
-                  ? "Step-free"
-                  : "Standard route"}
-            </strong>
+            <small>Arrival at airport</small>
+            <strong>{p.start}</strong>
           </div>
         </div>
       )}
@@ -322,8 +314,6 @@ function TripOverview({
           {s.mode === "plan"
             ? "Airport start " + p.start
             : "Simulated time " + clock(t)}{" "}
-          <span>·</span>{" "}
-          {p.wheelchair ? "Wheelchair" : p.step_free ? "Step-free" : "Standard"}
         </span>
       </div>
     </section>
@@ -347,9 +337,7 @@ function ModeControls({ s, send }: { s: State; send: Send }) {
           disabled={
             (s.mode === "live" && id !== "live") ||
             !!s.proposal ||
-            (id === "live" &&
-              !!s.preview &&
-              s.preview.wheelchair !== s.profile.wheelchair)
+            (id === "live" && !!s.preview)
           }
           onClick={() => s.mode !== id && send(id)}
         >
@@ -401,7 +389,8 @@ function Timeline({
     },
     ...steps,
   ];
-  const disabled = !!s.proposal || !usable(s) || s.boarded;
+  const disabled =
+    !!s.proposal || !!s.live_candidate || !usable(s) || s.boarded;
   return (
     <section className="section timeline">
       <div className="row">
@@ -463,13 +452,7 @@ function Timeline({
         {planMode ? (
           <>
             <span>
-              {p.speed} m/s ·{" "}
-              {p.wheelchair
-                ? "Wheelchair"
-                : p.step_free
-                  ? "Step-free"
-                  : "Standard route"}{" "}
-              · {s.catalog.scenarios[p.scenario]}
+              {p.speed} m/s · {s.catalog.scenarios[p.scenario]}
             </span>
             <button
               className="primary"
@@ -487,7 +470,7 @@ function Timeline({
               disabled={disabled}
               aria-label={playing ? "Pause" : "Play"}
               onClick={() => {
-                if (t >= end) send("preview");
+                if (t >= end) send("preview").then(() => play(true));
                 else play(!playing);
               }}
             >
@@ -543,7 +526,7 @@ function Timeline({
               aria-label="Speed"
               onChange={(e) => rate(+e.target.value)}
             >
-              {[30, 60, 180, 300, 600].map((v) => (
+              {[1, 5, 15, 30, 60, 180, 300, 600].map((v) => (
                 <option key={v} value={v}>
                   {v}×
                 </option>
@@ -725,8 +708,8 @@ function Guidance({
                 "Search limit reached. Try specifying a location or the order of your stops."
               ) : plan.reason_codes.includes("BUFFER_REQUIRED") ? (
                 "Arrive earlier or reduce the required gate buffer."
-              ) : plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE") ? (
-                "No wheelchair route available. Check lift closures and stops or ask staff for help."
+              ) : plan.reason_codes.includes("NO_ROUTE") ? (
+                "No route available. Check lift closures and stops or ask staff for help."
               ) : (
                 "Check the timing, access rules and facility closures."
               ))}
@@ -866,9 +849,9 @@ function Guidance({
         </button>
         <button
           disabled={!!pending}
-          onClick={() => ask("Where can I ask for wheelchair assistance?")}
+          onClick={() => ask("Where is the nearest restroom along my route?")}
         >
-          <Accessibility /> Special assistance
+          <Toilet /> Restrooms
         </button>
         <button
           disabled={!!pending}
@@ -952,11 +935,6 @@ function JourneyActions({ s, send, g }: { s: State; send: Send; g: Geometry }) {
           </button>
         ) : s.preview ? (
           <>
-            {s.preview.wheelchair !== s.profile.wheelchair && (
-              <small>
-                Choose which route to keep before starting live guidance.
-              </small>
-            )}
             <button onClick={() => send("plan")}>
               <RotateCcw />
               Back to plan
@@ -1105,7 +1083,7 @@ function Help({
                     {landings.some(([key]) => s.unavailable.includes(key))
                       ? "Unavailable"
                       : f.wheelchair_lift
-                        ? "Wheelchair accessible"
+                        ? "Step-free access"
                         : "Access unconfirmed"}
                   </small>
                   <div className="lift-entrances">
@@ -1134,8 +1112,7 @@ function Help({
               </span>
               <span>
                 <strong>
-                  {f.type === "access" ? "Wheelchair assistance" : f.name} ·{" "}
-                  {id}
+                  {f.type === "access" ? "Assistance desk" : f.name} · {id}
                 </strong>
                 <small>
                   {f.floor_id} ·{" "}
@@ -1197,6 +1174,8 @@ function App() {
   );
   const [ticketExpanded, setTicketExpanded] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [holding, hold] = useState(false);
+  const [pendingActions, setPendingActions] = useState(0);
   const [focus, setFocus] = useState<{ id: string; sequence: number }>();
   const [s, update] = useState<State>(),
     [g, geometry] = useState<Geometry>();
@@ -1228,7 +1207,10 @@ function App() {
       .catch((e) => warn(String(e)));
   }, []);
   const send: Send = (action, args = {}) => {
-    if (action !== "advance") play(false);
+    const automatic =
+      state.current?.mode === "live" && ["move", "chat"].includes(action);
+    if (automatic) setPendingActions((n) => n + 1);
+    if (action !== "advance" && !automatic) play(false);
     warn("");
     queue.current = queue.current.then(async () => {
       const prev = state.current!;
@@ -1239,31 +1221,53 @@ function App() {
           args,
           revision: prev.revision,
         });
+        if (action === "live") {
+          setToolsOpen(false);
+          rate(30);
+          play(true);
+        } else if (action === "reset") {
+          rate(180);
+        }
         if (
+          next.live_candidate ||
           next.proposal ||
           next.alert ||
           next.boarded ||
           next.now >= stopAt(next) ||
-          next.reminded.length > prev.reminded.length ||
-          next.gate !== prev.gate ||
+          (next.urgency && !prev.urgency) ||
           !usable(next)
         )
           play(false);
         save(next);
       } catch (e) {
-        play(false);
+        if (!automatic) play(false);
         warn((e as Error).message);
         await request(path)
           .then(save)
           .catch(() => {});
+      } finally {
+        if (automatic) setPendingActions((n) => n - 1);
       }
     });
     return queue.current;
   };
   useEffect(() => {
-    if (!s || !playing || s.mode === "plan" || !usable(s)) return;
+    if (
+      !s ||
+      !playing ||
+      holding ||
+      pendingActions ||
+      s.proposal ||
+      s.live_candidate ||
+      s.mode === "plan" ||
+      !usable(s)
+    )
+      return;
     const start = performance.now(),
-      target = Math.min(s.now + Math.round(speed * 0.4), stopAt(s));
+      target = Math.min(
+        s.now + Math.max(1, Math.round(speed * 0.4)),
+        stopAt(s),
+      );
     const handle = window.setInterval(() => {
       const now = Math.min(
         target,
@@ -1276,7 +1280,7 @@ function App() {
       }
     }, 33);
     return () => clearInterval(handle);
-  }, [s, speed, playing]);
+  }, [s, speed, playing, holding, pendingActions]);
   useEffect(() => {
     if (error) {
       const h = setTimeout(() => warn(""), 5500);
@@ -1337,19 +1341,22 @@ function App() {
           expanded={ticketExpanded}
           toggle={() => setTicketExpanded((v) => !v)}
         />
-        {(s.alert || leaveReminder || pendingChange) && (
+        {(s.alert || s.urgency || leaveReminder || pendingChange) && (
           <div className="journey-alert" role="status">
             <BellRing />
             <div>
               <strong>
                 {s.alert
                   ? "Journey alert"
-                  : leaveReminder
-                    ? "Time to leave"
-                    : "Plan update available"}
+                  : s.urgency
+                    ? "Time is tight"
+                    : leaveReminder
+                      ? "Time to leave"
+                      : "Plan update available"}
               </strong>
               <p>
                 {s.alert ||
+                  s.urgency ||
                   leaveReminder ||
                   "Review the new route and timing below."}
               </p>
@@ -1363,7 +1370,19 @@ function App() {
           }
         >
           <div className="primary-map">
-            <Terminal s={s} g={g} t={t} focus={focus} send={send} />
+            <Terminal
+              {...{ s, g, t, focus, playing, play, hold }}
+              onMove={(node) => send("move", { node })}
+              chatOpen={assistantOpen}
+              ask={() => {
+                setAssistantOpen(true);
+                window.requestAnimationFrame(() =>
+                  document
+                    .querySelector<HTMLInputElement>(".guidance .chat input")
+                    ?.focus({ preventScroll: true }),
+                );
+              }}
+            />
           </div>
           <Guidance
             s={s}
@@ -1400,7 +1419,7 @@ function App() {
           )}
           <div className="tools-footer">
             <a className="watch" href="/demo">
-              <CirclePlay size={18} /> Watch demo
+              <CirclePlay size={18} /> Watch video
             </a>
             <button
               onClick={() => {

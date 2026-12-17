@@ -12,7 +12,7 @@ def chat(state, text):
     settings = deepseek.config()
     if not settings:
         raise ModelError(
-            "Chat needs a model connection. Start the app with Start-DeepSeek.cmd.", 503
+            "Chat needs a model connection. Configure a model on the server.", 503
         )
 
     tools = Tools(state)

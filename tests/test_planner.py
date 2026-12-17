@@ -28,7 +28,8 @@ def stop(key="a", duration=15, **kwargs):
 
 class Planner(unittest.TestCase):
     def setUp(self):
-        self.state = fresh("test")
+        self.state = fresh("test", access=False)
+        self.state["profile"]["online"] = True
 
     def solve_for(self, **fields):
         return trial(self.state, fields)[1]
@@ -170,6 +171,7 @@ class Planner(unittest.TestCase):
             self.assertIn("SEARCH_LIMIT", self.solve_for()["reason_codes"])
 
     def test_wheelchair_routes_across_flight_catalog(self):
+        self.state["_access"] = True
         nodes = AIRPORT["nodes"]
         edges = {e["id"]: e for e in EDGES}
         for flight, row in CAT["flights"].items():
@@ -177,7 +179,7 @@ class Planner(unittest.TestCase):
                 start = hhmm(
                     max(seconds(CAT["start"]), seconds(row["deadlines"]["departure"]) - 150 * 60)
                 )
-                plan = self.solve_for(flight=flight, start=start, wheelchair=True, online=False)
+                plan = self.solve_for(flight=flight, start=start, step_free=False, online=False)
                 self.assertEqual(plan["status"], "ok")
                 for event in plan["events"]:
                     if event["kind"] != "move":

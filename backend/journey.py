@@ -1,5 +1,7 @@
 """Single writer for a journey. Preview and simulated live clocks never share progress."""
 
+import os
+
 from algorithms.handoff import solve
 from algorithms.routing import closed
 from algorithms.replanning import checkpoint, completed
@@ -21,21 +23,26 @@ from .airport import (
 from .simulation import boundary, observation, note, publications
 from .profile import Profile, edit_profile
 from .protocol import visible_messages
-from . import deepseek
+from . import deepseek, movement
 
 
 def starting_gate(profile):
     return gate_at(profile["flight"], profile["scenario"], seconds(profile["start"]))
 
 
-def calculate(s, p, *, at=None, lock=False, remaining=None):
+def routing_profile(s, p):
+    # Only the route solver gets the private account constraint.
+    return p | {"wheelchair": True, "step_free": True} if s.get("_access") else p
+
+
+def calculate(s, p, *, at=None, lock=False, remaining=None, position=None):
     f = FLIGHTS[p["flight"]]
     flight = {k: seconds(v) if isinstance(v, str) and ":" in v else v for k, v in f.items()}
     flight["gate"] = starting_gate(p) if at is None else s["gate"]
     j = dict(
         pos=p["origin"],
         at_s=seconds(p["start"]),
-        profile=p,
+        profile=routing_profile(s, p),
         flight=flight,
         done=[],
         prefix=[],
@@ -46,7 +53,7 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
         timezone=AIRPORT["timezone"],
     )
     if at is not None:
-        j.update(checkpoint(s["plan"], at, remaining))
+        j.update(position or checkpoint(s["plan"], at, remaining))
         prior = {a["id"]: a for a in s["profile"]["activities"]}
         new = {a["id"]: a for a in p["activities"]}
         for key in j["done"] + ((j["partial"] or {}).get("activity_ids", [])):
@@ -67,9 +74,10 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
     )
 
 
-def fresh(jid, revision=0):
+def fresh(jid, revision=0, *, access=None):
     p = Profile().model_dump()
     s = dict(
+        _access=os.getenv("RBCC_WHEELCHAIR") == "1" if access is None else access,
         id=jid,
         revision=revision,
         profile=p,
@@ -123,8 +131,8 @@ def plan_status(plan):
     if "SEARCH_LIMIT" in plan["reason_codes"] and not plan["steps"]:
         return "Search limit reached. Narrow your choices or specify an order."
     if plan["status"] == "blocked":
-        if "NO_WHEELCHAIR_ROUTE" in plan["reason_codes"]:
-            return "No wheelchair route available. Check lift closures and stops or ask staff for help."
+        if "NO_ROUTE" in plan["reason_codes"]:
+            return "No route available. Check facility closures or ask airport staff for help."
         if "BUFFER_REQUIRED" in plan["reason_codes"]:
             return "Arrive earlier or reduce your required gate buffer."
         return "No route fits these conditions. Check stop order, opening hours and access."
@@ -169,6 +177,8 @@ def replan(s, reason, remaining=None, *, edited=False):
     old = s["plan"]
     new = calculate(s, s["profile"], at=now, remaining=remaining)
     s["proposal"] = None
+    s.pop("urgency", None)
+    s.pop("_warned", None)
     s.pop("live_trial", None)
     if new["status"] in ("blocked", "needs_info"):
         s["alert"] = reason + plan_status(new)
@@ -188,6 +198,31 @@ def replan(s, reason, remaining=None, *, edited=False):
     if not s["proposal"]:
         note(s, reason + (", ".join(changes) + ". " if changes else "") + plan_status(new))
     s["change"] = {"from": old["plan_version"], "to": s["plan"]["plan_version"], "at": now}
+
+
+def move_traveler(s, target):
+    p = s["profile"]
+    position = movement.relocate(s, routing_profile(s, p), target)
+    plan = calculate(s, p, at=position["at_s"], position=position)
+    if plan["status"] in ("blocked", "needs_info"):
+        raise ValueError("No route from this point to your next stop.")
+    s.update(now=position["at_s"], done=position["done"], plan=plan)
+    # Ordinary location changes are silent. Only warn on transition into time risk.
+    margins = {k: v for k, v in plan["margins_s"].items() if k not in s["done"]}
+    urgent = min(margins, key=margins.get, default=None)
+    if urgent is not None and margins[urgent] < max(300, p["buffer"] * 60):
+        label = {"checkin": "Check-in", "bag": "Bag drop", "scan": "Gate scan"}[urgent]
+        s["urgency"] = (
+            f"{label} is at risk. " +
+            (f"Estimated delay of {(-margins[urgent] + 59) // 60} min."
+             if margins[urgent] < 0 else f"Only {margins[urgent] // 60} min to spare.")
+        )
+        if s.get("_warned") != urgent:
+            note(s, s["urgency"])
+            s["_warned"] = urgent
+    else:
+        s.pop("_warned", None)
+        s.pop("urgency", None)
 
 
 def start_live(s):
@@ -239,11 +274,16 @@ def progress(s, target, inject=None):
     elif kind == "notice":
         replan(s, message + ". ")
     elif kind == "leave":
-        s["reminder"] = True
         s["reminded"].append(message["task"])
-        note(s, f"It’s {hhmm(target)}. Leave {message['label']} now and head to {message['next']}.")
+        # Completing a planned stay is routine unless we're at the last safe departure.
+        if message["leave_by"] and seconds(message["leave_by"]) <= target + 60:
+            s["reminder"] = True
+            note(s, f"It’s {hhmm(target)}. Leave {message['label']} now and head to {message['next']}.")
     plan = s["plan"]
     s["done"] = completed([step for step in plan["steps"] if step["end"] <= target])
+    if s.get("_warned") in s["done"]:
+        s.pop("urgency", None)
+        s.pop("_warned", None)
     if "board" in s["done"]:
         s["boarded"] = True
         note(s, "Boarding complete. Have a great flight!")
@@ -253,7 +293,7 @@ def apply_command(s, cmd, args):
     # Only the outer command advances the persistent revision.
     s["revision"] += 1
     if cmd == "reset":
-        return fresh(s["id"], s["revision"])
+        return fresh(s["id"], s["revision"], access=s.get("_access"))
     if cmd == "chat":
         from .agent import chat
 
@@ -324,6 +364,9 @@ def execute(s, cmd, args):
     if cmd == "decline" and s.get("live_trial"):
         s.pop("live_trial")
         note(s, "Preview dismissed. Continuing with the current plan.")
+        return s
+    if cmd == "move":
+        move_traveler(s, args["node"])
         return s
     if cmd not in ("next_action", "accept"):
         s.pop("live_trial", None)
@@ -400,7 +443,6 @@ def execute(s, cmd, args):
         if s["mode"] == "live":
             raise ValueError("Reset to start a new demo.")
         if cmd == "live":
-            note(s, "Live guidance is on. Advance one stop at a time or simulate a gate change.")
             start_live(s)
             return s
         if s["plan"]["status"] not in ("ok", "tight"):
@@ -465,8 +507,11 @@ def view(s):
             except (Blocked, Missing):
                 waits[k] = None
     public = {
-        k: v for k, v in s.items() if k not in ("original", "failure", "discussion", "live_trial")
+        k: v for k, v in s.items()
+        if not k.startswith("_") and k not in ("original", "failure", "discussion", "live_trial")
     }
+    if s["mode"] == "live":
+        public["live_nodes"] = list(movement.paths(s, routing_profile(s, p)))
     public["messages"] = visible_messages(s["messages"])
     if s.get("live_trial"):
         public["live_candidate"] = s["live_trial"]["plan"]

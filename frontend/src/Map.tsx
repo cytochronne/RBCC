@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
+  MessageCircle,
+  Pause,
+  Play,
   Plus,
   Minus,
   LocateFixed,
@@ -20,21 +23,13 @@ import {
   Maximize,
   Minimize,
   ShoppingBag,
-  Accessibility,
+  Headset,
   Ticket,
   Plug,
   MapPin,
   Car,
 } from "lucide-react";
-import {
-  Geometry,
-  State,
-  Send,
-  Segment,
-  activeAt,
-  clock,
-  minutes,
-} from "./model";
+import { Geometry, State, Segment, activeAt, clock, minutes } from "./model";
 
 declare function architecture(floor: string): string;
 declare global {
@@ -59,7 +54,7 @@ export const facilityIcons: Record<string, typeof Info> = {
   shop: ShoppingBag,
   checkin: Ticket,
   passport: Ticket,
-  access: Accessibility,
+  access: Headset,
   charge: Plug,
   stairs: ArrowUpRight,
   escalator: ArrowUpRight,
@@ -98,13 +93,23 @@ export default function Terminal({
   g,
   t,
   focus,
-  send,
+  playing,
+  play,
+  onMove,
+  hold,
+  ask,
+  chatOpen,
 }: {
   s: State;
   g: Geometry;
   t: number;
+  playing: boolean;
+  play: (running: boolean) => void;
+  onMove: (id: string) => void;
+  hold: (active: boolean) => void;
+  ask: () => void;
+  chatOpen: boolean;
   focus?: { id: string; sequence: number };
-  send: Send;
 }) {
   const [manual, level] = useState<string | null>(null);
   const [picked, pick] = useState("");
@@ -112,14 +117,10 @@ export default function Terminal({
   const [zoom, scale] = useState(1);
   const [pan, move] = useState([0, 0]);
   const drag = useRef<number[]>();
+  const live = s.mode === "live";
+  const [target, aim] = useState<string>();
+  const pointer = useRef<{ id: number; x: number; y: number }>();
   const plan = s.plan;
-  const wheelchair = (s.preview || s.profile).wheelchair;
-  const Traveler = wheelchair ? Accessibility : PersonStanding;
-  const assistance = s.catalog.stops.find(
-    (id) => g.facilities[id].type === "access",
-  );
-  const lifts = plan.events.filter((e) => e.type === "elevator" && e.end > t);
-  const blocked = plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE");
   const seg = activeAt(plan, t);
   const floors = Object.fromEntries(
     [...g.floors].reverse().map((f) => [f.floor_id, f.name]),
@@ -139,19 +140,58 @@ export default function Terminal({
     const pts = edge.polyline_m.map((p) => p.map((x) => x / factor));
     return e.src === edge.from_node ? pts : pts.reverse();
   };
-  const position =
-    seg?.kind === "move" && g.nodes[seg.dst].floor_id === here
+  const position = target
+    ? xy(target)
+    : seg?.kind === "move" && g.nodes[seg.dst].floor_id === here
       ? at(points(seg), (t - seg.start) / (seg.end - seg.start))
       : xy(node);
+  const destinations = (s.live_nodes || []).filter(
+    (id) => g.nodes[id].floor_id === here,
+  );
+  const draggable = live && destinations.length > 0 && !s.boarded;
+  const go = (id: string) => {
+    level(null);
+    pick("");
+    reset();
+    onMove(id);
+  };
+  function snap(e: React.PointerEvent<SVGGElement>) {
+    const drag = pointer.current;
+    const matrix = e.currentTarget.ownerSVGElement?.getScreenCTM();
+    if (
+      !drag ||
+      drag.id !== e.pointerId ||
+      !matrix ||
+      Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4
+    )
+      return;
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      matrix.inverse(),
+    );
+    let nearest: string | undefined;
+    let limit = 100;
+    for (const id of destinations) {
+      const [x, y] = xy(id);
+      const distance = Math.hypot(x - pt.x, y - pt.y);
+      if (distance < limit) {
+        nearest = id;
+        limit = distance;
+      }
+    }
+    return nearest;
+  }
+  function drop(e: React.PointerEvent<SVGGElement>, cancel = false) {
+    if (pointer.current?.id !== e.pointerId) return;
+    const id = cancel ? undefined : snap(e);
+    pointer.current = undefined;
+    aim(undefined);
+    if (id) go(id);
+    hold(false);
+  }
   const reset = () => {
     move([0, 0]);
     scale(1);
   };
-  function locate(id: string) {
-    level(g.nodes[id].floor_id);
-    reset();
-    pick(id);
-  }
   useEffect(() => {
     level(null);
     reset();
@@ -198,18 +238,28 @@ export default function Terminal({
   const route = plan.events.filter(
     (e) =>
       e.edge_id &&
+      (!live || e.end > t) &&
       g.nodes[e.src].floor_id === floor &&
       g.nodes[e.dst].floor_id === floor,
   );
-  const pieces = route.map((e) => points(e));
+  const pieces = route.map((e) => {
+    const path = points(e);
+    if (!live || e !== seg || t <= e.start) return path;
+    const lengths = path
+      .slice(1)
+      .map(([x, y], i) => Math.hypot(x - path[i][0], y - path[i][1]));
+    let left =
+      (lengths.reduce((a, b) => a + b, 0) * (t - e.start)) / (e.end - e.start);
+    let i = 0;
+    while (i < lengths.length - 1 && left > lengths[i]) left -= lengths[i++];
+    return [at(path, (t - e.start) / (e.end - e.start)), ...path.slice(i + 1)];
+  });
   const changeZoom = (delta: number) => {
     const n = Math.min(3, Math.max(1, zoom + delta));
     scale(n);
     if (n === 1) move([0, 0]);
   };
   const selected = g.facilities[picked];
-  const centerY = -26 + pan[1] + 333;
-  const mobilityDetails = selected?.type === "access" || selected?.lift_id;
   const visits = plan.steps.filter((x) => x.dst === picked);
   const overview = s.mode === "plan";
   return (
@@ -225,21 +275,6 @@ export default function Terminal({
           Facilities
         </div>
         <button
-          type="button"
-          className="wheelchairToggle"
-          aria-pressed={wheelchair}
-          disabled={s.boarded || !!s.proposal || !!s.live_candidate}
-          title="Step-free paths and accessible lifts only"
-          onClick={() =>
-            send(s.mode === "preview" ? "whatif" : "profile", {
-              wheelchair: !wheelchair,
-            })
-          }
-        >
-          <Accessibility aria-hidden="true" />
-          Wheelchair
-        </button>
-        <button
           className="plain"
           aria-label="Toggle full map"
           onClick={() => expand(!full)}
@@ -247,35 +282,53 @@ export default function Terminal({
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
-      {wheelchair && (
-        <div className="liftRoute" role="group" aria-label="Wheelchair route">
-          {blocked ? (
-            <strong role="alert">No wheelchair route available</strong>
-          ) : lifts.length ? (
-            lifts.map((e) => (
-              <button
-                key={e.start}
-                className="liftLink"
-                title={g.facilities[e.src].name + " at " + clock(e.start)}
-                onClick={() => locate(e.src)}
-              >
-                <ArrowUpDown aria-hidden="true" />
-                <b>{g.facilities[e.src].lift_id}</b>
-                {g.nodes[e.src].floor_id} → {g.nodes[e.dst].floor_id}
-              </button>
-            ))
-          ) : (
-            <span>
-              {plan.steps.length
-                ? "No more lift transfers"
-                : "Check your route"}
-            </span>
-          )}
-          {assistance && (
-            <button className="helpLink" onClick={() => locate(assistance)}>
-              Assistance
+      {!overview && (
+        <div className={"simulation-bar " + (live ? "live" : "preview")}>
+          <span className="mode-name">{live ? "Live" : "Preview"}</span>
+          <span className="motion-hint" aria-live="polite">
+            {target
+              ? g.facilities[target]?.name || "Walkway"
+              : s.boarded
+                ? "On board"
+                : s.alert
+                  ? "Route blocked"
+                  : live
+                    ? floor !== here
+                      ? "Follow traveler to move"
+                      : draggable
+                        ? seg && t === seg.start && g.facilities[node]
+                          ? `${g.facilities[node].name} · Drag to move`
+                          : "Drag the red dot to move"
+                        : "Following your route"
+                    : seg?.label || "Preview complete"}
+          </span>
+          {!s.boarded && (
+            <button
+              className="bar-control"
+              aria-label={playing ? "Pause movement" : "Resume movement"}
+              disabled={
+                !!s.proposal ||
+                !!s.live_candidate ||
+                !!s.alert ||
+                !["ok", "tight"].includes(plan.status) ||
+                t >= (plan.steps.at(-1)?.end ?? t)
+              }
+              onClick={() => play(!playing)}
+            >
+              {playing ? <Pause /> : <Play />}
             </button>
           )}
+          <button
+            className="map-ask"
+            aria-label="Ask on map"
+            aria-expanded={chatOpen}
+            onClick={() => {
+              expand(false);
+              ask();
+            }}
+          >
+            <MessageCircle /> Ask
+          </button>
         </div>
       )}
       <div
@@ -288,7 +341,7 @@ export default function Terminal({
           className="airport"
           viewBox={[
             -42 + pan[0] + 602 * (1 - 1 / zoom),
-            centerY - 333 / zoom,
+            -26 + pan[1] + 333 * (1 - 1 / zoom),
             1204 / zoom,
             666 / zoom,
           ].join(" ")}
@@ -369,10 +422,7 @@ export default function Terminal({
                 I = facilityIcons[f.type] || Info;
               const gate = f.type === "gate",
                 sec = f.type === "security";
-              const routeLift =
-                wheelchair && lifts.some((e) => e.src === id || e.dst === id);
               const active =
-                routeLift ||
                 id === s.gate ||
                 id === picked ||
                 plan.steps.some((st) => st.dst === id);
@@ -385,16 +435,8 @@ export default function Terminal({
                   : coffee
                     ? "#ad622f"
                     : "#455e79";
-              const compact =
-                hideLabels.includes(id) && !(wheelchair && f.type === "access");
-              const label =
-                wheelchair && f.lift_id
-                  ? f.lift_id + (off ? " closed" : " lift")
-                  : gate
-                    ? id
-                    : f.type === "wc"
-                      ? "WC"
-                      : f.name;
+              const compact = hideLabels.includes(id);
+              const label = gate ? id : f.type === "wc" ? "WC" : f.name;
               const w = sec
                 ? 187
                 : gate
@@ -404,15 +446,13 @@ export default function Terminal({
                     : Math.max(65, label.length * 8.5 + 40);
               const bg = off
                 ? "#e0e6ee"
-                : routeLift
-                  ? "#385d8f"
-                  : active
-                    ? "#2961ae"
-                    : coffee
-                      ? "#fff2da"
-                      : sec
-                        ? "#dbe9fb"
-                        : "#f4f8fd";
+                : active
+                  ? "#2961ae"
+                  : coffee
+                    ? "#fff2da"
+                    : sec
+                      ? "#dbe9fb"
+                      : "#f4f8fd";
               const fg = active && !off ? "white" : color;
               const wait = s.waits[id];
               return (
@@ -481,18 +521,55 @@ export default function Terminal({
             })}
           {floor === here && !overview && !s.alert && plan.steps.length > 0 && (
             <g
+              className={live ? "traveler live-dot" : "traveler"}
+              data-draggable={draggable}
+              aria-label={live ? "Live position" : "Preview position"}
               transform={
                 "translate(" +
                 position[0] +
                 " " +
-                (position[1] - (seg?.kind === "move" ? 0 : 39)) +
+                (position[1] - (seg?.kind === "move" || target ? 0 : 39)) +
                 ")"
               }
-              pointerEvents="none"
+              pointerEvents={draggable ? "all" : "none"}
+              onPointerDown={(e) => {
+                if (!draggable || !e.isPrimary || e.button !== 0) return;
+                e.stopPropagation();
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                pointer.current = {
+                  id: e.pointerId,
+                  x: e.clientX,
+                  y: e.clientY,
+                };
+                pick("");
+                hold(true);
+              }}
+              onPointerMove={(e) => {
+                if (pointer.current) aim(snap(e));
+              }}
+              onPointerUp={(e) => drop(e)}
+              onPointerCancel={(e) => drop(e, true)}
+              onLostPointerCapture={(e) => drop(e, true)}
             >
-              <circle r="34" fill="#2961ae" opacity=".15" />
-              <circle r="22" fill="#213e69" stroke="#fff" strokeWidth="4" />
-              <Traveler x={-15} y={-15} size={30} color="white" />
+              {live ? (
+                <>
+                  <circle r="45" fill="transparent" />
+                  <circle r="32" fill="#dc3e38" opacity=".16" />
+                  <circle
+                    r="17"
+                    stroke="white"
+                    strokeWidth="5"
+                    fill="#d52f2b"
+                  />
+                </>
+              ) : (
+                <>
+                  <circle r="34" fill="#2961ae" opacity=".15" />
+                  <circle r="22" fill="#213e69" stroke="#fff" strokeWidth="4" />
+                  <PersonStanding x={-15} y={-15} size={30} color="white" />
+                </>
+              )}
             </g>
           )}
         </svg>
@@ -532,18 +609,12 @@ export default function Terminal({
         {selected && (
           <div
             className={
-              mobilityDetails
-                ? "details mobilityDetails" +
-                  (xy(picked)[1] < centerY ? " below" : "")
-                : "details"
+              "details" + (xy(picked)[1] > 307 + pan[1] ? " above" : "")
             }
           >
             <button
               className="plain"
-              onClick={() => {
-                pick("");
-                if (wheelchair && !overview) level(null);
-              }}
+              onClick={() => pick("")}
               title="Close details"
             >
               <X />
@@ -552,28 +623,23 @@ export default function Terminal({
               {selected.name} · {selected.lift_id || picked}
             </strong>
             <p>
-              {s.unavailable.includes(picked) && selected.lift_id
-                ? "Lift unavailable"
-                : selected.type === "elevator"
-                  ? selected.wheelchair_lift
-                    ? "Wheelchair accessible"
-                    : "Wheelchair access unconfirmed"
-                  : selected.type === "access"
-                    ? "Ask staff here about wheelchair assistance. No booking is made."
-                    : selected.eligibility + ". " + selected.description}
+              {selected.type === "elevator"
+                ? selected.wheelchair_lift
+                  ? "Step-free access"
+                  : "Access unconfirmed"
+                : selected.type === "access"
+                  ? "Ask airport staff for assistance here."
+                  : selected.eligibility + ". " + selected.description}
             </p>
-            {lifts
-              .filter((e) => picked === e.src || picked === e.dst)
-              .map((e) => (
-                <b key={e.start}>
-                  {clock(e.start)} · {g.nodes[e.src].floor_id} →{" "}
-                  {g.nodes[e.dst].floor_id}
-                </b>
-              ))}
             <small>
               {s.unavailable.includes(picked) ? "Unavailable · " : ""}Hours{" "}
               {selected.open_at} – {selected.close_at}
             </small>
+            {draggable && destinations.includes(picked) && (
+              <button className="move-here primary" onClick={() => go(picked)}>
+                <LocateFixed /> Move here
+              </button>
+            )}
             {s.waits[picked] !== undefined && (
               <p>
                 {s.waits[picked] == null

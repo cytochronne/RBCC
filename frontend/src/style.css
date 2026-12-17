@@ -709,48 +709,6 @@ h3 {
   border-radius: 3px;
   margin-left: 5px;
 }
-.wheelchairToggle {
-  color: var(--blue);
-  font-size: 13px;
-  border-color: #c4d2ea;
-  padding: 6px 11px;
-}
-.wheelchairToggle[aria-pressed="true"] {
-  color: white;
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.wheelchairToggle[aria-pressed="true"]:hover:not(:disabled) {
-  color: white;
-  background: #315b96;
-}
-.liftRoute {
-  display: flex;
-  flex: none;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 16px;
-  font-size: 13px;
-  color: var(--blue);
-  background: #ebf0f9;
-  border-bottom: 1px solid #dbe6f6;
-}
-.liftRoute button {
-  padding: 4px 8px;
-  gap: 5px;
-  border-color: #c4d2ea;
-}
-.liftRoute strong {
-  color: #a43622;
-}
-.liftRoute .helpLink {
-  margin-left: auto;
-  background: transparent;
-  border-color: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .canvas {
   flex: 1;
   position: relative;
@@ -817,14 +775,6 @@ h3 {
 }
 .details strong {
   font-size: 15px;
-}
-.details.mobilityDetails {
-  inset: 10px 10px auto auto;
-  max-height: calc(100% - 24px);
-  overflow: auto;
-}
-.details.mobilityDetails.below {
-  inset: auto auto 10px 10px;
 }
 .details b {
   display: block;
@@ -1246,33 +1196,6 @@ dialog p {
   gap: 13px 14px;
   margin-top: 16px;
 }
-.mobility {
-  border: 1px solid #dce7f7;
-  background: #eaf1fb;
-  padding: 10px 12px;
-  border-radius: 12px;
-}
-.mobility label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-  color: var(--blue);
-}
-.mobility small {
-  color: #425d69;
-}
-.mobility input {
-  margin-left: auto;
-  accent-color: var(--accent);
-  width: 18px;
-  height: 18px;
-}
-.mobility button {
-  padding: 6px 0 0;
-  white-space: normal;
-  font-size: 13px;
-}
 .fields label {
   font-size: 13px;
   min-width: 0;
@@ -1375,7 +1298,7 @@ dialog p {
   .legend {
     display: none;
   }
-  .mapHead .wheelchairToggle {
+  .mapHead > button {
     margin-left: auto;
   }
 }
@@ -1574,33 +1497,6 @@ dialog p {
   .mapHead h2 {
     font-size: 13px;
     gap: 4px;
-  }
-  .mapHead h2 svg,
-  .liftLink svg {
-    display: none;
-  }
-  .wheelchairToggle {
-    font-size: 12px;
-    gap: 4px;
-    padding: 7px;
-  }
-  .liftRoute {
-    font-size: 12px;
-    padding: 4px 6px;
-    gap: 4px;
-  }
-  .liftRoute button {
-    padding: 8px 5px;
-  }
-  .details.mobilityDetails {
-    top: 56px;
-    max-height: calc(100% - 116px);
-    max-width: 70%;
-    padding: 10px;
-    line-height: 1.5;
-  }
-  .details.mobilityDetails.below {
-    bottom: 56px;
   }
   .tools {
     flex-direction: row;
@@ -2446,7 +2342,7 @@ dialog p {
   .primary-map .mapHead .legend {
     display: none;
   }
-  .primary-map .mapHead .wheelchairToggle {
+  .primary-map .mapHead > button {
     margin-left: auto;
   }
 }
@@ -2586,17 +2482,14 @@ dialog p {
   .primary-map .mapHead h2 svg {
     width: 17px;
   }
-  .primary-map .wheelchairToggle {
-    font-size: 12px;
-    padding: 6px 8px;
-  }
   .primary-map .mapHead .legend {
     display: none;
   }
-  .guidance:not([hidden]) {
+  .journey-body .guidance:not([hidden]) {
     position: fixed;
     z-index: 14;
     inset: 12px 12px 12px;
+    width: auto;
     height: auto;
     max-height: none;
     box-shadow:
@@ -2714,5 +2607,86 @@ dialog p {
   }
   .timeline .playback {
     padding-top: 5px;
+  }
+}
+
+.simulation-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  padding: 4px 14px;
+  font-size: 13px;
+  color: var(--route);
+  background: #f2f5fa;
+  border-bottom: 1px solid var(--border);
+}
+.simulation-bar .mode-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 750;
+}
+.simulation-bar.live .mode-name::before {
+  content: "";
+  background: #d52f2b;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+.motion-hint {
+  color: var(--sub);
+  flex: 1;
+  min-width: 0;
+}
+.simulation-bar button {
+  padding: 6px 10px;
+  font-size: 13px;
+  min-height: 34px;
+}
+.simulation-bar .bar-control {
+  padding: 6px;
+  background: transparent;
+  border-color: transparent;
+}
+.simulation-bar svg {
+  width: 17px;
+  height: 17px;
+}
+.traveler.live-dot[data-draggable="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+.traveler.live-dot[data-draggable="true"]:active {
+  cursor: grabbing;
+}
+.details.above {
+  inset: 12px 12px auto auto;
+}
+.details .move-here {
+  float: none;
+  display: flex;
+  margin-top: 8px;
+  font-size: 13px;
+  padding: 6px 12px;
+}
+@media (max-width: 760px) {
+  .simulation-bar {
+    font-size: 12px;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .simulation-bar button {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .details {
+    max-height: calc(100% - 114px);
+    overflow: auto;
+    bottom: 56px;
+    max-width: 76%;
+  }
+  .details.above {
+    inset: 56px 6px auto auto;
   }
 }

@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT, LIFT_ID
-from .journey import fresh, apply_command, view
+from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
@@ -45,9 +45,31 @@ def load(jid):
     state = json.loads(row[0])
     if "activities" not in state["profile"]:
         raise HTTPException(409, "Your older trip is saved. Start a new trip on the current map.")
-    for profile in (state["profile"], state.get("preview"), state.get("live_trial", {}).get("profile")):
+    # Migrate existing local sessions without disclosing the old flag in API or tool results.
+    state.setdefault("_access", state["profile"].get("wheelchair", False))
+    trial = state.get("live_trial", {})
+    # Older versions allowed trials to override the saved setting. Never adopt
+    # a trial computed with weaker constraints on a protected session.
+    if state["_access"]:
+        if state.get("preview") and state["preview"].get("wheelchair") is False:
+            restore(state)
+        if trial.get("profile", {}).get("wheelchair") is False:
+            state.pop("live_trial")
+            trial = {}
+    for profile in (state["profile"], state.get("preview"), trial.get("profile")):
         if profile:
-            profile.setdefault("wheelchair", False)
+            profile.pop("wheelchair", None)
+    for plan in (state["plan"], state.get("original"), state.get("failure"),
+                 state.get("proposal"), trial.get("plan")):
+        if plan and "NO_WHEELCHAIR_ROUTE" in plan["reason_codes"]:
+            plan["reason_codes"] = [
+                "NO_ROUTE" if code == "NO_WHEELCHAIR_ROUTE" else code for code in plan["reason_codes"]
+            ]
+    if state.get("alert"):
+        state["alert"] = state["alert"].replace("No wheelchair route", "No route")
+    for message in state["messages"]:
+        if message["role"] == "assistant":
+            message["text"] = message["text"].replace("No wheelchair route", "No route")
     state["closed"] = list(dict.fromkeys(LIFT_ID.get(k, k) for k in state["closed"]))
     return state
 

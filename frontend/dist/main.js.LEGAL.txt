@@ -70,6 +70,7 @@ lucide-react/dist/esm/icons/coffee.js:
 lucide-react/dist/esm/icons/door-open.js:
 lucide-react/dist/esm/icons/ellipsis.js:
 lucide-react/dist/esm/icons/footprints.js:
+lucide-react/dist/esm/icons/headset.js:
 lucide-react/dist/esm/icons/info.js:
 lucide-react/dist/esm/icons/life-buoy.js:
 lucide-react/dist/esm/icons/list-checks.js:

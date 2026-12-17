@@ -29,7 +29,6 @@ export interface Profile {
   start: string;
   origin: string;
   step_free: boolean;
-  wheelchair: boolean;
   online: boolean;
   bag: boolean;
   activities: Activity[];
@@ -127,6 +126,8 @@ export interface State {
   tool?: string;
   reminder: boolean;
   boarded: boolean;
+  live_nodes?: string[];
+  urgency?: string;
   done: string[];
 }
 export interface Geometry {

@@ -72,11 +72,8 @@ class Profile(BaseModel):
     start: str = Field(DEFAULT_START, pattern=CLOCK)
     speed: float = Field(0.8, ge=0.5, le=2)
     step_free: bool = True
-    wheelchair: bool = Field(
-        False, description="Require step-free paths and accessible lifts for all floor changes."
-    )
     bag: bool = True
-    online: bool = True
+    online: bool = False
     activities: list[Activity] = Field(default_factory=list)
     buffer: int = Field(10, ge=0, le=120)
     strict_buffer: bool = False
@@ -91,8 +88,6 @@ class Profile(BaseModel):
 
     @model_validator(mode="after")
     def validate_profile(self):
-        if self.wheelchair:
-            self.step_free = True
         if self.origin not in ORIGINS or self.scenario not in CAT["scenarios"]:
             raise ValueError("Unknown starting point or traffic scenario.")
         if not CAT["start"] <= self.start <= CAT["end"]:
@@ -109,6 +104,8 @@ class Profile(BaseModel):
 
 def edit_profile(base, changes):
     """An explicit activities array replaces the list. A patch keeps unrelated stops."""
+    if "wheelchair" in changes or "_access" in changes:
+        raise ValueError("This setting cannot be changed through trip commands.")
     data = base | changes
     remove = set(data.pop("remove_activities", []))
     edits = data.pop("upsert_activities", [])

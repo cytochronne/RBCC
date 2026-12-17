@@ -96,18 +96,42 @@ class Agent(unittest.TestCase):
             m["tool_call_id"]: json.loads(m["content"]) for m in messages if m["role"] == "tool"
         }
 
-    def test_wheelchair_tool_returns_verified_lifts_and_landing_status(self):
+    def test_private_setting_is_never_passed_to_model_or_changed_by_tools(self):
+        with patch.dict(os.environ, RBCC_WHEELCHAIR="1"):
+            self.state = self.client.post("/api/journeys").json()
+        self.url = "/api/journeys/" + self.state["id"] + "/commands"
         post = self.model([
-            reply(call("a", "update_profile", changes={"wheelchair": True})),
-            reply(call("b", "get_facility_info", station="E4T")),
-            reply(text="Use lifts E2 and E4."),
+            reply(call("a", "get_journey_context")),
+            reply(call("b", "update_profile", changes={"wheelchair": False})),
+            reply(call("c", "simulate_plan", changes={"step_free": False})),
+            reply(text="Take lifts E2 and E4."),
         ])
-        self.chat("I use a wheelchair. Please update my route.")
+        self.chat("Which way to my gate?")
         results = self.tool_results(post)
-        self.assertTrue(self.state["profile"]["wheelchair"])
+        self.assertIn("error", results["b"])
+        for key in ("a", "c"):
+            self.assertNotIn("wheelchair", json.dumps(results[key]).lower())
+            self.assertNotIn("_access", json.dumps(results[key]))
+        self.assertNotIn("wheelchair", json.dumps(post.call_args.kwargs["json"]["tools"]))
         self.assertEqual([row["id"] for row in results["a"]["plan"]["lifts"]], ["E2", "E4"])
-        self.assertTrue(results["b"]["wheelchair_lift"])
-        self.assertEqual(results["b"]["lift_id"], "E4")
+        self.assertTrue(main.load(self.state["id"])["_access"])
+
+    def test_ask_after_detour_uses_current_position(self):
+        self.command("live")
+        self.command("next")
+        self.command("move", node="WC01")
+        self.assertEqual(self.state["messages"], [])
+        post = self.model([
+            reply(call("a", "get_journey_context")),
+            reply(call("b", "simulate_plan", changes={"speed": 1.1})),
+            reply(text="Your next stop is bag drop."),
+        ])
+        self.chat("What is next?")
+        context = self.tool_results(post)["a"]
+        self.assertEqual(context["current"]["src"], "WC01")
+        self.assertEqual(context["done"], ["checkin"])
+        self.assertEqual(self.state["mode"], "live")
+        self.assertTrue(self.state["live_candidate"])
 
     def test_every_chat_goes_to_model_without_local_actions(self):
         prompts = [
@@ -308,6 +332,7 @@ class Agent(unittest.TestCase):
         self.assertEqual(self.state["gate"], "G02")
 
     def test_live_context_candidate_and_progress(self):
+        self.command("profile", online=True)
         self.command("live")
         t = next(e["start"] for e in self.state["plan"]["events"] if e["kind"] == "queue") + 60
         self.command("advance", at=t)
@@ -462,6 +487,7 @@ class Agent(unittest.TestCase):
         self.assertEqual(self.state["messages"][-2]["text"], LEAK)
 
     def test_live_retry_only_changes_the_inferred_ordering(self):
+        self.command("profile", online=True)
         self.command("profile", activities=[dict(id="meal", facility_id="FD02", duration_min=30)])
         self.command("live")
         self.command("advance", at=seconds("12:08"))

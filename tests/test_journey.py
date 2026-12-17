@@ -1,5 +1,6 @@
 """Full product API integration tests, isolated from personal sessions."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -144,9 +145,9 @@ class Journey(unittest.TestCase):
         s = self.command("observe", minutes=5)
         self.assertEqual(s["active"]["remaining_s"], 300)
         self.assertEqual(self.event("bag", "service")["start"], s["now"] + 300)
-        self.assertEqual(s["done"], [])
+        self.assertEqual(s["done"], ["checkin"])
         self.command("next")
-        self.assertEqual(self.state["done"], ["bag"])
+        self.assertEqual(self.state["done"], ["checkin", "bag"])
         self.command("advance", 422, at=queue["start"])
 
     def test_airport_notice_shared_but_other_flight_gate_ignored(self):
@@ -180,7 +181,7 @@ class Journey(unittest.TestCase):
         self.command("advance", at=t)
         self.command("confirm", 422, task="bag", at=t + 60)
         s = self.command("confirm", task="bag")
-        self.assertEqual((s["now"], s["done"]), (t, ["bag"]))
+        self.assertEqual((s["now"], s["done"]), (t, ["checkin", "bag"]))
         self.assertEqual(seconds(s["plan"]["times"]["bag"]), t)
 
     def test_late_cannot_auto_board(self):
@@ -193,28 +194,103 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.client.get(self.path).json(), s)
         self.assertEqual(self.command("observe", minutes=2)["status"], "ok")
 
-    def test_wheelchair_choice_preview_and_assistance_are_independent(self):
-        self.assertFalse(self.state["profile"]["wheelchair"])
-        self.command("profile", step_free=False)
-        s = self.command("whatif", wheelchair=True)
-        self.assertTrue(s["preview"]["step_free"])
-        self.assertFalse(s["profile"]["wheelchair"])
-        s = self.command("accept")
-        self.assertTrue(s["profile"]["wheelchair"])
+    def private_trip(self):
+        with patch.dict(os.environ, RBCC_WHEELCHAIR="1"):
+            self.state = self.client.post("/api/journeys").json()
+        self.path = "/api/journeys/" + self.state["id"]
+
+    def test_private_setting_survives_profile_preview_and_reset(self):
+        self.private_trip()
+        for action in ("profile", "whatif"):
+            self.command(action, 422, wheelchair=False)
+            self.command(action, 422, _access=False)
+        for action, args in [
+            ("profile", {"step_free": False}),
+            ("whatif", {"speed": 1.1}),
+            ("accept", {}),
+            ("reset", {}),
+        ]:
+            s = self.command(action, **args)
+            self.assertNotIn("wheelchair", str(s).lower())
+            self.assertNotIn("_access", str(s))
+            self.assertTrue(main.load(s["id"])["_access"])
+            self.assertFalse(any(e.get("type") in ("stairs", "escalator") for e in s["plan"]["events"]))
         self.assertEqual(s["plan"]["activities"], [])
-        s = self.command(
-            "profile",
-            step_free=False,
-            activities=[dict(id="help", facility_id="ASST01", duration_min=0)],
-        )
-        self.assertTrue(s["profile"]["step_free"])
+        with main.connect() as db:
+            for row in db.execute("SELECT progress FROM decisions WHERE id=?", (s["id"],)):
+                self.assertNotIn("wheelchair", row[0])
+                self.assertNotIn("_access", row[0])
+        s = self.command("profile", activities=[dict(id="help", facility_id="ASST01", duration_min=0)])
         self.assertEqual(s["plan"]["activities"][0]["facility_id"], "ASST01")
         self.assertEqual(self.client.get(self.path).json(), s)
+
+    def test_private_legacy_session_discards_weaker_preview(self):
+        self.command("whatif", step_free=False)
+        jid = self.state["id"]
+        old = main.load(jid)
+        old.pop("_access")
+        old["profile"]["wheelchair"] = True
+        old["preview"]["wheelchair"] = False
+        old["messages"].append({"role": "assistant", "text": "No wheelchair route available."})
+        with main.connect() as db:
+            db.execute("UPDATE journeys SET state=? WHERE id=?", (json.dumps(old), jid))
+        s = self.client.get(self.path).json()
+        self.assertIsNone(s["preview"])
+        self.assertEqual(s["mode"], "plan")
+        self.assertNotIn("wheelchair", str(s).lower())
+        self.assertNotIn("_access", str(s))
+        self.command("reset")
+        self.assertTrue(main.load(jid)["_access"])
+
+    def test_planned_stop_with_time_to_spare_is_quiet(self):
+        self.command("profile", flight="FL006", online=True, bag=False,
+                     activities=[dict(id="plug", facility_id="CH02", after=["security"], duration_min=15)])
+        before = self.command("live")["messages"]
+        self.command("advance", at=self.event("plug", "stay")["end"])
+        self.assertFalse(self.state["reminder"])
+        self.assertEqual(self.state["messages"], before)
+
+    def test_manual_movement_is_live_only_and_cannot_skip_controls(self):
+        self.command("move", 422, node="T1")
         self.command("preview")
+        self.command("move", 422, node="T1")
+        self.command("live")
+        self.command("move", 422, node="WC01")
+        t = self.state["now"]
+        s = self.command("move", node="T1")
+        self.assertGreater(s["now"], t)
+        self.assertEqual(s["active"]["src"], "T1")
+        self.assertEqual(s["messages"], [])
         self.command("next")
-        s = self.command("live")
-        self.assertTrue(s["profile"]["wheelchair"])
-        self.assertEqual(s["done"], [])
+        s = self.command("move", node="WC01")
+        self.assertEqual(s["active"]["src"], "WC01")
+        self.assertEqual(s["active"]["task"], "bag")
+        self.assertEqual(s["done"], ["checkin"])
+        self.assertEqual(s["messages"], [])
+        self.assertEqual(self.client.get(self.path).json(), s)
+        self.command("next")
+        self.command("advance", at=self.event("security", "queue")["start"] + 1)
+        self.command("move", 422, node="WC03")
+        self.command("move", 422, node="G01")
+        s = self.command("move", node="I3")
+        self.assertEqual(s["done"], ["checkin", "bag"])
+        self.assertEqual(s["active"]["task"], "security")
+        self.command("next")
+        self.command("move", 422, node="WC03")
+        self.command("next")
+        s = self.command("move", node="WC03")
+        self.assertEqual(s["active"]["task"], "scan")
+        self.assertEqual(s["done"], ["checkin", "bag", "security", "border"])
+
+    def test_urgent_detour_warns_once(self):
+        self.command("live")
+        self.command("advance", at=seconds("13:18"))
+        s = self.command("move", node="WC04")
+        self.assertIn("Gate scan", s["urgency"])
+        self.assertEqual(len(s["messages"]), 1)
+        s = self.command("move", node="G1000")
+        self.assertEqual(len(s["messages"]), 1)
+        self.assertFalse(s["boarded"])
 
     def test_wheelchair_outage_across_both_floors(self):
         def lifts():
@@ -222,7 +298,8 @@ class Journey(unittest.TestCase):
             self.assertFalse(any(e["type"] in ("stairs", "escalator") for e in moves))
             return [e["src"] for e in moves if e["type"] == "elevator"]
 
-        self.command("profile", wheelchair=True)
+        self.private_trip()
+        self.command("profile", online=True, step_free=False)
         self.command("live")
         self.assertEqual(lifts(), ["E2", "E4"])
         s = self.command("closure", station="E2T")
@@ -233,7 +310,8 @@ class Journey(unittest.TestCase):
         self.assertEqual(lifts(), ["E1", "E3"])
         s = self.command("closure", station="E3T")
         self.assertEqual(s["status"], "blocked")
-        self.assertIn("NO_WHEELCHAIR_ROUTE", s["plan"]["reason_codes"])
+        self.assertIn("NO_ROUTE", s["plan"]["reason_codes"])
+        self.assertNotIn("wheelchair", str(s).lower())
         self.assertFalse(s["plan"]["events"])
         self.command("next", 422)
         s = self.command("closure", station="E3")
@@ -252,6 +330,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.state["status"], "ok")
 
     def test_skipped_stop_does_not_block_later_replanning(self):
+        self.command("profile", online=True)
         self.command(
             "profile",
             activities=[
@@ -301,7 +380,10 @@ class Journey(unittest.TestCase):
         self.assertIn("M1", airport.json()["nodes"])
         self.assertNotRegex(airport.text, r"[\u4e00-\u9fff]")
         self.assertEqual(self.state["flight"]["destination"], "Tokyo")
-        self.assertEqual(self.state["plan"]["steps"][0]["label"], "Bag drop")
+        self.assertEqual(
+            [step["task"] for step in self.state["plan"]["steps"]],
+            ["checkin", "bag", "security", "border", "scan", "board"],
+        )
 
     def test_english_walkthrough(self):
         page = self.client.get("/demo")

@@ -66,11 +66,12 @@ def solve(request_data):
     )
     if result["status"] in ("blocked", "needs_info", "late"):
         result["next_action"] = None
-    if j["profile"].get("wheelchair") and result["status"] == "blocked" and any(
+    if result["status"] == "blocked" and "NO_ROUTE" not in result["reason_codes"] and any(
         c["reason"] == "NO_ROUTE" for c in result.get("conflicts", [])
     ):
-        result["reason_codes"].append("NO_WHEELCHAIR_ROUTE")
+        result["reason_codes"].append("NO_ROUTE")
     result["plan_version"] = hashlib.sha256(
-        json.dumps([result, j["profile"]], sort_keys=True).encode()
+        json.dumps([result, {k: v for k, v in j["profile"].items() if k != "wheelchair"}],
+                   sort_keys=True).encode()
     ).hexdigest()[:16]
     return result
