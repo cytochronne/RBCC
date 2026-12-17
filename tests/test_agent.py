@@ -292,6 +292,17 @@ class Agent(unittest.TestCase):
         self.chat("如果只喝三分钟呢")
         self.assertEqual(self.snapshot(), before)
 
+    def test_last_round_uses_the_remaining_request_for_the_reply(self):
+        answer = "**可以按时到达。**\n\n## 时间依据\n- 检票还有 12 分钟余量。"
+        post = self.model([reply(call("a", "get_journey_context")), reply(text=answer)])
+        with patch("backend.runtime.MAX_ROUNDS", 2):
+            self.assertEqual(self.chat("还来得及吗？"), answer)
+        self.assertEqual(
+            [request.kwargs["json"]["tool_choice"] for request in post.call_args_list],
+            ["auto", "none"],
+        )
+        self.assertEqual(self.tool_results(post)["a"]["plan"]["times"]["scan"], "13:28")
+
     def test_model_failure_never_falls_back_to_local_reply(self):
         before = self.client.get(self.url.removesuffix("/commands")).json()
         self.model(

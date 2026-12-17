@@ -48,6 +48,7 @@ import {
   stages,
 } from "./model";
 import Terminal from "./Map";
+import { AssistantReply } from "./AssistantReply";
 import { Settings } from "./Settings";
 import "./style.css";
 
@@ -534,11 +535,15 @@ function Guidance({ s, send }: { s: State; send: Send }) {
             )}
           </>
         )}
-        {s.messages.map((m, i) => (
-          <div className={"bubble " + m.role} key={i}>
-            {m.text}
-          </div>
-        ))}
+        {s.messages.map((m, i) =>
+          m.role === "assistant" ? (
+            <AssistantReply key={i + m.text} text={m.text} />
+          ) : (
+            <div className="bubble user" key={i}>
+              {m.text}
+            </div>
+          ),
+        )}
         {pending && (
           <>
             <div className="bubble user">{pending}</div>

@@ -635,6 +635,70 @@ main {
   color: white;
   border-radius: 13px 3px 13px 13px;
 }
+.bubble.assistant {
+  line-height: 1.65;
+  color: #233b59;
+}
+.bubble.assistant.withDetails {
+  width: 100%;
+  max-width: 100%;
+  padding: 12px 15px 2px;
+}
+.replyLead strong {
+  color: #164aa7;
+}
+.bubble.assistant p + p,
+.bubble.assistant ul + p,
+.bubble.assistant p + ul,
+.bubble.assistant li + li {
+  margin-top: 6px;
+}
+.bubble.assistant ul {
+  padding-left: 1.25em;
+  margin: 0;
+}
+.bubble.assistant li::marker {
+  color: #6785b9;
+}
+.bubble.assistant details {
+  border-top: 1px solid #d9e3f1;
+}
+.replyLead + details {
+  margin-top: 10px;
+}
+.bubble.assistant summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  color: #2258b2;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.bubble.assistant summary::-webkit-details-marker {
+  display: none;
+}
+.bubble.assistant summary:hover {
+  color: #1043a3;
+}
+.bubble.assistant summary:focus-visible {
+  outline: 2px solid #739dff;
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.bubble.assistant summary svg {
+  flex: none;
+}
+.bubble.assistant details[open] summary svg {
+  transform: rotate(180deg);
+}
+.replyBody {
+  color: #42546d;
+  padding-bottom: 12px;
+}
 .suggestions {
   display: flex;
   gap: 7px;

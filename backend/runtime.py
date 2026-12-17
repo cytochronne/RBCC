@@ -23,7 +23,7 @@ def model_turn(tools, text, settings, post):
     messages.extend({"role": m["role"], "content": m["text"]} for m in tools.state["messages"])
     messages.append({"role": "user", "content": text})
     deadline = monotonic() + TIME_BUDGET
-    for _ in range(MAX_ROUNDS):
+    for turn in range(1, MAX_ROUNDS + 1):
         left = deadline - monotonic()
         if left <= 0:
             raise ModelError("模型调用超时，请重试。", 504)
@@ -36,7 +36,7 @@ def model_turn(tools, text, settings, post):
                 **({"thinking": {"type": "disabled"}} if url == deepseek.ENDPOINT else {}),
                 "messages": list(messages),
                 "tools": definitions(),
-                "tool_choice": "auto",
+                "tool_choice": "none" if turn == MAX_ROUNDS else "auto",
             },
         )
         message = response.raise_for_status().json()["choices"][0]["message"]
