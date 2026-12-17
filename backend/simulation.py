@@ -21,11 +21,14 @@ def boundary(state, target, inject):
     now = state["now"]
     events = [(target, 3, "tick", "")]
     if inject:
-        events.append((max(now, GATE_CHANGE), 0, "gate", ""))
+        events.append((target, 0, "gate", ""))
     if not state["reminder"]:
         for step in state["plan"]["steps"]:
             if step["task"] == "sit" and now < step["end"] <= target:
                 events.append((step["end"], 2, "leave", ""))
+    if state.get("t2"):
+        t, _, kind, message = min(events)
+        return t, kind, message
     for at, event in publications(state["profile"], now, target):
         if event["event_type"] == "GATE_CHANGE":
             if state["gate"] == "G01":

@@ -123,15 +123,20 @@ def interpret(text, profile, context=None):
                 "type": (
                     "boolean"
                     if type(v) is bool
-                    else "number" if isinstance(v, (float, int)) else "string"
+                    else "number"
+                    if isinstance(v, (float, int))
+                    else "string"
                 )
             }
             for k, v in profile.items()
         }
+        t2 = profile["flight"] == "CAN-T2"
         for name, values in {
-            "scenario": ["NORMAL_DAY", "PEAK_HOUR", "DISRUPTION"],
-            "flight": ["YG206", "FL001"],
-            "origin": ["M1", "D1", "D2"],
+            "scenario": ["NORMAL_DAY", "PEAK_HOUR"]
+            if t2
+            else ["NORMAL_DAY", "PEAK_HOUR", "DISRUPTION"],
+            "flight": ["CAN-T2"] if t2 else ["YG206", "FL001"],
+            "origin": ["M1", "D1", "D2", "BUS"] if t2 else ["M1", "D1", "D2"],
             "prefer": ["time", "walk", "wait"],
         }.items():
             schema[name]["enum"] = values
@@ -220,8 +225,8 @@ def reason(plan):
         name = {"bag": "托运", "checkin": "值机", "scan": "检票"}[key]
         step = next(x for x in plan["steps"] if x["task"] == key)
         return (
-            f"{hhmm(step['arrival'])} 抵达，等候 {step['wait']/60:g} 分钟，办理 {step['service']/60:g} 分钟。"
-            f"预计 {plan['times'][key]} 才能完成{name}，超时 {round(-plan['margins_s'][key]/60,2):g} 分钟。"
+            f"{hhmm(step['arrival'])} 抵达，等候 {step['wait'] / 60:g} 分钟，办理 {step['service'] / 60:g} 分钟。"
+            f"预计 {plan['times'][key]} 才能完成{name}，超时 {round(-plan['margins_s'][key] / 60, 2):g} 分钟。"
             + (
                 "取消后面的咖啡也无法补救，建议提前到达。"
                 if key != "scan"
@@ -231,8 +236,9 @@ def reason(plan):
     if plan["status"] == "boarded":
         return "已登机，本次出发行程已完成。祝旅途愉快！"
     margin = plan["margins_s"]["scan"]
-    return f"推荐安检 {plan['security']}，预计 {plan['times']['scan']} 完成检票，余量 {margin//60} 分钟。" + (
-        "仍低于你期望的缓冲时间。" if plan["status"] == "tight" else ""
+    return (
+        f"推荐安检 {plan['security']}，预计 {plan['times']['scan']} 完成检票，余量 {margin // 60} 分钟。"
+        + ("仍低于你期望的缓冲时间。" if plan["status"] == "tight" else "")
     )
 
 
@@ -242,16 +248,16 @@ def compare(plan):
         return reason(plan)
     a, b = sorted(alts, key=lambda x: x["end"])
     return (
-        f"安检 {a['security']} 路程 {a['move']/60:.1f} 分钟，排队 {a['wait']/60:g} 分钟。"
-        f"{b['security']} 口路程 {b['move']/60:.1f} 分钟，排队 {b['wait']/60:g} 分钟。"
+        f"安检 {a['security']} 路程 {a['move'] / 60:.1f} 分钟，排队 {a['wait'] / 60:g} 分钟。"
+        f"{b['security']} 口路程 {b['move'] / 60:.1f} 分钟，排队 {b['wait'] / 60:g} 分钟。"
         f"安检 {a['security']} 预计 {hhmm(a['end'])} 完成，比 {b['security']} 早 "
-        f"{round((b['end']-a['end'])/60,1):g} 分钟。已合并考虑步行、排队和办理时间。"
+        f"{round((b['end'] - a['end']) / 60, 1):g} 分钟。已合并考虑步行、排队和办理时间。"
     )
 
 
-def answer(cmd, args, plan):
+def answer(cmd, args, plan, facilities=FAC):
     if cmd == "ask":
-        f = FAC.get(args.get("station"))
+        f = facilities.get(args.get("station"))
         if f:
             return f"{f['floor_id']} · {f['name']}。{f['eligibility']}。{f['description']}"
     if cmd == "compare":

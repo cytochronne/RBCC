@@ -79,15 +79,25 @@ export function Settings({ s, send, close }: { s: State; send: Send; close: () =
             : "根据航班、时段和出行需求重新计算正式计划。"}
         </p>
         <div className="fields">
-          {select("flight", "航班", { YG206: "YG206 · 上海虹桥", FL001: "FL001 · 东京" })}
-          {select("scenario", "模拟客流", scenarios)}
-          {select("origin", "出发位置", { M1: "B1 机场地铁站", D1: "L1 下客点 A", D2: "L1 下客点 B" })}
+          {!s.t2 && select("flight", "航班", { YG206: "YG206 · 上海虹桥", FL001: "FL001 · 东京" })}
+          {select(
+            "scenario",
+            "模拟客流",
+            s.t2 ? { NORMAL_DAY: "正常", PEAK_HOUR: "高峰" } : scenarios,
+          )}
+          {select(
+            "origin",
+            "出发位置",
+            s.t2
+              ? { M1: "B1 机场北站", BUS: "1F 航站楼接驳", D1: "3F 西落客区", D2: "3F 东落客区" }
+              : { M1: "B1 机场地铁站", D1: "L1 下客点 A", D2: "L1 下客点 B" },
+          )}
           <label>
             抵达时间
             <input
               type="time"
-              min="05:00"
-              max="20:59"
+              min={s.t2 ? "00:00" : "05:00"}
+              max={s.t2 ? s.t2.departure : "20:59"}
               required
               value={p.start}
               disabled={live}

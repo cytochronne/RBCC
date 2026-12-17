@@ -50,6 +50,7 @@ export interface Plan {
   reason_codes: string[];
 }
 export interface State {
+  t2?: { gate: string; departure: string };
   id: string;
   revision: number;
   gate: string;
@@ -81,6 +82,9 @@ export interface State {
   done: string[];
 }
 export interface Geometry {
+  terminal?: string;
+  gates?: string[];
+  floors: { floor_id: string; name: string }[];
   nodes: Record<string, { floor_id: string; x_m: number; y_m: number; name: string }>;
   facilities: Record<
     string,
@@ -116,7 +120,8 @@ export const scenarios: Record<string, string> = {
   DISRUPTION: "异常",
 };
 export const stages = { plan: "行程规划", preview: "地图预演", live: "现场引导" };
-export const activeAt = (plan: Plan, t: number) => plan.events.find((e) => e.start <= t && t < e.end);
+export const activeAt = (plan: Plan, t: number) =>
+  plan.events.find((e) => e.start <= t && t < e.end);
 export const duration = (a: number, b: number) => minutes(b - a);
 export const stageName: Record<string, string> = {
   move: "前往",
@@ -129,7 +134,11 @@ export async function request(path: string, body?: object) {
   const res = await fetch(
     "/api/" + path,
     body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
       : {},
   );
   if (!res.ok) throw new Error((await res.json()).detail || "请求失败");

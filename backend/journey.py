@@ -7,15 +7,15 @@ from algorithms.replanning import checkpoint
 from algorithms.waiting import predict_wait, Missing, Blocked
 from .airport import environment, FLIGHTS, CAT, FAC, seconds, hhmm
 from .simulation import GATE_CHANGE, boundary, observation, note, publications
-from . import agent, providers
+from . import agent, providers, baiyun
 
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    flight: Literal["YG206", "FL001"] = "YG206"
+    flight: Literal["YG206", "FL001", "CAN-T2"] = "YG206"
     scenario: Literal["NORMAL_DAY", "PEAK_HOUR", "DISRUPTION"] = "NORMAL_DAY"
-    start: str = Field("12:20", pattern=r"^(0[5-9]|1[0-9]|20):[0-5][0-9]$")
-    origin: Literal["M1", "D1", "D2"] = "M1"
+    start: str = Field("12:20", pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    origin: Literal["M1", "D1", "D2", "BUS"] = "M1"
     speed: float = Field(0.8, ge=0.5, le=2)
     step_free: bool = True
     bag: bool = True
@@ -28,8 +28,20 @@ class Profile(BaseModel):
     prefer: Literal["time", "walk", "wait"] = "time"
 
 
+def flight_for(s, p):
+    if s.get("t2"):
+        return baiyun.flight(s["t2"], s["gate"])
+    return FLIGHTS[p["flight"]]
+
+
+def environment_for(s, p, at):
+    if s.get("t2"):
+        return baiyun.environment(p["scenario"], s["closed"])
+    return environment(p["flight"], p["scenario"], at, s["closed"])
+
+
 def calculate(s, p, *, at=None, lock=False, remaining=None):
-    f = FLIGHTS[p["flight"]]
+    f = flight_for(s, p)
     flight = {k: seconds(v) if isinstance(v, str) and ":" in v else v for k, v in f.items()}
     flight["gate"] = s["gate"]
     j = dict(
@@ -42,13 +54,13 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
         history=[],
         mode=s["mode"],
         lock_coffee=lock,
-        day=CAT["date"],
+        day=None if s.get("t2") else CAT["date"],
         timezone="Asia/Shanghai",
     )
     if at is not None:
         j.update(checkpoint(s["plan"], at, remaining))
     as_of = -1 if at is None else at
-    env = environment(p["flight"], p["scenario"], as_of, s["closed"])
+    env = environment_for(s, p, as_of)
     return solve(
         dict(
             journey_id=s["id"],
@@ -56,13 +68,13 @@ def calculate(s, p, *, at=None, lock=False, remaining=None):
             journey=j,
             airport=env,
             prediction={"method": "table", "as_of": as_of},
-            source="airport_simulator",
-            data_version=p["flight"] + "-" + p["scenario"] + "-v1",
+            source="can_t2_demo" if s.get("t2") else "airport_simulator",
+            data_version=("can-t2" if s.get("t2") else p["flight"]) + "-" + p["scenario"] + "-v1",
         )
     )
 
 
-def fresh(jid, revision=0):
+def fresh(jid, revision=0, scenario=None):
     p = Profile().model_dump()
     s = dict(
         id=jid,
@@ -79,6 +91,12 @@ def fresh(jid, revision=0):
         done=[],
         boarded=False,
     )
+    if scenario:
+        s["t2"] = scenario
+        p["flight"] = "CAN-T2"
+        s["gate"] = scenario["gate"]
+        p["start"] = hhmm(seconds(scenario["departure"]) - 7200)
+        s["now"] = seconds(p["start"])
     s["plan"] = calculate(s, p)
     return s
 
@@ -87,7 +105,7 @@ def install(s, profile):
     s.update(
         profile=profile,
         mode="plan",
-        gate="G01",
+        gate=s.get("t2", {}).get("gate", "G01"),
         now=seconds(profile["start"]),
         preview=None,
         proposal=None,
@@ -132,8 +150,8 @@ def replan(s, reason, remaining=None):
         )
         note(
             s,
-            reason + f"原计划的检票余量为 {fixed['margins_s']['scan']/60:g} 分钟。"
-            f"{suggestion}，可保留 {new['margins_s']['scan']//60} 分钟余量。",
+            reason + f"原计划的检票余量为 {fixed['margins_s']['scan'] / 60:g} 分钟。"
+            f"{suggestion}，可保留 {new['margins_s']['scan'] // 60} 分钟余量。",
         )
     else:
         s["plan"] = new
@@ -146,6 +164,8 @@ def start_live(s):
     if s["plan"]["status"] not in ("ok", "tight"):
         raise ValueError("请先选择可行的正式行程")
     s["mode"] = "live"
+    if s.get("t2"):
+        return
     updates = [
         e["title"]
         for _, e in publications(s["profile"], -1, s["now"])
@@ -179,8 +199,9 @@ def progress(s, target, inject=False):
     if kind == "gate":
         if target >= plan["steps"][-2]["end"]:
             raise ValueError("已完成检票，无法模拟换口")
-        s["gate"] = "G04"
-        replan(s, "登机口由 G01 变更为 G04。")
+        previous = s["gate"]
+        s["gate"] = baiyun.alternate(previous) if s.get("t2") else "G04"
+        replan(s, f"登机口由 {previous} 变更为 {s['gate']}。")
     elif kind == "notice":
         replan(s, message + "。")
     elif kind == "leave":
@@ -197,7 +218,7 @@ def apply_command(s, cmd, args):
     p = s["profile"]
     s["revision"] += 1
     if cmd == "reset":
-        return fresh(s["id"], s["revision"])
+        return fresh(s["id"], s["revision"], s.get("t2"))
     if cmd == "chat":
         text = str(args.get("text", "")).strip()[:500]
         cmd, args, source = agent.interpret(
@@ -240,7 +261,10 @@ def apply_command(s, cmd, args):
             (
                 "已确认登机，祝旅途愉快！"
                 if s["boarded"]
-                else s.get("alert") or agent.answer(cmd, args, s["plan"])
+                else s.get("alert")
+                or agent.answer(
+                    cmd, args, s["plan"], baiyun.MAP["facilities"] if s.get("t2") else FAC
+                )
             ),
         )
     elif cmd == "plan":
@@ -253,6 +277,15 @@ def apply_command(s, cmd, args):
             shift = int(args.get("minutes", 20))
             args = {"start": hhmm(seconds(p["start"]) + shift * 60)}
         new = Profile.model_validate({**p, **args}).model_dump()
+        if s.get("t2"):
+            if new["flight"] != p["flight"] or new["scenario"] == "DISRUPTION":
+                raise ValueError("请返回机票页更换航班，T2 支持正常与高峰客流")
+            if new["start"] >= s["t2"]["departure"]:
+                raise ValueError("请在计划起飞时间之前抵达")
+        elif new["flight"] == "CAN-T2" or new["origin"] == "BUS":
+            raise ValueError("请从首页进入白云机场演示")
+        elif not "05:00" <= new["start"] <= "20:59":
+            raise ValueError("模拟抵达时间范围为 05:00 到 20:59")
         if s["mode"] == "live":
             if cmd != "profile" or any(
                 p[k] != new[k] for k in ("flight", "origin", "start", "scenario", "bag", "online")
@@ -308,9 +341,13 @@ def apply_command(s, cmd, args):
             if not target or s["mode"] != "live":
                 raise ValueError("请在现场引导中确认当前行程包含的任务")
         elif cmd == "gate":
-            if s["gate"] != "G01" or s["plan"]["status"] not in ("ok", "tight"):
+            if s["gate"] != s.get("t2", {}).get("gate", "G01") or s["plan"]["status"] not in (
+                "ok",
+                "tight",
+            ):
                 raise ValueError("当前无法注入换口事件")
-            target = max(s["now"], GATE_CHANGE)
+            change_at = seconds(s["t2"]["departure"]) - 57 * 60 if s.get("t2") else GATE_CHANGE
+            target = max(s["now"], change_at)
         else:
             target = int(args["at"])
         progress(s, target, cmd == "gate")
@@ -330,7 +367,8 @@ def apply_command(s, cmd, args):
             s["closed"].remove(station)
         else:
             s["closed"].append(station)
-        replan(s, FAC[station]["name"] + (" 已停用。" if station in s["closed"] else " 已恢复。"))
+        sites = baiyun.MAP["facilities"] if s.get("t2") else FAC
+        replan(s, sites[station]["name"] + (" 已停用。" if station in s["closed"] else " 已恢复。"))
     else:
         raise ValueError("当前阶段不支持此操作")
     return s
@@ -339,9 +377,9 @@ def apply_command(s, cmd, args):
 def view(s):
     p = s["preview"] or s["profile"]
     t = s["now"]
-    env = environment(p["flight"], p["scenario"], t if s["mode"] == "live" else -1, s["closed"])
+    env = environment_for(s, p, t if s["mode"] == "live" else -1)
     waits = {}
-    for k, f in FAC.items():
+    for k, f in env["facilities"].items():
         if f["has_queue"]:
             try:
                 waits[k] = predict_wait(env, k, t) // 60
@@ -354,4 +392,6 @@ def view(s):
     public["status"] = "boarded" if s["boarded"] else s.get("failure", s["plan"])["status"]
     if s.get("failure"):
         public["plan"] = s["failure"]
-    return dict(**public, flight=FLIGHTS[p["flight"]], waits=waits, date=CAT["date"])
+    return dict(
+        **public, flight=flight_for(s, p), waits=waits, date="" if s.get("t2") else CAT["date"]
+    )

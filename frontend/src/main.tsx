@@ -52,6 +52,7 @@ import {
 import Terminal from "./Map";
 import { Settings } from "./Settings";
 import "./style.css";
+import { Entry, TicketData, displayTicket } from "./Entry";
 
 const usable = (s: State) => !s.alert && ["ok", "tight"].includes(s.plan.status);
 const stopAt = (s: State) => s.plan.steps.at(-1)?.end ?? s.now;
@@ -133,9 +134,9 @@ function Header({
     <>
       <header>
         <div className="wrap">
-          <div className="brand">
+          <a className="brand homeLink" href="/" title="返回航班入口" aria-label="返回航班入口">
             {logo}云途<span>GateMate</span>
-          </div>
+          </a>
           <nav aria-label="出行模式">
             {[Route, Map, Navigation].map((Icon, i) => {
               const id = (["plan", "preview", "live"] as const)[i];
@@ -167,8 +168,13 @@ function Header({
           <div className="controls">
             <span className="sim">
               <i />
-              模拟数据
+              {s.t2 ? "T2 模拟" : "模拟数据"}
             </span>
+            {s.t2 && (
+              <a className="newFlight" href="/">
+                换航班
+              </a>
+            )}
             <button
               className="plain reset"
               aria-label="重置"
@@ -196,7 +202,8 @@ function Header({
             </div>
             <div className="cities">
               <div>
-                YGA<small>云港 · T1</small>
+                {s.t2 ? "CAN" : "YGA"}
+                <small>{s.t2 ? "广州白云 · T2" : "云港 · T1"}</small>
               </div>
               <div className="air">
                 <Plane />
@@ -608,9 +615,14 @@ function Guidance({
                 ))}
                 {other && other.end !== faster.end && (
                   <small>
-                    {faster.security} 口{faster.move > other.move ? "多" : "少"}走{" "}
-                    {minutes(Math.abs(faster.move - other.move))} 分钟，
-                    {faster.wait > other.wait ? "多" : "少"}排{" "}
+                    {faster.security} 口
+                    {faster.move === other.move
+                      ? "步行用时相同"
+                      : (faster.move > other.move ? "多" : "少") +
+                        "走 " +
+                        minutes(Math.abs(faster.move - other.move)) +
+                        " 分钟"}
+                    ，{faster.wait > other.wait ? "多" : "少"}排{" "}
                     {minutes(Math.abs(faster.wait - other.wait))} 分钟，早{" "}
                     {minutes(other.end - faster.end)} 分钟通过
                   </small>
@@ -684,7 +696,7 @@ function Guidance({
                 晚到 20 分钟
               </button>
             )}
-            {s.gate === "G01" && usable(s) && !s.done.includes("scan") && (
+            {s.gate === (s.t2?.gate || "G01") && usable(s) && !s.done.includes("scan") && (
               <button onClick={() => send("gate")}>
                 <ArrowRightLeft />
                 模拟换口
@@ -739,7 +751,9 @@ function Guidance({
   );
 }
 
+const legacy = new URLSearchParams(location.search).get("demo") === "legacy";
 function App() {
+  const ticket = useRef<TicketData>();
   const [s, update] = useState<State>(),
     [g, geometry] = useState<Geometry>();
   const [error, warn] = useState(""),
@@ -759,10 +773,11 @@ function App() {
   const queue = useRef(Promise.resolve());
   const save = (next: State) => {
     state.current = next;
-    update(next);
+    update(ticket.current ? displayTicket(next, ticket.current) : next);
     tick(next.now);
   };
   useEffect(() => {
+    if (!legacy) return;
     const id = localStorage.getItem("rbcc-journey");
     Promise.all([
       request("map"),
@@ -840,6 +855,17 @@ function App() {
       return () => clearTimeout(h);
     }
   }, [error]);
+  if (!legacy && !s)
+    return (
+      <Entry
+        logo={logo}
+        start={(data, journey, map) => {
+          ticket.current = data;
+          geometry(map);
+          save(journey);
+        }}
+      />
+    );
   if (!s || !g)
     return (
       <div className="loading">

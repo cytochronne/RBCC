@@ -34,6 +34,9 @@ import {
 } from "lucide-react";
 import { Geometry, State, Segment, activeAt, clock, minutes } from "./model";
 
+import { Baiyun } from "./Baiyun";
+import { Seeklane } from "./Entry";
+
 declare function architecture(floor: string): string;
 declare global {
   interface Window {
@@ -65,7 +68,11 @@ const icons: Record<string, typeof Info> = {
   stairs: ArrowUpRight,
   escalator: ArrowUpRight,
 };
-const floors: Record<string, string> = { L2: "安检候机层", L1: "出发大厅", B1: "交通连接层" };
+const originalFloors: Record<string, string> = {
+  L2: "安检候机层",
+  L1: "出发大厅",
+  B1: "交通连接层",
+};
 const hideLabels = [
   "Q",
   "IM02",
@@ -80,6 +87,10 @@ const hideLabels = [
   "I2",
   "WC02",
 ];
+function floorLabels(g: Geometry): Record<string, string> {
+  if (g.terminal !== "T2") return originalFloors;
+  return Object.fromEntries(g.floors.map((f) => [f.floor_id, f.name]));
+}
 function at(points: number[][], progress: number) {
   const lengths = points
     .slice(1)
@@ -105,6 +116,7 @@ function FacilitySearch({
   const modal = useRef<HTMLDialogElement>(null);
   const [query, search] = useState("");
   useEffect(() => modal.current?.showModal(), []);
+  const floors = floorLabels(g);
   const results = Object.entries(g.facilities).filter(([id, f]) =>
     (
       id +
@@ -183,6 +195,8 @@ export default function Terminal({
   pause: () => void;
   playing: boolean;
 }) {
+  const floors = floorLabels(g);
+  const [viewer, view] = useState(false);
   const [searching, search] = useState(false);
   const map = useRef<HTMLElement>(null);
   const [manual, level] = useState<string | null>(null);
@@ -195,7 +209,7 @@ export default function Terminal({
   const seg = activeAt(plan, t);
   const node = seg?.src || plan.steps.at(-1)?.dst || "M1";
   const here = g.nodes[node].floor_id;
-  const floor = manual || (s.mode === "plan" ? "L2" : here);
+  const floor = manual || (s.mode === "plan" ? (s.t2 ? "2F" : "L2") : here);
   const factor = g.metres_per_unit;
   const xy = (id: string) => [g.nodes[id].x_m / factor, g.nodes[id].y_m / factor];
   const points = (e: Segment) => {
@@ -225,6 +239,7 @@ export default function Terminal({
   }, [here]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") {
         expand(false);
         pick("");
@@ -234,6 +249,7 @@ export default function Terminal({
     return () => window.removeEventListener("keydown", esc);
   }, []);
   const base = useMemo(() => {
+    if (g.terminal === "T2") return null;
     window.M = g;
     return { __html: architecture(floor) };
   }, [g, floor]);
@@ -241,6 +257,15 @@ export default function Terminal({
     (e) => e.edge_id && g.nodes[e.src].floor_id === floor && g.nodes[e.dst].floor_id === floor,
   );
   const pieces = route.map((e) => points(e));
+  const transfers = s.t2
+    ? plan.events.filter((e) => e.edge_id && g.nodes[e.src].floor_id !== g.nodes[e.dst].floor_id)
+    : [];
+  const nextFloor = transfers.find((e) => g.nodes[e.src].floor_id === floor);
+  function showFloor(f: string) {
+    level(f);
+    reset();
+    pick("");
+  }
   const changeZoom = (delta: number) => {
     const n = Math.min(3, Math.max(1, zoom + delta));
     scale(n);
@@ -270,8 +295,19 @@ export default function Terminal({
       <div className="mapHead">
         <h2>
           <MapPin />
-          T1 航站楼 <span>/</span> {floors[floor]}
+          {s.t2 ? "白云 T2" : "T1 航站楼"} <span>/</span> {floors[floor]}
         </h2>
+        {s.t2 && (
+          <button
+            className="seekButton"
+            onClick={() => {
+              pause();
+              view(true);
+            }}
+          >
+            在线原图
+          </button>
+        )}
         <div className="legend">
           <i />
           {s.plan.status === "late" ? "诊断路线" : "推荐路线"} <b />
@@ -292,6 +328,7 @@ export default function Terminal({
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
+      {viewer && <Seeklane close={() => view(false)} />}
       {searching && (
         <FacilitySearch
           g={g}
@@ -339,7 +376,11 @@ export default function Terminal({
             }
           }}
         >
-          <g dangerouslySetInnerHTML={base} pointerEvents="none" />
+          {base ? (
+            <g dangerouslySetInnerHTML={base} pointerEvents="none" />
+          ) : (
+            <Baiyun floor={floor} />
+          )}
           {!s.alert &&
             pieces.map((p, i) => (
               <g key={i}>
@@ -392,13 +433,27 @@ export default function Terminal({
               const gate = f.type === "gate",
                 sec = f.type === "security";
               const active =
-                id === s.gate || id === picked || plan.steps.some((st) => st.dst === id);
-              const off = s.closed.includes(id) || s.waits[id] === null;
+                id === s.gate ||
+                id === picked ||
+                plan.steps.some((st) => st.dst === id) ||
+                (s.t2 && !s.alert && transfers.some((e) => e.src === id || e.dst === id));
+              const off =
+                s.closed.includes(id) ||
+                s.waits[id] === null ||
+                (s.t2 && f.type === "elevator" && s.closed.includes(id.replace(/[MT]$/, "")));
               const coffee = f.type === "coffee" || f.type === "food";
               const color = off ? "#8a96a7" : active ? "#1858e6" : coffee ? "#ad622f" : "#455e79";
-              const compact = hideLabels.includes(id) && picked !== id;
+              const compact = !s.t2 && hideLabels.includes(id) && picked !== id;
               const label = gate ? id : f.name;
-              const w = sec ? 187 : gate ? 94 : compact ? 36 : Math.max(65, label.length * 19 + 46);
+              const w = sec
+                ? 187
+                : gate
+                  ? s.t2
+                    ? 111
+                    : 94
+                  : compact
+                    ? 36
+                    : Math.max(65, label.length * 19 + 46);
               const bg = off
                 ? "#e0e6ee"
                 : active
@@ -488,16 +543,22 @@ export default function Terminal({
               key={f}
               aria-pressed={floor === f}
               className={floor === f ? "selected" : ""}
-              onClick={() => {
-                level(f);
-                reset();
-                pick("");
-              }}
+              onClick={() => showFloor(f)}
             >
               {f}
             </button>
           ))}
         </div>
+        {nextFloor && !s.alert && !picked && (
+          <button
+            className="transferHint"
+            onClick={() => showFloor(g.nodes[nextFloor.dst].floor_id)}
+          >
+            <ArrowUpDown />
+            {g.nodes[nextFloor.src].name} → {g.nodes[nextFloor.dst].floor_id}
+            <ChevronRight />
+          </button>
+        )}
         <div className="magnify tools">
           <button title="放大" onClick={() => changeZoom(0.5)}>
             <Plus />

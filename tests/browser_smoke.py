@@ -1,14 +1,26 @@
 """Optional end-to-end check against a running local demo with Playwright Chromium."""
 
 import os
+from pathlib import Path
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
 
 
 def run(page):
     errors = []
+    page.set_default_timeout(8000)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto("http://127.0.0.1:8766/")
+    url = "http://127.0.0.1:8766/"
+    external = []
+    page.on(
+        "request",
+        lambda r: (
+            external.append(r.url)
+            if r.url.startswith("http") and not r.url.startswith(url)
+            else None
+        ),
+    )
+    page.goto(url)
 
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()
@@ -16,6 +28,67 @@ def run(page):
     def contains(selector, text):
         expect(page.locator(selector)).to_contain_text(text)
 
+    expect(page.locator("iframe")).to_have_count(0)
+    page.get_by_placeholder("例如 CZ3531").fill("bad")
+    click("下一步")
+    contains('[role="alert"]', "完整航班号")
+    page.get_by_placeholder("例如 CZ3531").fill("mu-4567")
+    click("下一步")
+    contains(".reviewInfo", "模拟值")
+    page.get_by_role("combobox", name="航站楼").select_option("T1")
+    click("确认并规划路线")
+    contains('[role="alert"]', "仅支持 T2")
+    page.get_by_role("combobox", name="航站楼").select_option("T2")
+    page.get_by_label("模拟登机口").select_option("A152")
+    page.get_by_label("目的地三字码").fill("HND")
+    click("确认并规划路线")
+    contains(".flight", "MU4567")
+    contains(".ticket", "A152")
+    contains(".track", "出境检查")
+    page.get_by_role("link", name="换航班").click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.get_by_role("button", name="下一步")).to_be_in_viewport()
+    click("识别机票")
+    sample = Path(__file__).resolve().parents[1] / "demo" / "sample-ticket.png"
+    with page.expect_response("**/api/tickets/recognize", timeout=45000) as response:
+        page.locator("input[type=file]").set_input_files(sample)
+    assert response.value.headers["cache-control"] == "no-store"
+    expect(page.get_by_label("出发日期")).to_have_value("2026-12-17")
+    expect(page.get_by_label("目的地三字码")).to_have_value("SHA")
+    expect(page.get_by_label("起飞时间")).to_have_value("14:00")
+    expect(page.get_by_label("模拟登机口")).to_have_value("B211")
+    expect(page.get_by_role("combobox", name="航站楼")).to_have_value("T2")
+    expect(page.get_by_placeholder("例如 CZ3531")).to_have_value("CZ3531")
+    page.get_by_label("起飞时间").fill("15:25")
+    with page.expect_request("**/api/journeys") as create:
+        click("确认并规划路线")
+    assert create.value.post_data_json == {"gate": "B211", "departure": "15:25"}
+    contains(".ticket", "B211")
+    contains(".ticket", "15:25")
+    assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    click("B1")
+    for level in ["1F", "3F", "2F"]:
+        contains(".transferHint", level)
+        page.locator(".transferHint").click()
+        expect(page.locator(".levels .selected")).to_have_text(level)
+    click("查找设施")
+    page.get_by_label("搜索设施").fill("轮椅")
+    page.locator(".results button").filter(has_text="ASST02").click()
+    contains(".mapHead", "出发大厅")
+    contains(".details", "轮椅服务")
+    click("关闭详情")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    click("模拟换口")
+    contains(".ticket", "B221")
+    contains(".flight", "CZ3531")
+    click("重置")
+    contains(".ticket", "B211")
+    page.reload()
+    expect(page.get_by_placeholder("例如 CZ3531")).to_have_value("")
+    assert not external, external
+    print("T2 entry, OCR, corrections, floor transfers and gate change passed")
+    page.get_by_role("link", name="原版调试").click()
     contains(".summary", "13:28")
     click("L1")
     click("行李托运 B01-B03")

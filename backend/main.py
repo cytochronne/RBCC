@@ -14,11 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT
+from . import baiyun
 from .journey import fresh, apply_command, view
+from .ticket import router as ticket_router
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
 app = FastAPI(title="云途 · 出发助手", version="0.1.0")
+app.include_router(ticket_router)
 
 
 def connect():
@@ -49,9 +52,14 @@ class Command(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class LegacyScenario(BaseModel, extra="forbid"):
+    """The original browser client sends an empty JSON object."""
+
+
 @app.post("/api/journeys")
-def create():
-    s = fresh(uuid.uuid4().hex)
+def create(scenario: baiyun.Scenario | LegacyScenario | None = None):
+    demo = scenario.model_dump() if isinstance(scenario, baiyun.Scenario) else None
+    s = fresh(uuid.uuid4().hex, scenario=demo)
     with closing(connect()) as db, db:
         db.execute("INSERT INTO journeys VALUES(?,?,?)", (s["id"], 0, json.dumps(s)))
         log(db, s, "create")
@@ -117,8 +125,8 @@ def execute(jid: str, command: Command):
 
 
 @app.get("/api/map")
-def geometry():
-    return AIRPORT
+def geometry(terminal: str = "T1"):
+    return baiyun.MAP if terminal == "T2" else AIRPORT
 
 
 @app.get("/base-map.js")
