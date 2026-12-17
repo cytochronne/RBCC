@@ -22,8 +22,8 @@ def verify_deepseek():
     settings = deepseek.config()
     if not settings or settings[0] != deepseek.ENDPOINT:
         raise SystemExit(
-            "DeepSeek is unavailable. Use the Windows account that saved the key, "
-            "check offline settings or run .venv\\Scripts\\python.exe -m backend.deepseek."
+            "DeepSeek is unavailable. Set DEEPSEEK_API_KEY in the project .env, "
+            "check offline settings and restart the server."
         )
     print(f"Checking DeepSeek ({settings[1]}) with a synthetic request...", flush=True)
     probe = Tools(fresh("startup", revision=1))

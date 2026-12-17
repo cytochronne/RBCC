@@ -1,3 +1,4 @@
+import { RoutePlanner } from "./navigation/RoutePlanner";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -71,6 +72,7 @@ import {
   Pace,
 } from "./LiveActions";
 import "./live-actions.css";
+import "./navigation/navigation.css";
 
 const usable = (s: State) =>
   !s.alert && ["ok", "tight"].includes(s.plan.status);
@@ -185,6 +187,7 @@ function TripOverview({
   expanded: boolean;
   toggle: () => void;
 }) {
+  const [planning, showPlanner] = useState(false);
   const p = s.preview || s.profile,
     f = s.flight;
   const deadline =
@@ -277,6 +280,18 @@ function TripOverview({
           </div>
         </div>
         <div className="flight-buttons">
+          {s.mode === "plan" && (
+            <button
+              className="home-route"
+              aria-label="From home"
+              title="From home"
+              onClick={() => showPlanner(true)}
+            >
+              <Route />
+              <span>From home</span>
+            </button>
+          )}
+          {planning && <RoutePlanner close={() => showPlanner(false)} />}
           <button
             onClick={edit}
             disabled={s.boarded || !!s.proposal || !!s.missed}

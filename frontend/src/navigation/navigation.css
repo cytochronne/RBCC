@@ -1,0 +1,252 @@
+.map-dimensions,
+.planner-modes,
+.planner-tabs {
+  display: flex;
+  background: #eeede8;
+  padding: 3px;
+  border-radius: 10px;
+  flex: none;
+  gap: 2px;
+}
+.map-dimensions button,
+.planner-modes button,
+.planner-tabs button {
+  background: transparent;
+  border: 0;
+  padding: 5px 10px;
+  font-size: 13px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+:is(.map-dimensions, .planner-modes, .planner-tabs)
+  button[aria-pressed="true"] {
+  background: #232a34;
+  color: #fff;
+}
+.scene-host,
+.scene-labels,
+.scene-status {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.scene-host canvas {
+  display: block;
+  touch-action: none;
+}
+.scene-labels {
+  pointer-events: none;
+}
+.scene-labels .scene-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  background: #fffffff2;
+  color: #334a5d;
+  font-size: 11px;
+  white-space: nowrap;
+  line-height: 16px;
+  font-weight: 650;
+  box-shadow: 0 2px 6px #172c4224;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid #fff;
+}
+.scene-labels button.scene-pin {
+  pointer-events: auto;
+}
+.scene-labels .route-pin {
+  background: #144f9e;
+  color: white;
+}
+.scene-status,
+.planner-intro {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-direction: column;
+  text-align: center;
+  padding: 28px;
+  color: #53657a;
+}
+dialog.from-home-dialog {
+  width: min(1010px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0;
+  border-radius: 18px;
+  box-shadow: 0 22px 80px #20263240;
+}
+.from-home-dialog::backdrop {
+  background: #141b2959;
+}
+.planner-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.planner-content {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  min-height: 440px;
+}
+.planner-content form {
+  padding: 20px;
+}
+.planner-content fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.planner-content label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.planner-content :is(input:not([type="checkbox"]), select) {
+  font-size: 15px;
+  font-weight: 450;
+  background: white;
+  width: 100%;
+  min-width: 0;
+  border-radius: 9px;
+  padding: 10px;
+  border: 1px solid var(--border);
+}
+.planner-content .planner-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-weight: 500;
+}
+.planner-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+}
+.planner-modes button {
+  flex: 1;
+  padding: 9px 6px;
+}
+.planner-content form p {
+  font-size: 13px;
+  color: #984622;
+  margin-top: 12px;
+}
+.planner-preview {
+  background: #ebe9e3;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+.planner-intro {
+  max-width: 415px;
+  margin: auto;
+}
+.planner-intro h3 {
+  font-size: 22px;
+  color: #232a34;
+}
+.planner-tabs {
+  padding: 10px;
+  overflow: auto;
+  border-radius: 0;
+}
+.planner-model {
+  position: relative;
+  flex: 1;
+  min-height: 310px;
+  display: flex;
+  justify-content: center;
+}
+.outdoor-path {
+  max-width: 100%;
+  width: 100%;
+  background: #edf1f2;
+}
+.planner-summary {
+  padding: 12px 18px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.planner-summary small {
+  margin-top: 4px;
+  font-weight: 400;
+}
+@media (max-width: 1150px) {
+  .map-dimensions {
+    margin-left: auto;
+  }
+  .primary-map .mapHead .map-dimensions ~ button {
+    margin-left: 0;
+  }
+  .home-route span {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .planner-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .planner-intro {
+    padding: 18px;
+  }
+  .planner-intro > svg {
+    display: none;
+  }
+  .planner-content form {
+    padding: 14px;
+  }
+  .planner-content fieldset {
+    gap: 10px;
+  }
+  .planner-model {
+    min-height: 260px;
+  }
+  .primary-map .mapHead h2 {
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .map-dimensions button {
+    padding: 5px 7px;
+  }
+  .primary-map .mapHead {
+    gap: 4px;
+  }
+}
+@media (max-width: 390px) {
+  .flight-symbol {
+    display: none;
+  }
+  .flight-buttons button {
+    gap: 4px;
+    padding: 6px;
+  }
+  .flight-buttons {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 520px) {
+  .planner-content form .primary {
+    width: 100%;
+  }
+  .flight-buttons .home-route {
+    min-width: 34px;
+  }
+  .scene-labels .scene-pin {
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+}

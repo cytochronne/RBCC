@@ -58,6 +58,7 @@ lucide-react/dist/esm/icons/arrow-up-down.js:
 lucide-react/dist/esm/icons/arrow-up-right.js:
 lucide-react/dist/esm/icons/arrow-up.js:
 lucide-react/dist/esm/icons/bell-ring.js:
+lucide-react/dist/esm/icons/box.js:
 lucide-react/dist/esm/icons/briefcase.js:
 lucide-react/dist/esm/icons/car.js:
 lucide-react/dist/esm/icons/check.js:

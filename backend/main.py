@@ -19,6 +19,7 @@ from .airport import ROOT, AIRPORT, LIFT_ID
 from . import accounts, rehearsal
 from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
+from .navigation import api as navigation
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
@@ -41,6 +42,7 @@ def connect():
 
 
 app.include_router(accounts.routes(connect))
+app.include_router(navigation.routes(connect))
 
 
 @app.exception_handler(RequestValidationError)

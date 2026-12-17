@@ -147,7 +147,19 @@ export interface State {
   done: string[];
 }
 export interface Geometry {
-  floors: { floor_id: string; name: string }[];
+  floors: {
+    floor_id: string;
+    name: string;
+    width_m: number;
+    height_m: number;
+  }[];
+  rooms: {
+    facility_id: string;
+    floor_id: string;
+    center_m: number[];
+    size_m: number[];
+  }[];
+  walls: { floor_id: string; points_m: number[][] }[];
   nodes: Record<
     string,
     { floor_id: string; x_m: number; y_m: number; name: string }
