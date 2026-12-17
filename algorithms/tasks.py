@@ -28,7 +28,10 @@ def tasks(j, env):
         if stage == "checkin" and not p["online"]:
             required("checkin", [f["checkin_station"]], "checkin")
         elif stage == "bag_drop" and p["bag"]:
-            required("bag", [f["bag_station"]], "bag")
+            if p.get("counter_bag") and "checkin" in result:
+                result["checkin"]["includes_bag"] = True
+            else:
+                required("bag", [f["bag_station"]], "bag")
         elif stage == "security" and f["requires_security"]:
             required("security", controls["security"])
         elif stage == "immigration" and f["requires_border"]:
@@ -47,16 +50,20 @@ def tasks(j, env):
         ]
         result[key] = dict(task=key, targets=targets, requires=set(), deadline=None, activity=a)
         result["scan"]["requires"].add(key)
+
+    def anchor(other):
+        if other == "bag" and result.get("checkin", {}).get("includes_bag"):
+            return "checkin"
+        if other not in result:
+            raise ValueError(f"This flight does not include {other}.")
+        return other
+
     for a in p["activities"]:
         key = a["id"]
         for other in a["after"]:
-            if other not in result:
-                raise ValueError(f"This flight does not include {other}.")
-            result[key]["requires"].add(other)
+            result[key]["requires"].add(anchor(other))
         for other in a["before"]:
-            if other not in result:
-                raise ValueError(f"This flight does not include {other}.")
-            result[other]["requires"].add(key)
+            result[anchor(other)]["requires"].add(key)
     # A cycle is a contradictory request, even if some of its visits are optional.
     pending = set(result)
     while pending:

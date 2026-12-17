@@ -2,7 +2,12 @@
 
 
 def completed(steps):
-    return [k for step in steps for k in (step["activity_ids"] or [step["task"]])]
+    done = []
+    for step in steps:
+        done.extend(step["activity_ids"] or [step["task"]])
+        if step.get("includes_bag"):
+            done.append("bag")
+    return done
 
 
 def checkpoint(plan, now, remaining_s=None):

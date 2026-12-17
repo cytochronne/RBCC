@@ -31,6 +31,7 @@ export interface Profile {
   step_free: boolean;
   online: boolean;
   bag: boolean;
+  counter_bag: boolean;
   activities: Activity[];
   speed: number;
   prefer: string;
@@ -38,6 +39,7 @@ export interface Profile {
   strict_buffer: boolean;
 }
 export interface Step {
+  includes_bag?: boolean;
   task: string;
   label: string;
   dst: string;
@@ -128,11 +130,23 @@ export interface State {
   boarded: boolean;
   live_nodes?: string[];
   urgency?: string;
+  after_counter?: boolean;
+  timing?: {
+    task: string;
+    label: string;
+    cutoff: number;
+    margin: number;
+    level: "ok" | "tight" | "late";
+  };
+  missed?: { task: string; label: string; at: number; node: string };
   done: string[];
 }
 export interface Geometry {
   floors: { floor_id: string; name: string }[];
-  nodes: Record<string, { floor_id: string; x_m: number; y_m: number; name: string }>;
+  nodes: Record<
+    string,
+    { floor_id: string; x_m: number; y_m: number; name: string }
+  >;
   facilities: Record<
     string,
     {
@@ -159,7 +173,11 @@ export interface Geometry {
 }
 export type Send = (action: string, args?: object) => Promise<void>;
 export const clock = (n: number, full = false) =>
-  [Math.floor(n / 3600), Math.floor(n / 60) % 60, ...(full ? [Math.floor(n) % 60] : [])]
+  [
+    Math.floor(n / 3600),
+    Math.floor(n / 60) % 60,
+    ...(full ? [Math.floor(n) % 60] : []),
+  ]
     .map((i) => String(i).padStart(2, "0"))
     .join(":");
 export const minutes = (n: number) => Number((n / 60).toFixed(1));
@@ -189,6 +207,25 @@ export async function request(path: string, body?: object) {
         }
       : {},
   );
+  if (res.status === 401 && !path.startsWith("auth/"))
+    window.dispatchEvent(new Event("session-expired"));
   if (!res.ok) throw new Error((await res.json()).detail || "Request failed");
+  if (path.startsWith("auth/"))
+    window.dispatchEvent(new Event("passenger-changed"));
   return res.json();
 }
+
+export function seconds(value: string) {
+  const [hours, minutes, secs = 0] = value.split(":").map(Number);
+  return 3600 * hours + 60 * minutes + secs;
+}
+export const stopAt = (s: State) =>
+  s.missed ? seconds(s.catalog.end) : (s.plan.steps.at(-1)?.end ?? s.now);
+export const canRun = (s: State) =>
+  !s.alert &&
+  !s.boarded &&
+  !s.live_candidate &&
+  !s.proposal &&
+  (["ok", "tight"].includes(s.plan.status) ||
+    (s.mode === "live" && s.plan.status === "late"));
+export const speeds = [1, 5, 15, 30, 60, 180, 300, 600];

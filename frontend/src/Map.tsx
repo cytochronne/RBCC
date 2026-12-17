@@ -1,3 +1,5 @@
+import { ClockBar } from "./LiveClock";
+import { canRun, stopAt } from "./model";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   MessageCircle,
@@ -99,7 +101,13 @@ export default function Terminal({
   hold,
   ask,
   chatOpen,
+  speed,
+  rate,
+  editTime,
 }: {
+  speed: number;
+  rate: (value: number) => void;
+  editTime: () => void;
   s: State;
   g: Geometry;
   t: number;
@@ -121,12 +129,15 @@ export default function Terminal({
   const [target, aim] = useState<string>();
   const pointer = useRef<{ id: number; x: number; y: number }>();
   const plan = s.plan;
-  const seg = activeAt(plan, t);
+  const seg = s.missed ? undefined : activeAt(plan, t);
   const floors = Object.fromEntries(
     [...g.floors].reverse().map((f) => [f.floor_id, f.name]),
   );
   const node =
-    seg?.src || plan.steps.at(-1)?.dst || (s.preview || s.profile).origin;
+    s.missed?.node ||
+    seg?.src ||
+    plan.steps.at(-1)?.dst ||
+    (s.preview || s.profile).origin;
   const here = g.nodes[node].floor_id;
   const floor = manual || (s.mode === "plan" ? g.nodes[s.gate].floor_id : here);
   const factor = g.metres_per_unit;
@@ -237,6 +248,7 @@ export default function Terminal({
   }, [g, floor]);
   const route = plan.events.filter(
     (e) =>
+      !s.missed &&
       e.edge_id &&
       (!live || e.end > t) &&
       g.nodes[e.src].floor_id === floor &&
@@ -271,7 +283,12 @@ export default function Terminal({
         </h2>
         <div className="legend">
           <i />
-          {s.plan.status === "late" ? "Late route" : "Your route"} <b />
+          {s.missed
+            ? "Route ended"
+            : s.plan.status === "late"
+              ? "At risk"
+              : "Your route"}{" "}
+          <b />
           Facilities
         </div>
         <button
@@ -284,6 +301,7 @@ export default function Terminal({
       </div>
       {!overview && (
         <div className={"simulation-bar " + (live ? "live" : "preview")}>
+          {live && <ClockBar {...{ s, t, speed, rate }} edit={editTime} />}
           <span className="mode-name">{live ? "Live" : "Preview"}</span>
           <span className="motion-hint" aria-live="polite">
             {target
@@ -310,8 +328,8 @@ export default function Terminal({
                 !!s.proposal ||
                 !!s.live_candidate ||
                 !!s.alert ||
-                !["ok", "tight"].includes(plan.status) ||
-                t >= (plan.steps.at(-1)?.end ?? t)
+                !canRun(s) ||
+                t >= stopAt(s)
               }
               onClick={() => play(!playing)}
             >
@@ -423,9 +441,9 @@ export default function Terminal({
               const gate = f.type === "gate",
                 sec = f.type === "security";
               const active =
-                id === s.gate ||
                 id === picked ||
-                plan.steps.some((st) => st.dst === id);
+                (!s.missed &&
+                  (id === s.gate || plan.steps.some((st) => st.dst === id)));
               const off = s.unavailable.includes(id) || s.waits[id] === null;
               const coffee = f.type === "coffee" || f.type === "food";
               const color = off
@@ -528,7 +546,8 @@ export default function Terminal({
                 "translate(" +
                 position[0] +
                 " " +
-                (position[1] - (seg?.kind === "move" || target ? 0 : 39)) +
+                (position[1] -
+                  (seg?.kind === "move" || target || s.missed ? 0 : 39)) +
                 ")"
               }
               pointerEvents={draggable ? "all" : "none"}
@@ -554,8 +573,8 @@ export default function Terminal({
             >
               {live ? (
                 <>
-                  <circle r="45" fill="transparent" />
-                  <circle r="32" fill="#dc3e38" opacity=".16" />
+                  <circle r="54" fill="transparent" />
+                  <circle r="36" fill="#dc3e38" opacity=".16" />
                   <circle
                     r="17"
                     stroke="white"

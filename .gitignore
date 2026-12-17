@@ -29,3 +29,4 @@ AeroSim-*.json
 
 # Local demo sessions and browser checks
 /.rbcc/
+*.sqlite.keys/

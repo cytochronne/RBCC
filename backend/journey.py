@@ -23,7 +23,7 @@ from .airport import (
 from .simulation import boundary, observation, note, publications
 from .profile import Profile, edit_profile
 from .protocol import visible_messages
-from . import deepseek, movement
+from . import deepseek, movement, live
 
 
 def starting_gate(profile):
@@ -74,9 +74,10 @@ def calculate(s, p, *, at=None, lock=False, remaining=None, position=None):
     )
 
 
-def fresh(jid, revision=0, *, access=None):
-    p = Profile().model_dump()
+def fresh(jid, revision=0, *, access=None, defaults=None):
+    p = Profile(**(defaults or {})).model_dump()
     s = dict(
+        _defaults=defaults or {},
         _access=os.getenv("RBCC_WHEELCHAIR") == "1" if access is None else access,
         id=jid,
         revision=revision,
@@ -141,7 +142,8 @@ def plan_status(plan):
     if plan["status"] == "late":
         key = plan["first_late"]
         name = {"bag": "Bag drop", "checkin": "Check-in", "scan": "Gate scan"}[key]
-        step = next(x for x in plan["steps"] if x["task"] == key)
+        step = next(x for x in plan["steps"]
+                    if x["task"] == key or (key == "bag" and x.get("includes_bag")))
         return (
             f"{name} would finish at {plan['times'][key]}, {round(-plan['margins_s'][key]/60,2):g} min late. "
             f"Arrival at {hhmm(step['arrival'])}, {step['wait']/60:g} min in line and {step['service']/60:g} min for service. "
@@ -178,7 +180,6 @@ def replan(s, reason, remaining=None, *, edited=False):
     new = calculate(s, s["profile"], at=now, remaining=remaining)
     s["proposal"] = None
     s.pop("urgency", None)
-    s.pop("_warned", None)
     s.pop("live_trial", None)
     if new["status"] in ("blocked", "needs_info"):
         s["alert"] = reason + plan_status(new)
@@ -202,34 +203,42 @@ def replan(s, reason, remaining=None, *, edited=False):
 
 def move_traveler(s, target):
     p = s["profile"]
+    if s.get("missed"):
+        options = movement.paths(s, routing_profile(s, p))
+        if target not in options:
+            raise ValueError("Choose a reachable point on your current floor.")
+        s["now"] += options[target][0]
+        s["missed"]["node"] = target
+        return
     position = movement.relocate(s, routing_profile(s, p), target)
     plan = calculate(s, p, at=position["at_s"], position=position)
     if plan["status"] in ("blocked", "needs_info"):
         raise ValueError("No route from this point to your next stop.")
     s.update(now=position["at_s"], done=position["done"], plan=plan)
-    # Ordinary location changes are silent. Only warn on transition into time risk.
-    margins = {k: v for k, v in plan["margins_s"].items() if k not in s["done"]}
-    urgent = min(margins, key=margins.get, default=None)
-    if urgent is not None and margins[urgent] < max(300, p["buffer"] * 60):
-        label = {"checkin": "Check-in", "bag": "Bag drop", "scan": "Gate scan"}[urgent]
-        s["urgency"] = (
-            f"{label} is at risk. " +
-            (f"Estimated delay of {(-margins[urgent] + 59) // 60} min."
-             if margins[urgent] < 0 else f"Only {margins[urgent] // 60} min to spare.")
-        )
-        if s.get("_warned") != urgent:
-            note(s, s["urgency"])
-            s["_warned"] = urgent
-    else:
-        s.pop("_warned", None)
-        s.pop("urgency", None)
+    live.refresh(s, target)
 
 
-def start_live(s):
+def start_live(s, start=None, after_counter=False):
     restore(s)
-    if s["plan"]["status"] not in ("ok", "tight"):
-        raise ValueError("Choose a feasible plan first.")
+    if start is not None:
+        install(s, edit_profile(s["profile"], {"start": start}))
     s["mode"] = "live"
+    if after_counter:
+        # Explicit simulation starting point, never inferred from being late.
+        p, at = s["profile"], s["now"]
+        if after_counter is not True or p["online"] or (p["bag"] and not p["counter_bag"]):
+            raise ValueError("Choose staffed check-in with standard bags for this scenario.")
+        desk = FLIGHTS[p["flight"]]["checkin_station"]
+        history = [dict(task="checkin", label="Check-in accepted (demo)", dst=desk,
+                        start=at, arrival=at, end=at, wait=0, move=0, service=0, stay=0,
+                        deadline=None, activity_ids=[], sample=None, includes_bag=p["bag"])]
+        s["done"] = completed(history)
+        s["after_counter"] = True
+        position = dict(pos=desk, at_s=at, history=history, done=s["done"],
+                        prefix=[], active=None, partial=None)
+        s["plan"] = calculate(s, p, at=at, position=position)
+    if s["plan"]["status"] not in ("ok", "tight", "late"):
+        raise ValueError("Choose a start time and route within operating hours.")
     updates = [
         e
         for _, e in publications(s["profile"], -1, s["now"])
@@ -244,7 +253,14 @@ def start_live(s):
 
 def progress(s, target, inject=None):
     plan = s["plan"]
-    if plan["status"] not in ("ok", "tight"):
+    if s.get("missed"):
+        if target < s["now"] or target > seconds(CAT["end"]) or inject:
+            raise ValueError("Choose a later time within the simulation day.")
+        s["now"] = target
+        return
+    if plan["status"] not in ("ok", "tight") and not (
+        s["mode"] == "live" and plan["status"] == "late"
+    ):
         raise ValueError("Adjust your plan before continuing.")
     if not plan["steps"]:
         raise ValueError("No active route.")
@@ -261,6 +277,9 @@ def progress(s, target, inject=None):
         raise ValueError("Accept the change or keep your original plan.")
     if s["boarded"]:
         return
+    deadline = live.first_miss(s)
+    if deadline:
+        target = max(s["now"], min(target, deadline[0]))
     target, kind, message = boundary(s, target, inject)
     s["now"] = target
     if kind == "gate":
@@ -281,9 +300,6 @@ def progress(s, target, inject=None):
             note(s, f"It’s {hhmm(target)}. Leave {message['label']} now and head to {message['next']}.")
     plan = s["plan"]
     s["done"] = completed([step for step in plan["steps"] if step["end"] <= target])
-    if s.get("_warned") in s["done"]:
-        s.pop("urgency", None)
-        s.pop("_warned", None)
     if "board" in s["done"]:
         s["boarded"] = True
         note(s, "Boarding complete. Have a great flight!")
@@ -293,15 +309,18 @@ def apply_command(s, cmd, args):
     # Only the outer command advances the persistent revision.
     s["revision"] += 1
     if cmd == "reset":
-        return fresh(s["id"], s["revision"], access=s.get("_access"))
+        return fresh(s["id"], s["revision"], access=s.get("_access"), defaults=s.get("_defaults"))
     if cmd == "chat":
         from .agent import chat
 
-        return chat(s, args["text"])
-    return execute(s, cmd, args)
+        result = chat(s, args["text"])
+    else:
+        result = execute(s, cmd, args)
+    live.refresh(result)
+    return result
 
 
-FIXED_LIVE = ("flight", "origin", "start", "scenario", "bag", "online")
+FIXED_LIVE = ("flight", "origin", "start", "scenario", "bag", "online", "counter_bag")
 
 
 def planning_base(s):
@@ -312,6 +331,8 @@ def planning_base(s):
 
 
 def trial(s, changes, base=None):
+    if s.get("missed"):
+        raise ValueError("The deadline has passed. Contact the airline for rebooking.")
     profile = edit_profile(base or planning_base(s), changes)
     live = s["mode"] == "live"
     if live and any(profile[k] != s["profile"][k] for k in FIXED_LIVE):
@@ -359,6 +380,27 @@ def confirm_progress(s, task, at):
 
 def execute(s, cmd, args):
     p = s["profile"]
+    if cmd == "restart_live" and s["mode"] == "live":
+        new = fresh(s["id"], s["revision"], access=s.get("_access"), defaults=s.get("_defaults"))
+        new["profile"] = p
+        start_live(new, args["start"], args.get("after_counter", False))
+        return new
+    if cmd == "jump" and s["mode"] == "live":
+        target = seconds(edit_profile(p, {"start": args["time"]})["start"])
+        if target <= s["now"]:
+            raise ValueError("Choose a future time or restart Live.")
+        while s["now"] < target and not (s["boarded"] or s.get("alert") or s["proposal"]):
+            before = s["now"]
+            progress(s, target)
+            live.refresh(s)
+            if s["now"] == before and not s.get("missed"):
+                break
+        return s
+    if s.get("missed") and cmd not in ("move", "advance", "next_action"):
+        raise ValueError("The deadline has passed. Restart Live to try a different time.")
+    if s.get("missed") and cmd == "next_action":
+        note(s, s["urgency"])
+        return s
     if s["boarded"] and cmd != "next_action":
         raise ValueError("You have boarded. Reset to start a new trip.")
     if cmd == "decline" and s.get("live_trial"):
@@ -443,7 +485,7 @@ def execute(s, cmd, args):
         if s["mode"] == "live":
             raise ValueError("Reset to start a new demo.")
         if cmd == "live":
-            start_live(s)
+            start_live(s, args.get("start"), args.get("after_counter", False))
             return s
         if s["plan"]["status"] not in ("ok", "tight"):
             raise ValueError("Choose a feasible plan first.")
@@ -512,6 +554,7 @@ def view(s):
     }
     if s["mode"] == "live":
         public["live_nodes"] = list(movement.paths(s, routing_profile(s, p)))
+        public["timing"] = live.timing(s)
     public["messages"] = visible_messages(s["messages"])
     if s.get("live_trial"):
         public["live_candidate"] = s["live_trial"]["plan"]
@@ -520,12 +563,14 @@ def view(s):
         for k, f in env["facilities"].items()
         if not f["opens"] <= t < f["closes"] or closed(env, k, t)
     ]
-    public["active"] = observation(s["plan"], t)
+    public["active"] = None if s.get("missed") else observation(s["plan"], t)
     settings = deepseek.config()
     public["provider"] = (
         ("DeepSeek" if settings[0] == deepseek.ENDPOINT else "LLM") if settings else None
     )
     public["status"] = "boarded" if s["boarded"] else s.get("failure", s["plan"])["status"]
+    if s.get("missed"):
+        public["status"] = "missed"
     if s.get("failure"):
         public["plan"] = s["failure"]
     return dict(

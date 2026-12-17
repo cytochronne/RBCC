@@ -59,10 +59,14 @@ import Terminal, { facilityIcons } from "./Map";
 import { AssistantReply } from "./AssistantReply";
 import { Settings } from "./Settings";
 import "./style.css";
+import { ProfileDialog, SessionGate, SessionProps } from "./Passenger";
+import { CircleUserRound } from "lucide-react";
+import { TimeDialog } from "./LiveClock";
+import { canRun, stopAt, speeds } from "./model";
 
 const usable = (s: State) =>
   !s.alert && ["ok", "tight"].includes(s.plan.status);
-const stopAt = (s: State) => s.plan.steps.at(-1)?.end ?? s.now;
+
 const icons: Record<string, typeof Plane> = {
   bag: Luggage,
   security: ShieldCheck,
@@ -78,6 +82,7 @@ const logo = (
 );
 
 function Header({
+  showProfile,
   s,
   send,
   assistantOpen,
@@ -86,6 +91,7 @@ function Header({
   showTools,
   toolsOpen,
 }: {
+  showProfile: () => void;
   s: State;
   send: Send;
   assistantOpen: boolean;
@@ -132,6 +138,14 @@ function Header({
             <span>Assistant</span>
           </button>
           <button
+            className="utility-button profile-button"
+            aria-label="Passenger profile"
+            title="Passenger profile"
+            onClick={showProfile}
+          >
+            <CircleUserRound />
+          </button>
+          <button
             className={"utility-button " + (toolsOpen ? "active" : "")}
             aria-label="Simulation tools"
             aria-expanded={toolsOpen}
@@ -165,7 +179,11 @@ function TripOverview({
 }) {
   const p = s.preview || s.profile,
     f = s.flight;
-  const deadline = s.plan.first_late || "scan",
+  const deadline =
+      s.missed?.task ||
+      (s.urgency && s.timing?.task) ||
+      s.plan.first_late ||
+      "scan",
     margin = s.plan.margins_s?.[deadline];
   const deadlineName =
     deadline === "bag"
@@ -177,15 +195,19 @@ function TripOverview({
   const step = s.plan.steps.find(
     (e) => !s.done.includes(e.task) && (s.mode === "plan" || e.end > t),
   );
-  const title = s.plan.reason_codes.includes("NO_ROUTE")
-    ? "No route available"
-    : s.boarded
-      ? "You're on board"
-      : !okay
-        ? "Check your timing"
-        : s.plan.status === "tight"
-          ? "Tight timing"
-          : "On time";
+  const title = s.missed
+    ? "Deadline passed"
+    : s.urgency
+      ? "Time is tight"
+      : s.plan.reason_codes.includes("NO_ROUTE")
+        ? "No route available"
+        : s.boarded
+          ? "You're on board"
+          : !okay
+            ? "Check your timing"
+            : s.plan.status === "tight"
+              ? "Tight timing"
+              : "On time";
   return (
     <section
       className="section ticket flight-strip"
@@ -221,9 +243,19 @@ function TripOverview({
             <b>{s.gate}</b>
           </div>
           <div className="stat buffer">
-            <small>{deadlineName} buffer</small>
-            <b className={okay && s.plan.status === "ok" ? "green" : "orange"}>
-              {margin == null || s.alert ? (
+            <small>
+              {deadlineName} {s.missed ? "status" : "buffer"}
+            </small>
+            <b
+              className={
+                okay && !s.urgency && s.plan.status === "ok"
+                  ? "green"
+                  : "orange"
+              }
+            >
+              {s.missed ? (
+                "Closed"
+              ) : margin == null || s.alert ? (
                 "—"
               ) : (
                 <>
@@ -235,7 +267,10 @@ function TripOverview({
           </div>
         </div>
         <div className="flight-buttons">
-          <button onClick={edit} disabled={s.boarded || !!s.proposal}>
+          <button
+            onClick={edit}
+            disabled={s.boarded || !!s.proposal || !!s.missed}
+          >
             <SlidersHorizontal /> Edit trip
           </button>
           <button
@@ -267,11 +302,15 @@ function TripOverview({
           </div>
           <div>
             <small>Estimated gate scan</small>
-            <strong>{s.plan.times.scan || "—"}</strong>
+            <strong>{s.missed ? "—" : s.plan.times.scan || "—"}</strong>
           </div>
           <div>
             <small>Airport entry</small>
-            <strong>{g.facilities[p.origin]?.name || p.origin}</strong>
+            <strong>
+              {s.after_counter
+                ? "Check-in desk"
+                : g.facilities[p.origin]?.name || p.origin}
+            </strong>
           </div>
           <div>
             <small>Arrival at airport</small>
@@ -282,7 +321,7 @@ function TripOverview({
       <div className="flight-status">
         <span
           className={
-            !okay || s.plan.status === "tight"
+            !okay || !!s.urgency || s.plan.status === "tight"
               ? "status-label attention"
               : "status-label"
           }
@@ -290,21 +329,24 @@ function TripOverview({
           {okay ? <CheckCircle2 /> : <AlertTriangle />}
           {title}
         </span>
-        {okay && !s.boarded && step && (
-          <button
-            className="next-step-link"
-            onClick={() => locate(step.dst)}
-            aria-label="View route on map"
-          >
-            <small>{s.mode === "plan" ? "First step" : "Next step"}</small>
-            <strong>{step.label}</strong>
-            <span>
-              {g.nodes[step.dst]?.floor_id} · {clock(step.arrival)}
-            </span>
-            <ChevronRight />
-          </button>
-        )}
-        {!okay && (
+        {(okay || (s.mode === "live" && canRun(s))) &&
+          !s.missed &&
+          !s.boarded &&
+          step && (
+            <button
+              className="next-step-link"
+              onClick={() => locate(step.dst)}
+              aria-label="View route on map"
+            >
+              <small>{s.mode === "plan" ? "First step" : "Next step"}</small>
+              <strong>{step.label}</strong>
+              <span>
+                {g.nodes[step.dst]?.floor_id} · {clock(step.arrival)}
+              </span>
+              <ChevronRight />
+            </button>
+          )}
+        {!okay && !(s.mode === "live" && s.plan.status === "late") && (
           <span className="route-warning-text">
             {s.alert || "Review your journey settings."}
           </span>
@@ -376,21 +418,24 @@ function Timeline({
   const steps = plan.steps,
     first = steps[0]?.start ?? t,
     end = stopAt(s);
-  const at = activeAt(plan, t),
+  const at = s.missed ? undefined : activeAt(plan, t),
     planMode = s.mode === "plan";
   const [drag, seek] = useState<number>();
-  const current = steps.find((x) => x.end > t);
+  const current = s.missed ? undefined : steps.find((x) => x.end > t);
   const list = [
-    {
-      task: "origin",
-      label: g.facilities[p.origin].name,
-      end: first,
-      dst: p.origin,
-    },
+    ...(s.after_counter
+      ? []
+      : [
+          {
+            task: "origin",
+            label: g.facilities[p.origin].name,
+            end: first,
+            dst: p.origin,
+          },
+        ]),
     ...steps,
   ];
-  const disabled =
-    !!s.proposal || !!s.live_candidate || !usable(s) || s.boarded;
+  const disabled = !canRun(s);
   return (
     <section className="section timeline">
       <div className="row">
@@ -417,7 +462,7 @@ function Timeline({
               icons[e.task] ||
               facilityIcons[g.facilities[e.dst]?.type] ||
               PersonStanding;
-            const done = !planMode && e.end <= t;
+            const done = !planMode && e.end <= (s.missed?.at ?? t);
             return (
               <div
                 key={e.task}
@@ -426,10 +471,16 @@ function Timeline({
                     ? "past "
                     : current?.task === e.task && !planMode
                       ? "current "
-                      : "") + (plan.first_late === e.task ? "miss" : "")
+                      : "") +
+                  (plan.first_late === e.task ||
+                  (plan.first_late === "bag" &&
+                    "includes_bag" in e &&
+                    e.includes_bag)
+                    ? "miss"
+                    : "")
                 }
               >
-                <b>{clock(e.end)}</b>
+                <b>{s.missed && !done ? "—" : clock(e.end)}</b>
                 <button
                   className="track-stop"
                   aria-label={"Locate " + e.label}
@@ -482,20 +533,22 @@ function Timeline({
                 ? "Route blocked"
                 : s.proposal
                   ? "Review changes"
-                  : !usable(s)
-                    ? "Timing only"
-                    : t >= end
-                      ? s.boarded
-                        ? "On board"
-                        : "Preview complete"
-                      : at
-                        ? stageName[at.kind] +
-                          " · " +
-                          at.label +
-                          (at.kind === "queue"
-                            ? " · " + minutes(at.end - t) + " min left"
-                            : "")
-                        : ""}
+                  : s.missed
+                    ? "Contact airline"
+                    : !canRun(s) && !s.boarded
+                      ? "Timing only"
+                      : t >= end
+                        ? s.boarded
+                          ? "On board"
+                          : "Preview complete"
+                        : at
+                          ? stageName[at.kind] +
+                            " · " +
+                            at.label +
+                            (at.kind === "queue"
+                              ? " · " + minutes(at.end - t) + " min left"
+                              : "")
+                          : ""}
             </span>
             {s.mode === "preview" ? (
               <input
@@ -526,14 +579,14 @@ function Timeline({
               aria-label="Speed"
               onChange={(e) => rate(+e.target.value)}
             >
-              {[1, 5, 15, 30, 60, 180, 300, 600].map((v) => (
+              {speeds.map((v) => (
                 <option key={v} value={v}>
                   {v}×
                 </option>
               ))}
             </select>
             <button
-              disabled={disabled || t >= end}
+              disabled={disabled || !!s.missed || t >= end}
               onClick={() => send("next")}
             >
               <SkipForward />
@@ -592,8 +645,15 @@ function Details({
           )}
           {s.plan.margins_s[e.task] != null && (
             <small>
-              Closes {s.flight[e.task as "bag" | "checkin" | "scan"]} · Buffer{" "}
+              {e.includes_bag ? "Check-in closes" : "Closes"}{" "}
+              {s.flight[e.task as "bag" | "checkin" | "scan"]} · Buffer{" "}
               {minutes(s.plan.margins_s[e.task])} min
+            </small>
+          )}
+          {e.includes_bag && s.plan.margins_s.bag != null && (
+            <small>
+              Bag drop closes {s.flight.bag} · Buffer{" "}
+              {minutes(s.plan.margins_s.bag)} min
             </small>
           )}
         </article>
@@ -688,17 +748,37 @@ function Guidance({
             </h3>
             Have a great flight!
           </div>
+        ) : s.urgency && !s.alert ? (
+          <div className="notice danger">
+            <h3>
+              <AlertTriangle />
+              {s.missed
+                ? s.missed.label + " closed"
+                : (s.timing?.label || "Timing") + " at risk"}
+            </h3>
+            {s.missed
+              ? "Have your booking reference ready when you speak to the airline."
+              : s.timing && (
+                  <>
+                    Estimated finish <b>{plan.times[s.timing.task]}</b> · Cutoff{" "}
+                    <b>{clock(s.timing.cutoff)}</b>
+                  </>
+                )}
+          </div>
         ) : !usable(s) ? (
           <div className="notice danger">
             <h3>
               <AlertTriangle />
               {late
-                ? title + " deadline missed"
+                ? s.missed
+                  ? s.missed.label + " closed"
+                  : title + " at risk"
                 : plan.status === "needs_info"
                   ? "More information needed"
                   : "Route unavailable"}
             </h3>
             {s.alert ||
+              (s.missed && s.urgency) ||
               (late ? (
                 <>
                   {late === "scan" ? "Your gate scan" : title} would finish at{" "}
@@ -822,15 +902,17 @@ function Guidance({
             )}
           </>
         )}
-        {s.messages.map((m, i) =>
-          m.role === "assistant" ? (
-            <AssistantReply key={i + m.text} text={m.text} />
-          ) : (
-            <div className="bubble user" key={i}>
-              {m.text}
-            </div>
-          ),
-        )}
+        {s.messages
+          .filter((m) => m.role !== "assistant" || m.text !== s.urgency)
+          .map((m, i) =>
+            m.role === "assistant" ? (
+              <AssistantReply key={i + m.text} text={m.text} />
+            ) : (
+              <div className="bubble user" key={i}>
+                {m.text}
+              </div>
+            ),
+          )}
         {pending && (
           <>
             <div className="bubble user">{pending}</div>
@@ -843,9 +925,15 @@ function Guidance({
       <div className="suggestions chat-prompts">
         <button
           disabled={!!pending}
-          onClick={() => ask("What should I bring to bag drop?")}
+          onClick={() =>
+            ask(
+              p.bag
+                ? "Where do I check my bag on this trip?"
+                : "What should I bring to security?",
+            )
+          }
         >
-          <MessageCircleQuestion /> Bag drop
+          <MessageCircleQuestion /> {p.bag ? "Bag drop" : "Security"}
         </button>
         <button
           disabled={!!pending}
@@ -1168,7 +1256,7 @@ function HelpDialog({
   );
 }
 
-function App() {
+function App(session: SessionProps) {
   const [assistantOpen, setAssistantOpen] = useState(
     () => window.matchMedia("(min-width: 900px)").matches,
   );
@@ -1186,34 +1274,49 @@ function App() {
   const [time, tick] = useState(0);
   const state = useRef<State>();
   const queue = useRef(Promise.resolve());
+  // Keep the clock tied to monotonic time, including time spent awaiting a tick.
+  const anchor = useRef<{ at: number; wall: number; rate: number }>();
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 899px)");
+    const adapt = () => setAssistantOpen(!narrow.matches);
+    narrow.addEventListener("change", adapt);
+    return () => narrow.removeEventListener("change", adapt);
+  }, []);
   const save = (next: State) => {
     state.current = next;
     update(next);
     tick(next.now);
   };
   useEffect(() => {
-    const id = localStorage.getItem("rbcc-journey-en-v1");
     Promise.all([
       request("map"),
-      id
-        ? request("journeys/" + id).catch(() => request("journeys", {}))
-        : request("journeys", {}),
+      request("journeys/" + session.passenger.journey_id),
     ])
       .then(([data, journey]) => {
         geometry(data);
         save(journey);
-        localStorage.setItem("rbcc-journey-en-v1", journey.id);
       })
       .catch((e) => warn(String(e)));
   }, []);
   const send: Send = (action, args = {}) => {
+    if (action !== "advance" && action !== "reset") syncClock();
     const automatic =
-      state.current?.mode === "live" && ["move", "chat"].includes(action);
+      state.current?.mode === "live" &&
+      ["move", "chat", "profile", "next"].includes(action);
     if (automatic) setPendingActions((n) => n + 1);
+    if (action !== "advance") anchor.current = undefined;
     if (action !== "advance" && !automatic) play(false);
     warn("");
     queue.current = queue.current.then(async () => {
       const prev = state.current!;
+      // A tick already in flight may have committed the displayed second.
+      if (
+        action === "advance" &&
+        prev.mode === "live" &&
+        "at" in args &&
+        Number(args.at) <= prev.now
+      )
+        return;
       const path = "journeys/" + prev.id;
       try {
         const next: State = await request(path + "/commands", {
@@ -1221,9 +1324,10 @@ function App() {
           args,
           revision: prev.revision,
         });
-        if (action === "live") {
+        if (["live", "jump", "restart_live"].includes(action)) {
           setToolsOpen(false);
-          rate(30);
+          open("");
+          setFocus(undefined);
           play(true);
         } else if (action === "reset") {
           rate(180);
@@ -1234,8 +1338,7 @@ function App() {
           next.alert ||
           next.boarded ||
           next.now >= stopAt(next) ||
-          (next.urgency && !prev.urgency) ||
-          !usable(next)
+          !canRun(next)
         )
           play(false);
         save(next);
@@ -1251,32 +1354,49 @@ function App() {
     });
     return queue.current;
   };
+  // At 600× the gap between ticks can be four simulated minutes. Persist
+  // the displayed time before pausing, changing speed or moving the traveler.
+  function syncClock() {
+    if (!anchor.current || s?.mode !== "live") return;
+    anchor.current = undefined;
+    const at = Math.floor(time);
+    if (at <= s.now) return;
+    setPendingActions((n) => n + 1);
+    void send("advance", { at }).finally(() => setPendingActions((n) => n - 1));
+  }
   useEffect(() => {
     if (
       !s ||
       !playing ||
       holding ||
       pendingActions ||
-      s.proposal ||
-      s.live_candidate ||
       s.mode === "plan" ||
-      !usable(s)
-    )
+      !canRun(s)
+    ) {
+      anchor.current = undefined;
       return;
-    const start = performance.now(),
-      target = Math.min(
-        s.now + Math.max(1, Math.round(speed * 0.4)),
-        stopAt(s),
-      );
+    }
+    if (!anchor.current || anchor.current.rate !== speed) {
+      anchor.current = { at: s.now, wall: performance.now(), rate: speed };
+    }
+    const origin = anchor.current;
+    const end = Math.min(
+      stopAt(s),
+      s.timing?.level === "late"
+        ? Math.max(s.now + 1, s.timing.cutoff)
+        : Infinity,
+    );
+    const target = Math.min(s.now + Math.max(1, Math.round(speed * 0.4)), end);
     const handle = window.setInterval(() => {
+      if (anchor.current !== origin) return;
       const now = Math.min(
-        target,
-        s.now + ((performance.now() - start) * speed) / 1000,
+        end,
+        origin.at + ((performance.now() - origin.wall) * speed) / 1000,
       );
-      tick(now);
-      if (now === target) {
+      tick(Math.min(now, target));
+      if (now >= target) {
         clearInterval(handle);
-        send("advance", { at: target });
+        send("advance", { at: Math.floor(now) });
       }
     }, 33);
     return () => clearInterval(handle);
@@ -1294,12 +1414,21 @@ function App() {
         {error || "Loading the terminal…"}
       </div>
     );
+  const changePlay = (running: boolean) => {
+    if (!running) syncClock();
+    play(running);
+  };
+  const changeRate = (multiplier: number) => {
+    if (multiplier === speed) return;
+    syncClock();
+    rate(multiplier);
+  };
   const popup = (name: string) => {
-    play(false);
+    changePlay(false);
     open(name);
   };
   const close = () => open("");
-  const t = playing ? time : s.now;
+  const t = playing || s.mode === "live" ? time : s.now;
   const locate = (id: string) => {
     if (g.facilities[id])
       setFocus((old) => ({ id, sequence: (old?.sequence || 0) + 1 }));
@@ -1326,8 +1455,18 @@ function App() {
   return (
     <>
       <Header
+        showProfile={() => {
+          setToolsOpen(false);
+          popup("profile");
+          request("account")
+            .then(session.setPassenger)
+            .catch((e) => warn(e.message));
+        }}
         s={s}
-        send={send}
+        send={async (action, args) => {
+          if (action === "live") popup("clock");
+          else await send(action, args);
+        }}
         assistantOpen={assistantOpen}
         toggleAssistant={() => setAssistantOpen((v) => !v)}
         showHelp={() => popup("help")}
@@ -1348,11 +1487,13 @@ function App() {
               <strong>
                 {s.alert
                   ? "Journey alert"
-                  : s.urgency
-                    ? "Time is tight"
-                    : leaveReminder
-                      ? "Time to leave"
-                      : "Plan update available"}
+                  : s.missed
+                    ? "Contact the airline"
+                    : s.urgency
+                      ? "Time is tight"
+                      : leaveReminder
+                        ? "Time to leave"
+                        : "Plan update available"}
               </strong>
               <p>
                 {s.alert ||
@@ -1361,6 +1502,25 @@ function App() {
                   "Review the new route and timing below."}
               </p>
             </div>
+            {s.missed ? (
+              <button className="rush-action" onClick={() => popup("clock")}>
+                <RotateCcw />
+                Try another time
+              </button>
+            ) : (
+              s.urgency &&
+              !pendingChange &&
+              !s.alert &&
+              s.profile.speed < 1.3 && (
+                <button
+                  className="rush-action"
+                  onClick={() => send("profile", { speed: 1.3 })}
+                >
+                  <Footprints />
+                  Walk faster
+                </button>
+              )
+            )}
           </div>
         )}
         <div
@@ -1371,7 +1531,14 @@ function App() {
         >
           <div className="primary-map">
             <Terminal
-              {...{ s, g, t, focus, playing, play, hold }}
+              {...{ s, g, t, focus, playing, speed }}
+              play={changePlay}
+              rate={changeRate}
+              hold={(active) => {
+                if (active) syncClock();
+                hold(active);
+              }}
+              editTime={() => popup("clock")}
               onMove={(node) => send("move", { node })}
               chatOpen={assistantOpen}
               ask={() => {
@@ -1398,7 +1565,9 @@ function App() {
           </div>
         )}
         <Timeline
-          {...{ s, g, t, send, playing, play, speed, rate, locate }}
+          {...{ s, g, t, send, playing, speed, locate }}
+          play={changePlay}
+          rate={changeRate}
           show={() => popup("detail")}
         />
       </main>
@@ -1437,7 +1606,20 @@ function App() {
           {error}
         </div>
       )}
+      {dialog === "clock" && (
+        <TimeDialog
+          s={s}
+          speed={speed}
+          close={close}
+          submit={(cmd, args, multiplier) => {
+            rate(multiplier);
+            close();
+            send(cmd, args);
+          }}
+        />
+      )}
       {dialog === "edit" && <Settings {...{ s, g, send, close }} />}
+      {dialog === "profile" && <ProfileDialog {...session} close={close} />}
       {dialog === "detail" && <Details {...{ s, g, close }} />}
       {dialog === "help" && (
         <HelpDialog
@@ -1451,4 +1633,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <SessionGate>
+    {(session) => <App key={session.passenger.journey_id} {...session} />}
+  </SessionGate>,
+);

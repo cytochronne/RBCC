@@ -74,6 +74,7 @@ class Profile(BaseModel):
     step_free: bool = True
     bag: bool = True
     online: bool = False
+    counter_bag: bool = Field(False, description="Handle standard bags at staffed check-in when available.")
     activities: list[Activity] = Field(default_factory=list)
     buffer: int = Field(10, ge=0, le=120)
     strict_buffer: bool = False

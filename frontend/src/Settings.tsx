@@ -58,7 +58,7 @@ export function Settings({
       <label className="check">
         <input
           type="checkbox"
-          disabled={live && ["bag", "online"].includes(k)}
+          disabled={live && ["bag", "online", "counter_bag"].includes(k)}
           checked={!!p[k]}
           onChange={(e) => set(k, e.target.checked)}
         />
@@ -91,8 +91,9 @@ export function Settings({
     });
   }
   const tasks: Record<string, string> = {};
-  if (!p.online) tasks.checkin = "Check-in";
-  if (p.bag) tasks.bag = "Bag drop";
+  const combined = !p.online && p.bag && p.counter_bag;
+  if (!p.online) tasks.checkin = combined ? "Check-in + bag drop" : "Check-in";
+  if (p.bag && !combined) tasks.bag = "Bag drop";
   tasks.security = "Security";
   if (catalog.flights[p.flight].requires_border) tasks.border = "Passport control";
   p.activities.forEach((a, i) => (tasks[a.id] = i + 1 + " · " + activityName(a)));
@@ -158,6 +159,7 @@ export function Settings({
           {check("strict_buffer", "Require this buffer")}
           {check("bag", "Checking a bag")}
           {check("online", "Checked in online")}
+          {p.bag && !p.online && check("counter_bag", "Drop bags at the check-in counter")}
           {check("step_free", "Step-free route")}
         </div>
         <div className="row activity-header">

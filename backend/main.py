@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .airport import ROOT, AIRPORT, LIFT_ID
+from . import accounts
 from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
 
@@ -26,6 +28,7 @@ app = FastAPI(title="Yuntu | Airport departures", version="0.1.0")
 def connect():
     DB.parent.mkdir(exist_ok=True, parents=True)
     db = sqlite3.connect(DB)
+    accounts.initialize(db)
     db.execute(
         "CREATE TABLE IF NOT EXISTS journeys(id TEXT PRIMARY KEY, revision INTEGER, state TEXT)"
     )
@@ -37,12 +40,35 @@ def connect():
     return db
 
 
-def load(jid):
+app.include_router(accounts.routes(connect))
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_data(request, exc):
+    # Don't echo password, operator key or support fields on validation errors.
+    return JSONResponse({"detail": "Check the submitted fields and try again."}, status_code=422)
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def load(jid, request=None):
     with closing(connect()) as db:
+        if request is not None:
+            accounts.require_trip(db, request, jid)
         row = db.execute("SELECT state FROM journeys WHERE id=?", (jid,)).fetchone()
+        owner = db.execute("SELECT owner FROM trip_owners WHERE id=?", (jid,)).fetchone()
+        support = accounts.support_for(db, owner[0]) if owner else None
     if row is None:
         raise HTTPException(404, "Trip not found.")
     state = json.loads(row[0])
+    if support:
+        state["_access"] = support.wheelchair is True
     if "activities" not in state["profile"]:
         raise HTTPException(409, "Your older trip is saved. Start a new trip on the current map.")
     # Migrate existing local sessions without disclosing the old flag in API or tool results.
@@ -59,6 +85,7 @@ def load(jid):
     for profile in (state["profile"], state.get("preview"), trial.get("profile")):
         if profile:
             profile.pop("wheelchair", None)
+            profile.setdefault("counter_bag", False)
     for plan in (state["plan"], state.get("original"), state.get("failure"),
                  state.get("proposal"), trial.get("plan")):
         if plan and "NO_WHEELCHAIR_ROUTE" in plan["reason_codes"]:
@@ -80,11 +107,36 @@ class Command(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class TripStart(BaseModel, extra="forbid", strict=True):
+    online: bool = False
+    bag: bool = True
+    counter_bag: bool = True
+
+
+def stored(s, owner):
+    # The account constraint is loaded from the encrypted record on every request.
+    if not owner.startswith("guest-"):
+        return json.dumps({k: v for k, v in s.items() if k != "_access"})
+    return json.dumps(s)
+
+
 @app.post("/api/journeys")
-def create():
-    s = fresh(uuid.uuid4().hex)
+def create(request: Request, response: Response, options: TripStart | None = None):
     with closing(connect()) as db, db:
-        db.execute("INSERT INTO journeys VALUES(?,?,?)", (s["id"], 0, json.dumps(s)))
+        owner = accounts.current(db, request)
+        if not owner:
+            if options is not None:
+                raise HTTPException(401, "Please sign in again.")
+            # Retain the original bodyless API for local simulator clients.
+            owner = accounts.issue(db, request, response, accounts.guest_id())
+        prefs = accounts.who(db, owner)
+        support = accounts.support_for(db, owner)
+        defaults = options.model_dump() if options else {}
+        defaults["prefer"] = prefs["prefer"]
+        s = fresh(uuid.uuid4().hex, access=support.wheelchair is True if support else None,
+                  defaults=defaults)
+        db.execute("INSERT INTO journeys VALUES(?,?,?)", (s["id"], 0, stored(s, owner)))
+        db.execute("INSERT INTO trip_owners(id,owner) VALUES(?,?)", (s["id"], owner))
         log(db, s, "create")
     return view(s)
 
@@ -114,13 +166,13 @@ def log(db, s, action):
 
 
 @app.get("/api/journeys/{jid}")
-def read(jid: str):
-    return view(load(jid))
+def read(jid: str, request: Request):
+    return view(load(jid, request))
 
 
 @app.post("/api/journeys/{jid}/commands")
-def execute(jid: str, command: Command):
-    state = load(jid)
+def execute(jid: str, command: Command, request: Request):
+    state = load(jid, request)
     conflict = HTTPException(409, "The trip changed. Please retry with the latest version.")
     if command.revision != state["revision"]:
         raise conflict
@@ -142,12 +194,15 @@ def execute(jid: str, command: Command):
             422, str(e) if type(e) is ValueError else "Check your trip settings and time range."
         ) from e
     with closing(connect()) as db, db:
+        owner = accounts.require_trip(db, request, jid)
         result = db.execute(
             "UPDATE journeys SET revision=?,state=? WHERE id=? AND revision=?",
-            (s["revision"], json.dumps(s), jid, command.revision),
+            (s["revision"], stored(s, owner), jid, command.revision),
         )
         if result.rowcount != 1:
             raise conflict
+        if s["boarded"]:
+            db.execute("UPDATE trip_owners SET finished=1 WHERE id=?", (jid,))
         if (
             command.action != "advance"
             or s.get("alert")

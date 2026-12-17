@@ -189,10 +189,15 @@ class Journey(unittest.TestCase):
         self.command("advance", at=self.event("bag", "queue")["start"] + 60)
         s = self.command("observe", minutes=90)
         self.assertEqual(s["status"], "late")
-        self.command("next", 422)
-        self.command("advance", 422, at=seconds("14:00"))
-        self.assertEqual(self.client.get(self.path).json(), s)
+        self.command("advance", at=s["now"] + 20)
+        self.assertIsNone(self.state.get("missed"))
         self.assertEqual(self.command("observe", minutes=2)["status"], "ok")
+        self.command("observe", minutes=90)
+        self.command("advance", at=seconds("14:00"))
+        self.assertEqual(self.state["status"], "missed")
+        self.assertEqual(self.state["missed"]["task"], "bag")
+        self.assertFalse(self.state["boarded"])
+        self.command("next", 422)
 
     def private_trip(self):
         with patch.dict(os.environ, RBCC_WHEELCHAIR="1"):
@@ -290,6 +295,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(len(s["messages"]), 1)
         s = self.command("move", node="G1000")
         self.assertEqual(len(s["messages"]), 1)
+        self.assertEqual(s["messages"][-1]["text"], s["urgency"])
         self.assertFalse(s["boarded"])
 
     def test_wheelchair_outage_across_both_floors(self):

@@ -27,6 +27,8 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
     a = spec["activity"]
     f = env["facilities"].get(dst)
     label = "On board" if task == "board" else "Gate scan" if task == "scan" else f["name"]
+    if spec.get("includes_bag"):
+        label += " + Bag drop"
     events = []
 
     def emit(kind, dt, target, **attributes):
@@ -98,6 +100,9 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
                 source="simulator",
             )
         service = f["processing_min"] * 60
+        if spec.get("includes_bag"):
+            # One staffed queue. Allow time to handle the bag at the same desk.
+            service += env["facilities"][flight["bag_station"]]["processing_min"] * 60
         emit("queue", wait, node)
         emit("service", service, node)
     step = dict(
@@ -115,7 +120,15 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
         activity_ids=[task] if a else [],
         sample=sample,
     )
+    if spec.get("includes_bag"):
+        step["includes_bag"] = True
     return step, events, t
+
+
+def deadlines(step):
+    if step["deadline"] and step.get("includes_bag"):
+        return ("checkin", "bag")
+    return (step["deadline"],) if step["deadline"] else ()
 
 
 def fits(env, step, end):
@@ -147,8 +160,9 @@ def finish(j, steps, events, excluded, requests):
     for step in steps:
         task = step["task"]
         times[task] = stamp(step["end"])
-        if step["deadline"]:
-            margins[task] = f[step["deadline"]] - step["end"]
+        for deadline in deadlines(step):
+            times[deadline] = times[task]
+            margins[deadline] = f[deadline] - step["end"]
         if task == "security":
             security = step["dst"]
         for key in step["activity_ids"]:
@@ -215,9 +229,8 @@ def latest_departures(j, router, plan, specs):
                     part, _, t = visit(j, router, spec, nxt["dst"], pos, t, t)
                     pos = part["dst"]
                     t += nxt["stay"]
-                    if not fits(router.env, part, t) or t > j["flight"].get(
-                        part["deadline"], cutoff
-                    ):
+                    limit_s = min((j["flight"][k] for k in deadlines(part)), default=cutoff)
+                    if not fits(router.env, part, t) or t > limit_s:
                         raise Blocked(pos)
                     if nxt["task"] == "scan":
                         if t <= cutoff:
@@ -394,9 +407,7 @@ def optimize(j, router):
                                     duration_s=end - at,
                                 )
                             )
-                        late = (
-                            max(0, end - j["flight"][step["deadline"]]) if step["deadline"] else 0
-                        )
+                        late = [max(0, end - j["flight"][k]) for k in deadlines(step)]
                         preference = 0
                         if p["prefer"] == "wait":
                             preference = step["wait"]
@@ -405,8 +416,8 @@ def optimize(j, router):
                                 e["duration_s"] for e in leg if e["kind"] == "opening"
                             )
                         cost = (
-                            score[0] + int(late > 0),
-                            score[1] + late,
+                            score[0] + sum(d > 0 for d in late),
+                            score[1] + sum(late),
                             score[2] - sum(benefit(requests[k], v) for k, v in durations.items()),
                             score[3] + preference,
                             score[4] + sum(e.get("metres", 0) for e in leg),

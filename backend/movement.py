@@ -8,6 +8,33 @@ from .airport import FLIGHTS, NODES, environment
 from .simulation import publications
 
 
+def queue_entries(state, task, exited):
+    """Reverse only the approach to the unfinished checkpoint, never its exit."""
+    back = {}
+    for e in state["plan"]["events"]:
+        if e["end"] > state["now"]:
+            break
+        if e["task"] == task and e.get("type") in (
+            "service", "queue", "immigration", "boarding"
+        ) and e["src"] not in exited:
+            back[e["dst"]] = e
+    return back
+
+
+def missed_location(state):
+    now = state["now"]
+    plan = state["plan"]
+    active = next((e for e in plan["events"] if e["start"] <= now < e["end"]), None)
+    if not active:
+        return state["profile"]["origin"]
+    exited = {step["dst"] for step in plan["steps"] if step["end"] <= now}
+    back = queue_entries(state, active["task"], exited)
+    node = active["src"]
+    while node in back:
+        node = back.pop(node)["src"]
+    return node
+
+
 def paths(state, profile):
     """Return snap targets and (extra seconds, metres) without doing any procedure."""
     if (state["mode"] != "live" or state["boarded"] or state.get("alert")
@@ -16,6 +43,8 @@ def paths(state, profile):
     now = state["now"]
     plan = state["plan"]
     active = next((e for e in plan["events"] if e["start"] <= now < e["end"]), None)
+    if state.get("missed"):
+        active = dict(src=state["missed"]["node"], task="missed", kind="idle", start=now, duration_s=1)
     if not active or active.get("type") in ("elevator", "escalator", "stairs", "bus", "bridge"):
         return {}
     flight = FLIGHTS[profile["flight"]] | {"gate": state["gate"]}
@@ -23,17 +52,10 @@ def paths(state, profile):
     router = Router(env, profile, flight)
     origin = active["src"]
     floor = NODES[origin]["floor_id"]
-    exited = {step["dst"] for step in plan["steps"] if step["end"] <= now}
-    # A traveler leaving a line can retrace its entrance but cannot use the
-    # checkpoint's exit until the corresponding service has actually finished.
-    back = {}
-    for e in plan["events"]:
-        if e["end"] > now:
-            break
-        if e["task"] == active["task"] and e.get("type") in (
-            "service", "queue", "immigration", "boarding"
-        ) and e["src"] not in exited:
-            back[e["dst"]] = e
+    # Only actual completions open exits, even when the clock keeps moving
+    # after a miss or starts at an already accepted late check-in desk.
+    exited = {step["dst"] for step in plan["steps"] if step["task"] in state["done"]}
+    back = queue_entries(state, active["task"], exited)
 
     elapsed = now - active["start"] if active["kind"] == "move" else 0
     distance = active.get("metres", 0) * elapsed / active["duration_s"]

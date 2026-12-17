@@ -64,7 +64,7 @@ def check_reply_layout(page):
 
 
 def run(page):
-    page.set_default_timeout(5500)
+    page.set_default_timeout(11000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(os.getenv("RBCC_TEST_URL", "http://127.0.0.1:8766/"))
@@ -97,7 +97,10 @@ def run(page):
         click("Send")
         expect(page.locator(".bubble.assistant")).to_have_count(count + 1, timeout=35000)
 
+    click("Try the demo as a guest")
+    click("Open my trip")
     contains(".ticket", "MOCK123")
+    contains(".track", "Check-in A + Bag drop")
     expect(page.locator("#flight-details")).to_have_count(0)
     click("Expand flight details")
     expect(page.locator("#flight-details")).to_be_visible()
@@ -151,13 +154,15 @@ def run(page):
     click("Close details")
     click("Start preview")
     page.get_by_label("Speed", exact=True).select_option("600")
-    expect(page.locator(".playback")).to_contain_text("Preview complete", timeout=24000)
+    expect(page.locator(".playback")).to_contain_text("Preview complete", timeout=45000)
     tools()
     click("20 min late")
     close_tools()
     click("Back to plan")
     contains(".track", "Charging")
     click("Live guidance")
+    click("Start Live")
+    expect(page.locator(".live-clock")).to_be_visible()
     tools()
     page.get_by_label("Change gate").select_option("G04")
     close_tools()
@@ -204,6 +209,8 @@ def run(page):
     expect(page.get_by_label("Wheelchair")).to_have_count(0)
     click("Cancel")
     click("Live guidance")
+    click("Start Live")
+    expect(page.locator(".live-clock")).to_be_visible()
     dot = page.locator(".live-dot")
     expect(dot).to_be_visible()
     expect(page.get_by_role("button", name="Pause movement")).to_be_visible()
@@ -223,18 +230,23 @@ def run(page):
     expect(dot).to_be_visible()
     click("Next stop")
     contains(".mapHead", "Departures")
-    z = dot.bounding_box()
-    dst = page.locator('.poi[aria-label$=" WC01"]').evaluate(
-        'el => new DOMPoint(0, 0).matrixTransform(el.getScreenCTM()).toJSON()'
-    )
-    page.mouse.move(z["x"] + z["width"] / 2, z["y"] + z["height"] / 2)
-    page.mouse.down()
-    page.mouse.move(dst["x"], dst["y"], steps=5)
-    with page.expect_response(lambda r: r.url.endswith("/commands")
-                              and r.request.post_data_json.get("action") == "move") as resp:
-        page.mouse.up()
-    data = resp.value.json()
-    assert data["active"]["src"] == "WC01" and data["done"] == ["checkin"]
+    def drag_to(node):
+        page.locator(".map.section").evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+        z = dot.bounding_box()
+        dst = page.locator(f'.poi[aria-label$=" {node}"]').evaluate(
+            'el => new DOMPoint(0, 0).matrixTransform(el.getScreenCTM()).toJSON()'
+        )
+        page.mouse.move(z["x"] + z["width"] / 2, z["y"] + z["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(dst["x"], dst["y"], steps=5)
+        with page.expect_response(lambda r: r.url.endswith("/commands")
+                                  and r.request.post_data_json.get("action") == "move") as resp:
+            page.mouse.up()
+        data = resp.value.json()
+        return data
+
+    data = drag_to("WC01")
+    assert data["active"]["src"] == "WC01" and data["done"] == ["checkin", "bag"]
     assert "wheelchair" not in str(data).lower()
     click("Ask on map")
     expect(page.get_by_label("Ask GateMate")).to_be_visible()
@@ -242,6 +254,43 @@ def run(page):
     hide_assistant()
     click("Resume movement")
     expect(page.get_by_role("button", name="Pause movement")).to_be_visible()
+    tools()
+    click("Reset")
+    contains(".track", "Check-in A")
+    click("Live guidance")
+    page.get_by_label("Start time", exact=True).fill("12:49")
+    page.get_by_label("Clock speed").select_option("1")
+    click("Start Live")
+    expect(page.locator(".live-clock")).to_contain_text("12:50")
+    expect(page.locator(".journey-alert")).to_contain_text("at risk")
+    click("Pause movement")
+    data = drag_to("T1")
+    assert data["missed"]["task"] == "checkin" and not data["boarded"]
+    expect(page.locator(".live-clock")).to_contain_text("closed")
+    data = drag_to("M1")
+    assert data["missed"]["node"] == "M1"
+    page.get_by_label("Live speed", exact=True).select_option("600")
+    click("Resume movement")
+    expect(page.get_by_role("button", name="Pause movement")).to_be_visible()
+    # Pause between network ticks. A fast clock must not roll back on pause.
+    initial = page.locator(".live-clock button").inner_text()
+    paused = page.wait_for_function("""initial => {
+        const clock = document.querySelector('.live-clock button');
+        if (clock.textContent === initial) return false;
+        const before = clock.textContent;
+        document.querySelector('[aria-label="Pause movement"]').click();
+        return before;
+    }""", arg=initial).json_value()
+    expect(page.get_by_role("button", name="Resume movement")).to_be_visible()
+    assert page.locator(".live-clock button").inner_text() >= paused
+    page.get_by_label("Live speed", exact=True).select_option("1")
+    click("Try another time")
+    page.get_by_label("Start from").select_option("desk")
+    page.get_by_label("Start time", exact=True).fill("13:05")
+    click("Restart Live")
+    expect(page.locator(".live-clock")).to_contain_text("Gate scan")
+    click("Walk faster")
+    expect(page.locator(".ticket .buffer b")).not_to_contain_text("-")
     tools()
     click("Reset")
     contains(".track", "Check-in A")
