@@ -1,0 +1,32 @@
+{
+  "execution_context": "simulation",
+  "airport": {
+    "airport_id": "YGA",
+    "terminal_id": "T1",
+    "map_version": "YGA-T1-demo-v1",
+    "synthetic": true
+  },
+  "profile": {
+    "flight_id": "YG206",
+    "scenario": "NORMAL_DAY",
+    "speed_mps": 0.8,
+    "step_free": true,
+    "bag": true,
+    "online": true,
+    "coffee_min": 15,
+    "rest_min": 0,
+    "buffer_min": 10,
+    "strict_buffer": false,
+    "wc": false,
+    "prefer": "time"
+  },
+  "origin": {
+    "label": "示例出发地（虚拟）",
+    "position": null
+  },
+  "depart_at": "2026-12-17T11:10:00+08:00",
+  "modes": [
+    "transit"
+  ],
+  "manual_entry": null
+}

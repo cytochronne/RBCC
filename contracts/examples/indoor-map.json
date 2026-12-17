@@ -1,0 +1,1238 @@
+{
+  "airport": {
+    "airport_id": "YGA",
+    "terminal_id": "T1",
+    "map_version": "YGA-T1-demo-v1",
+    "synthetic": true
+  },
+  "coordinate_frame": "local-floor-metres",
+  "floors": [
+    {
+      "floor_id": "B1",
+      "name": "交通连接",
+      "width_m": 672,
+      "height_m": 372,
+      "elevation_m": null,
+      "local_to_scene_matrix": null
+    },
+    {
+      "floor_id": "L1",
+      "name": "出发大厅",
+      "width_m": 672,
+      "height_m": 372,
+      "elevation_m": null,
+      "local_to_scene_matrix": null
+    },
+    {
+      "floor_id": "L2",
+      "name": "安检候机",
+      "width_m": 672,
+      "height_m": 372,
+      "elevation_m": null,
+      "local_to_scene_matrix": null
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "M140",
+      "floor_id": "B1",
+      "xy_m": [
+        84,
+        108
+      ],
+      "name": "M140"
+    },
+    {
+      "node_id": "M340",
+      "floor_id": "B1",
+      "xy_m": [
+        204,
+        108
+      ],
+      "name": "M340"
+    },
+    {
+      "node_id": "H340",
+      "floor_id": "B1",
+      "xy_m": [
+        204,
+        184.2
+      ],
+      "name": "H340"
+    },
+    {
+      "node_id": "M1",
+      "floor_id": "B1",
+      "xy_m": [
+        336,
+        288
+      ],
+      "name": "机场地铁站"
+    },
+    {
+      "node_id": "M2",
+      "floor_id": "B1",
+      "xy_m": [
+        204,
+        228
+      ],
+      "name": "地铁出口 A"
+    },
+    {
+      "node_id": "E2",
+      "floor_id": "B1",
+      "xy_m": [
+        84,
+        60
+      ],
+      "name": "西侧电梯"
+    },
+    {
+      "node_id": "U560",
+      "floor_id": "L1",
+      "xy_m": [
+        336,
+        99.6
+      ],
+      "name": "U560"
+    },
+    {
+      "node_id": "U780",
+      "floor_id": "L1",
+      "xy_m": [
+        468,
+        99.6
+      ],
+      "name": "U780"
+    },
+    {
+      "node_id": "J560",
+      "floor_id": "L1",
+      "xy_m": [
+        336,
+        187.2
+      ],
+      "name": "J560"
+    },
+    {
+      "node_id": "L140",
+      "floor_id": "L1",
+      "xy_m": [
+        84,
+        264
+      ],
+      "name": "L140"
+    },
+    {
+      "node_id": "L235",
+      "floor_id": "L1",
+      "xy_m": [
+        141,
+        264
+      ],
+      "name": "L235"
+    },
+    {
+      "node_id": "L340",
+      "floor_id": "L1",
+      "xy_m": [
+        204,
+        264
+      ],
+      "name": "L340"
+    },
+    {
+      "node_id": "L450",
+      "floor_id": "L1",
+      "xy_m": [
+        270,
+        264
+      ],
+      "name": "L450"
+    },
+    {
+      "node_id": "L560",
+      "floor_id": "L1",
+      "xy_m": [
+        336,
+        264
+      ],
+      "name": "L560"
+    },
+    {
+      "node_id": "E4",
+      "floor_id": "L1",
+      "xy_m": [
+        468,
+        57.6
+      ],
+      "name": "东侧电梯"
+    },
+    {
+      "node_id": "E2T",
+      "floor_id": "L1",
+      "xy_m": [
+        84,
+        289.8
+      ],
+      "name": "西侧电梯"
+    },
+    {
+      "node_id": "N670",
+      "floor_id": "L1",
+      "xy_m": [
+        402,
+        99.6
+      ],
+      "name": "N670"
+    },
+    {
+      "node_id": "QB01-B03",
+      "floor_id": "L1",
+      "xy_m": [
+        336,
+        169.2
+      ],
+      "name": "行李托运排队区"
+    },
+    {
+      "node_id": "B01-B03",
+      "floor_id": "L1",
+      "xy_m": [
+        336,
+        136.2
+      ],
+      "name": "行李托运"
+    },
+    {
+      "node_id": "F780",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        306
+      ],
+      "name": "F780"
+    },
+    {
+      "node_id": "E4T",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        339
+      ],
+      "name": "东侧电梯"
+    },
+    {
+      "node_id": "S780",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        223.8
+      ],
+      "name": "S780"
+    },
+    {
+      "node_id": "A340",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        172.2
+      ],
+      "name": "A340"
+    },
+    {
+      "node_id": "A445",
+      "floor_id": "L2",
+      "xy_m": [
+        267,
+        172.2
+      ],
+      "name": "A445"
+    },
+    {
+      "node_id": "A560",
+      "floor_id": "L2",
+      "xy_m": [
+        336,
+        172.2
+      ],
+      "name": "A560"
+    },
+    {
+      "node_id": "A675",
+      "floor_id": "L2",
+      "xy_m": [
+        405,
+        172.2
+      ],
+      "name": "A675"
+    },
+    {
+      "node_id": "A780",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        172.2
+      ],
+      "name": "A780"
+    },
+    {
+      "node_id": "G340",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        118.2
+      ],
+      "name": "G340"
+    },
+    {
+      "node_id": "Q-B",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        279
+      ],
+      "name": "安检 B 排队区"
+    },
+    {
+      "node_id": "AS-B",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        237.6
+      ],
+      "name": "检查区 B"
+    },
+    {
+      "node_id": "SEC-B",
+      "floor_id": "L2",
+      "xy_m": [
+        468,
+        255
+      ],
+      "name": "安检口 B"
+    },
+    {
+      "node_id": "Q-CF",
+      "floor_id": "L2",
+      "xy_m": [
+        253.2,
+        164.4
+      ],
+      "name": "咖啡排队"
+    },
+    {
+      "node_id": "X-CF",
+      "floor_id": "L2",
+      "xy_m": [
+        280.2,
+        164.4
+      ],
+      "name": "取餐出口"
+    },
+    {
+      "node_id": "CF02",
+      "floor_id": "L2",
+      "xy_m": [
+        267,
+        144.6
+      ],
+      "name": "云朵咖啡"
+    },
+    {
+      "node_id": "WG01",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        106.2
+      ],
+      "name": "G01 候机区"
+    },
+    {
+      "node_id": "TG01",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        69.6
+      ],
+      "name": "G01 检票"
+    },
+    {
+      "node_id": "BG01",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        54
+      ],
+      "name": "G01 廊桥"
+    },
+    {
+      "node_id": "PG01",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        35.4
+      ],
+      "name": "G01 已登机"
+    },
+    {
+      "node_id": "G01",
+      "floor_id": "L2",
+      "xy_m": [
+        204,
+        85.2
+      ],
+      "name": "G01"
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "W001",
+      "from_node_id": "M140",
+      "to_node_id": "M340",
+      "polyline_m": [
+        [
+          84,
+          108
+        ],
+        [
+          204,
+          108
+        ]
+      ],
+      "distance_m": 120,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W011",
+      "from_node_id": "M1",
+      "to_node_id": "M2",
+      "polyline_m": [
+        [
+          336,
+          288
+        ],
+        [
+          204,
+          288
+        ],
+        [
+          204,
+          228
+        ]
+      ],
+      "distance_m": 192,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W012",
+      "from_node_id": "M2",
+      "to_node_id": "H340",
+      "polyline_m": [
+        [
+          204,
+          228
+        ],
+        [
+          204,
+          184.2
+        ]
+      ],
+      "distance_m": 43.8,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W013",
+      "from_node_id": "H340",
+      "to_node_id": "M340",
+      "polyline_m": [
+        [
+          204,
+          184.2
+        ],
+        [
+          204,
+          108
+        ]
+      ],
+      "distance_m": 76.2,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W023",
+      "from_node_id": "M140",
+      "to_node_id": "E2",
+      "polyline_m": [
+        [
+          84,
+          108
+        ],
+        [
+          84,
+          60
+        ]
+      ],
+      "distance_m": 48,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W029",
+      "from_node_id": "U560",
+      "to_node_id": "N670",
+      "polyline_m": [
+        [
+          336,
+          99.6
+        ],
+        [
+          402,
+          99.6
+        ]
+      ],
+      "distance_m": 66,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W035",
+      "from_node_id": "L140",
+      "to_node_id": "L235",
+      "polyline_m": [
+        [
+          84,
+          264
+        ],
+        [
+          141,
+          264
+        ]
+      ],
+      "distance_m": 57,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W036",
+      "from_node_id": "L235",
+      "to_node_id": "L340",
+      "polyline_m": [
+        [
+          141,
+          264
+        ],
+        [
+          204,
+          264
+        ]
+      ],
+      "distance_m": 63,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W037",
+      "from_node_id": "L340",
+      "to_node_id": "L450",
+      "polyline_m": [
+        [
+          204,
+          264
+        ],
+        [
+          270,
+          264
+        ]
+      ],
+      "distance_m": 66,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W038",
+      "from_node_id": "L450",
+      "to_node_id": "L560",
+      "polyline_m": [
+        [
+          270,
+          264
+        ],
+        [
+          336,
+          264
+        ]
+      ],
+      "distance_m": 66,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W045",
+      "from_node_id": "U780",
+      "to_node_id": "E4",
+      "polyline_m": [
+        [
+          468,
+          99.6
+        ],
+        [
+          468,
+          57.6
+        ]
+      ],
+      "distance_m": 42,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W046",
+      "from_node_id": "L140",
+      "to_node_id": "E2T",
+      "polyline_m": [
+        [
+          84,
+          264
+        ],
+        [
+          84,
+          289.8
+        ]
+      ],
+      "distance_m": 25.8,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W047",
+      "from_node_id": "E2",
+      "to_node_id": "E2T",
+      "polyline_m": [
+        [
+          84,
+          60
+        ],
+        [
+          84,
+          289.8
+        ]
+      ],
+      "distance_m": 0,
+      "kind": "elevator",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": "E2",
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W055",
+      "from_node_id": "J560",
+      "to_node_id": "L560",
+      "polyline_m": [
+        [
+          336,
+          187.2
+        ],
+        [
+          336,
+          264
+        ]
+      ],
+      "distance_m": 76.8,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W063",
+      "from_node_id": "N670",
+      "to_node_id": "U780",
+      "polyline_m": [
+        [
+          402,
+          99.6
+        ],
+        [
+          468,
+          99.6
+        ]
+      ],
+      "distance_m": 66,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W075",
+      "from_node_id": "J560",
+      "to_node_id": "QB01-B03",
+      "polyline_m": [
+        [
+          336,
+          187.2
+        ],
+        [
+          336,
+          169.2
+        ]
+      ],
+      "distance_m": 18,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W076",
+      "from_node_id": "QB01-B03",
+      "to_node_id": "B01-B03",
+      "polyline_m": [
+        [
+          336,
+          169.2
+        ],
+        [
+          336,
+          136.2
+        ]
+      ],
+      "distance_m": 33,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W077",
+      "from_node_id": "B01-B03",
+      "to_node_id": "U560",
+      "polyline_m": [
+        [
+          336,
+          136.2
+        ],
+        [
+          336,
+          99.6
+        ]
+      ],
+      "distance_m": 36.6,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W109",
+      "from_node_id": "F780",
+      "to_node_id": "E4T",
+      "polyline_m": [
+        [
+          468,
+          306
+        ],
+        [
+          468,
+          339
+        ]
+      ],
+      "distance_m": 33,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W110",
+      "from_node_id": "E4",
+      "to_node_id": "E4T",
+      "polyline_m": [
+        [
+          468,
+          57.6
+        ],
+        [
+          468,
+          339
+        ]
+      ],
+      "distance_m": 0,
+      "kind": "elevator",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": "E4",
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W115",
+      "from_node_id": "A340",
+      "to_node_id": "A445",
+      "polyline_m": [
+        [
+          204,
+          172.2
+        ],
+        [
+          267,
+          172.2
+        ]
+      ],
+      "distance_m": 63,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W116",
+      "from_node_id": "A445",
+      "to_node_id": "A560",
+      "polyline_m": [
+        [
+          267,
+          172.2
+        ],
+        [
+          336,
+          172.2
+        ]
+      ],
+      "distance_m": 69,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W117",
+      "from_node_id": "A560",
+      "to_node_id": "A675",
+      "polyline_m": [
+        [
+          336,
+          172.2
+        ],
+        [
+          405,
+          172.2
+        ]
+      ],
+      "distance_m": 69,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W118",
+      "from_node_id": "A675",
+      "to_node_id": "A780",
+      "polyline_m": [
+        [
+          405,
+          172.2
+        ],
+        [
+          468,
+          172.2
+        ]
+      ],
+      "distance_m": 63,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W130",
+      "from_node_id": "F780",
+      "to_node_id": "Q-B",
+      "polyline_m": [
+        [
+          468,
+          306
+        ],
+        [
+          468,
+          279
+        ]
+      ],
+      "distance_m": 27,
+      "kind": "queue",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W131",
+      "from_node_id": "Q-B",
+      "to_node_id": "SEC-B",
+      "polyline_m": [
+        [
+          468,
+          279
+        ],
+        [
+          468,
+          255
+        ]
+      ],
+      "distance_m": 24,
+      "kind": "queue",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W132",
+      "from_node_id": "SEC-B",
+      "to_node_id": "AS-B",
+      "polyline_m": [
+        [
+          468,
+          255
+        ],
+        [
+          468,
+          237.6
+        ]
+      ],
+      "distance_m": 17.4,
+      "kind": "security",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W133",
+      "from_node_id": "AS-B",
+      "to_node_id": "S780",
+      "polyline_m": [
+        [
+          468,
+          237.6
+        ],
+        [
+          468,
+          223.8
+        ]
+      ],
+      "distance_m": 13.8,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W134",
+      "from_node_id": "S780",
+      "to_node_id": "A780",
+      "polyline_m": [
+        [
+          468,
+          223.8
+        ],
+        [
+          468,
+          172.2
+        ]
+      ],
+      "distance_m": 51.6,
+      "kind": "domestic_exit",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W146",
+      "from_node_id": "A445",
+      "to_node_id": "Q-CF",
+      "polyline_m": [
+        [
+          267,
+          172.2
+        ],
+        [
+          253.2,
+          164.4
+        ]
+      ],
+      "distance_m": 15.85,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W147",
+      "from_node_id": "Q-CF",
+      "to_node_id": "CF02",
+      "polyline_m": [
+        [
+          253.2,
+          164.4
+        ],
+        [
+          267,
+          144.6
+        ]
+      ],
+      "distance_m": 24.13,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W148",
+      "from_node_id": "CF02",
+      "to_node_id": "X-CF",
+      "polyline_m": [
+        [
+          267,
+          144.6
+        ],
+        [
+          280.2,
+          164.4
+        ]
+      ],
+      "distance_m": 23.8,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W149",
+      "from_node_id": "X-CF",
+      "to_node_id": "A445",
+      "polyline_m": [
+        [
+          280.2,
+          164.4
+        ],
+        [
+          267,
+          172.2
+        ]
+      ],
+      "distance_m": 15.33,
+      "kind": "service",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W153",
+      "from_node_id": "A340",
+      "to_node_id": "G340",
+      "polyline_m": [
+        [
+          204,
+          172.2
+        ],
+        [
+          204,
+          118.2
+        ]
+      ],
+      "distance_m": 54,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W156",
+      "from_node_id": "G340",
+      "to_node_id": "WG01",
+      "polyline_m": [
+        [
+          204,
+          118.2
+        ],
+        [
+          204,
+          106.2
+        ]
+      ],
+      "distance_m": 12,
+      "kind": "corridor",
+      "step_free": true,
+      "direction": "bidirectional",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W157",
+      "from_node_id": "WG01",
+      "to_node_id": "G01",
+      "polyline_m": [
+        [
+          204,
+          106.2
+        ],
+        [
+          204,
+          85.2
+        ]
+      ],
+      "distance_m": 21,
+      "kind": "boarding",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W158",
+      "from_node_id": "G01",
+      "to_node_id": "TG01",
+      "polyline_m": [
+        [
+          204,
+          85.2
+        ],
+        [
+          204,
+          69.6
+        ]
+      ],
+      "distance_m": 15.6,
+      "kind": "boarding",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W159",
+      "from_node_id": "TG01",
+      "to_node_id": "BG01",
+      "polyline_m": [
+        [
+          204,
+          69.6
+        ],
+        [
+          204,
+          54
+        ]
+      ],
+      "distance_m": 15.6,
+      "kind": "boarding",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    },
+    {
+      "edge_id": "W160",
+      "from_node_id": "BG01",
+      "to_node_id": "PG01",
+      "polyline_m": [
+        [
+          204,
+          54
+        ],
+        [
+          204,
+          35.4
+        ]
+      ],
+      "distance_m": 18.6,
+      "kind": "bridge",
+      "step_free": true,
+      "direction": "forward",
+      "connector_id": null,
+      "scene_polyline_xyz_m": null
+    }
+  ],
+  "connectors": [
+    {
+      "connector_id": "E2",
+      "from_node_id": "E2",
+      "to_node_id": "E2T",
+      "kind": "elevator",
+      "accessible": true
+    },
+    {
+      "connector_id": "E4",
+      "from_node_id": "E4",
+      "to_node_id": "E4T",
+      "kind": "elevator",
+      "accessible": true
+    }
+  ],
+  "render_2d": {
+    "legacy_geometry_url": "/api/map",
+    "base_map_url": "/base-map.js"
+  },
+  "render_3d": {
+    "status": "unconfigured",
+    "model_url": null,
+    "model_version": null
+  }
+}
