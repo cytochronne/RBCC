@@ -3,5 +3,6 @@
 *.bat text eol=crlf
 *.csv -text
 *.sqlite binary
+*.pdf binary
 *.png binary
 *.jpg binary
