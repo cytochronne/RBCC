@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AeroSim · 云港国际机场</title>
+<style>/*style.css*/</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo" data-icon="plane"></span>AeroSim</div>
+  <div class="airport">云港国际机场 <b>T1</b></div>
+  <div class="simFlag"><i></i>模拟数据</div>
+  <div class="scenario" id="scenarios"></div>
+  <div class="date"><span data-icon="calendar"></span>2026.12.17</div>
+  <button data-action="reset" class="square" title="重置模拟" data-icon="reset" aria-label="重置模拟"></button>
+  <button data-action="export" class="outline" title="导出当前快照与运行记录"><span data-icon="download"></span><span class="optional">导出</span></button>
+</header>
+<main>
+  <section class="mapcard panel" id="mapcard">
+    <div class="toolbar">
+      <div id="floors"></div>
+      <div class="tools">
+        <button class="square" data-action="find" data-icon="search" title="搜索设施" aria-label="搜索设施"></button>
+        <button class="outline" data-action="layers"><span data-icon="layers"></span><span class="optional">图层</span><span data-icon="down"></span></button>
+        <button class="square" data-action="expand" data-icon="maximize" title="展开地图" aria-label="展开地图"></button>
+      </div>
+      <div class="popup" id="popup" hidden></div>
+    </div>
+    <div class="canvas" id="canvas">
+      <svg id="map" viewBox="0 0 1120 620" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="航站楼平面图">
+        <g id="base"></g><g id="network"></g><g id="route"></g><g id="rooms"></g><g id="person"></g>
+      </svg>
+      <div class="zoomtools"><button class="square" data-icon="zoom" title="放大" data-action="in" aria-label="放大"></button><button class="square" data-icon="minus" data-action="out" title="缩小" aria-label="缩小"></button><button class="square" data-icon="locate" data-action="locate" title="定位旅客" aria-label="定位旅客"></button></div>
+      <div id="toast" role="status" hidden></div>
+    </div>
+    <div class="legend"><span><i class="line"></i>预设路线</span><span><i class="person"></i>旅客位置</span><em></em><span><i class="green"></i>开放</span><span><i class="orange"></i>受限</span><span><i class="grey"></i>关闭</span><span class="muted optional">队列圆点为示意</span></div>
+    <div class="journey">
+      <label><span data-icon="user"></span><select id="profile" aria-label="旅客预设"></select><span data-icon="down"></span></label>
+      <label class="routeSelect"><span data-icon="route"></span><select id="preset" aria-label="预设路线"></select><span data-icon="down"></span></label>
+      <button data-action="options" title="设置回放条件" aria-label="设置回放条件" class="square" data-icon="sliders"></button>
+      <button data-action="journey" class="stage" id="stage"></button>
+    </div>
+  </section>
+  <aside>
+   <button id="ticket" class="ticket" data-action="flights" aria-label="查看航班与办理时限"></button>
+   <section class="panel inspector">
+    <nav id="tabs"></nav>
+    <div id="details"></div>
+   </section>
+  </aside>
+  <section class="panel timeline">
+   <div class="timectrl">
+    <button class="now" id="now" data-action="time" title="跳至指定时刻"></button>
+    <button class="square" data-action="prev" title="上一个事件" aria-label="上一个事件" data-icon="prev"></button>
+    <button class="play" data-action="play" id="play" title="播放或暂停" aria-label="播放或暂停"></button>
+    <button class="square" data-action="next" title="下一个事件" aria-label="下一个事件" data-icon="next"></button>
+    <label class="speed"><select id="speed" aria-label="回放倍速"><option value="1">1×</option><option value="30">30×</option><option value="60">60×</option><option value="300" selected>300×</option><option value="900">900×</option><option value="1800">1800×</option></select><span data-icon="down"></span></label>
+   </div>
+   <div class="track">
+    <div id="markers"></div>
+    <input type="range" min="300" max="1380" step="1" value="760" id="scrub" aria-label="模拟时间">
+    <div id="ticks"></div>
+   </div>
+  </section>
+ </main>
+ <dialog id="modal"></dialog>
+<script>
+const DATA=/*DATA*/;
+/*icons.js*/
+/*model.js*/
+/*map.js*/
+/*app.js*/
+</script>
+</body></html>

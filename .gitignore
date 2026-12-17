@@ -1,0 +1,28 @@
+# Local Python and JavaScript tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+
+# Local settings, secrets and editor files
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+
+# Temporary database files and snapshots downloaded from the simulator
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+AeroSim-*.json
