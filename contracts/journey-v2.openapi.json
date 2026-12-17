@@ -1,0 +1,2698 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GateMate / RBCC Journey Contract",
+    "version": "2.0.0-draft",
+    "description": "Proposed design, not a running API. Legacy /api endpoints unchanged. All external routing and real-3D geometry are future adapters."
+  },
+  "paths": {
+    "/api/v2/journeys": {
+      "post": {
+        "operationId": "createJourney",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JourneyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision, plan, candidate or map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or stage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Input"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/journeys/{journey_id}": {
+      "get": {
+        "operationId": "getJourney",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JourneyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision, plan, candidate or map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or stage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "journey_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/journeys/{journey_id}/candidates": {
+      "post": {
+        "operationId": "calculateCandidates",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision, plan, candidate or map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or stage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRequest"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "journey_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/journeys/{journey_id}/commands": {
+      "post": {
+        "operationId": "applyCommand",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JourneyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision, plan, candidate or map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or stage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "journey_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/maps/{map_version}": {
+      "get": {
+        "operationId": "getIndoorMap",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndoorMap"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision, plan, candidate or map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or stage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "map_version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "GeoPoint": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string",
+            "enum": [
+              "GCJ-02",
+              "WGS84"
+            ]
+          },
+          "lon": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "lat": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          }
+        },
+        "required": [
+          "crs",
+          "lon",
+          "lat"
+        ],
+        "additionalProperties": false
+      },
+      "Place": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeoPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "AirportRef": {
+        "type": "object",
+        "properties": {
+          "airport_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "terminal_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "map_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "synthetic": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "airport_id",
+          "terminal_id",
+          "map_version",
+          "synthetic"
+        ],
+        "additionalProperties": false
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string",
+            "enum": [
+              "YG206",
+              "FL001"
+            ]
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "NORMAL_DAY",
+              "PEAK_HOUR",
+              "DISRUPTION"
+            ]
+          },
+          "speed_mps": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 2
+          },
+          "step_free": {
+            "type": "boolean"
+          },
+          "bag": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "coffee_min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+          },
+          "rest_min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+          },
+          "buffer_min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 45
+          },
+          "strict_buffer": {
+            "type": "boolean"
+          },
+          "wc": {
+            "type": "boolean"
+          },
+          "prefer": {
+            "type": "string",
+            "enum": [
+              "time",
+              "walk",
+              "wait"
+            ]
+          }
+        },
+        "required": [
+          "flight_id",
+          "scenario",
+          "speed_mps",
+          "step_free",
+          "bag",
+          "online",
+          "coffee_min",
+          "rest_min",
+          "buffer_min",
+          "strict_buffer",
+          "wc",
+          "prefer"
+        ],
+        "additionalProperties": false
+      },
+      "Input": {
+        "type": "object",
+        "properties": {
+          "execution_context": {
+            "type": "string",
+            "enum": [
+              "simulation",
+              "real"
+            ]
+          },
+          "airport": {
+            "$ref": "#/components/schemas/AirportRef"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Place"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depart_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "transit",
+                "driving",
+                "walking"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "manual_entry": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "node_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "entry_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  }
+                },
+                "required": [
+                  "node_id",
+                  "entry_at"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "execution_context",
+          "airport",
+          "profile",
+          "origin",
+          "depart_at",
+          "modes",
+          "manual_entry"
+        ],
+        "additionalProperties": false,
+        "description": "Exactly one input mode: outdoor with origin/depart_at/modes, or airport-only with manual_entry.",
+        "oneOf": [
+          {
+            "properties": {
+              "origin": {
+                "$ref": "#/components/schemas/Place"
+              },
+              "depart_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              "modes": {
+                "minItems": 1
+              },
+              "manual_entry": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "origin": {
+                "type": "null"
+              },
+              "depart_at": {
+                "type": "null"
+              },
+              "modes": {
+                "maxItems": 0
+              },
+              "manual_entry": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "Point2": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "GeoPolyline": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string",
+            "enum": [
+              "GCJ-02",
+              "WGS84"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lon": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "lat": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                }
+              },
+              "required": [
+                "lon",
+                "lat"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 2
+          }
+        },
+        "required": [
+          "crs",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "amap",
+              "manual"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "synthetic",
+              "live",
+              "user_report"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transit",
+              "driving",
+              "walking"
+            ]
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "depart_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "eta": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "duration_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_cny": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step_free": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "not_accessible",
+              "unknown"
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "route_id",
+          "provider",
+          "source",
+          "observed_at",
+          "valid_until",
+          "mode",
+          "origin",
+          "destination",
+          "depart_at",
+          "eta",
+          "duration_s",
+          "distance_m",
+          "cost_cny",
+          "step_free",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "Handoff": {
+        "type": "object",
+        "properties": {
+          "airport": {
+            "$ref": "#/components/schemas/AirportRef"
+          },
+          "outdoor_destination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Place"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entry_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "entry_floor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "outdoor_eta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transfer_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entry_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "mapping_status": {
+            "type": "string",
+            "enum": [
+              "synthetic",
+              "verified",
+              "user_selected"
+            ]
+          },
+          "transfer_source": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "measured",
+              "user_estimate",
+              "not_applicable"
+            ]
+          },
+          "requires_confirmation": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "airport",
+          "outdoor_destination",
+          "entry_node_id",
+          "entry_floor_id",
+          "outdoor_eta",
+          "transfer_s",
+          "entry_at",
+          "mapping_status",
+          "transfer_source",
+          "requires_confirmation"
+        ],
+        "additionalProperties": false
+      },
+      "OutdoorSegment": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "duration_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "phase": {
+            "const": "outdoor",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "walk",
+              "transit",
+              "drive",
+              "wait",
+              "transfer"
+            ]
+          },
+          "route_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "geometry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeoPolyline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_at",
+          "end_at",
+          "duration_s",
+          "label",
+          "phase",
+          "kind",
+          "route_id",
+          "geometry"
+        ],
+        "additionalProperties": false
+      },
+      "HandoffSegment": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "duration_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "phase": {
+            "const": "handoff",
+            "type": "string"
+          },
+          "kind": {
+            "const": "transfer",
+            "type": "string"
+          },
+          "entry_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_at",
+          "end_at",
+          "duration_s",
+          "label",
+          "phase",
+          "kind",
+          "entry_node_id"
+        ],
+        "additionalProperties": false
+      },
+      "IndoorSegment": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "duration_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "phase": {
+            "const": "indoor",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "move",
+              "queue",
+              "service",
+              "rest",
+              "opening"
+            ]
+          },
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "from_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "to_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "movement_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_at",
+          "end_at",
+          "duration_s",
+          "label",
+          "phase",
+          "kind",
+          "task_id",
+          "from_node_id",
+          "to_node_id",
+          "edge_id",
+          "movement_type",
+          "distance_m"
+        ],
+        "additionalProperties": false
+      },
+      "Segment": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OutdoorSegment"
+          },
+          {
+            "$ref": "#/components/schemas/HandoffSegment"
+          },
+          {
+            "$ref": "#/components/schemas/IndoorSegment"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "phase",
+          "mapping": {
+            "outdoor": "#/components/schemas/OutdoorSegment",
+            "handoff": "#/components/schemas/HandoffSegment",
+            "indoor": "#/components/schemas/IndoorSegment"
+          }
+        }
+      },
+      "Milestone": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "arrival_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "complete_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "wait_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "service_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "margin_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "task_id",
+          "node_id",
+          "arrival_at",
+          "complete_at",
+          "wait_s",
+          "service_s",
+          "deadline_at",
+          "margin_s"
+        ],
+        "additionalProperties": false
+      },
+      "IndoorSummary": {
+        "type": "object",
+        "properties": {
+          "solver": {
+            "const": "PAJP-P0",
+            "type": "string"
+          },
+          "plan_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "data_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "map_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "tight",
+              "late",
+              "blocked",
+              "needs_info"
+            ]
+          },
+          "security": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Milestone"
+            }
+          },
+          "reason_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "first_late": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leave_rest_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coffee_s": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "solver",
+          "plan_version",
+          "data_version",
+          "map_version",
+          "status",
+          "security",
+          "milestones",
+          "reason_codes",
+          "first_late",
+          "leave_rest_by",
+          "coffee_s"
+        ],
+        "additionalProperties": false
+      },
+      "FullPlan": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "tight",
+              "late",
+              "blocked",
+              "needs_info"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "basis_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outdoor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Handoff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indoor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndoorSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            }
+          },
+          "reason_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan_id",
+          "status",
+          "created_at",
+          "basis_revision",
+          "outdoor",
+          "handoff",
+          "indoor",
+          "segments",
+          "reason_codes",
+          "next_action"
+        ],
+        "additionalProperties": false
+      },
+      "Candidate": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "based_on_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/FullPlan"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "based_on_revision",
+          "valid_until",
+          "input",
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "Progress": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "outdoor",
+              "handoff",
+              "indoor",
+              "complete"
+            ]
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_outdoor_eta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actual_entry_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actual_entry_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "done_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "uniqueItems": true
+          },
+          "boarded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phase",
+          "observed_at",
+          "latest_outdoor_eta",
+          "position_node_id",
+          "actual_entry_at",
+          "actual_entry_node_id",
+          "done_tasks",
+          "boarded"
+        ],
+        "additionalProperties": false
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "cursor_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+          },
+          "done_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "uniqueItems": true
+          },
+          "boarded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "plan_id",
+          "cursor_at",
+          "done_tasks",
+          "boarded"
+        ],
+        "additionalProperties": false
+      },
+      "JourneyView": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "const": "2.0-draft",
+            "type": "string"
+          },
+          "journey_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "preview",
+              "live"
+            ]
+          },
+          "guidance_state": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "ready",
+              "awaiting_confirmation",
+              "paused",
+              "completed"
+            ]
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input"
+          },
+          "active_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Candidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "contract_version",
+          "journey_id",
+          "revision",
+          "timezone",
+          "mode",
+          "guidance_state",
+          "input",
+          "active_plan",
+          "progress",
+          "preview",
+          "pending_candidate"
+        ],
+        "additionalProperties": false
+      },
+      "CandidateRequest": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input"
+          }
+        },
+        "required": [
+          "revision",
+          "input"
+        ],
+        "additionalProperties": false
+      },
+      "CandidateResponse": {
+        "type": "object",
+        "properties": {
+          "journey_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "journey_id",
+          "revision",
+          "candidates",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "Command": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "accept_candidate",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "candidate_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "candidate_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "start_preview",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "plan_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "seek_preview",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "cursor_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  }
+                },
+                "required": [
+                  "run_id",
+                  "cursor_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "end_preview",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "run_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "start_live",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "plan_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "report_eta",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "eta": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  },
+                  "observed_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  },
+                  "route_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "provider",
+                      "user_report",
+                      "simulation"
+                    ]
+                  }
+                },
+                "required": [
+                  "eta",
+                  "observed_at",
+                  "route_id",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "confirm_arrival",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "entry_node_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "actual_entry_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  },
+                  "map_version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "user_report",
+                      "verified_observation",
+                      "simulation"
+                    ]
+                  }
+                },
+                "required": [
+                  "entry_node_id",
+                  "actual_entry_at",
+                  "map_version",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "report_wait",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 120
+                  }
+                },
+                "required": [
+                  "minutes"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "confirm_task",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "task_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "simulate_gate",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "advance_live_simulation",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "RFC3339 with explicit UTC offset; airport time zone is Asia/Shanghai in P0."
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "simulate_closure",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "facility_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "facility_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "const": "decline_candidate",
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "properties": {
+                  "candidate_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "candidate_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "command_id",
+              "action",
+              "args"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "current_revision"
+        ],
+        "additionalProperties": false
+      },
+      "Floor": {
+        "type": "object",
+        "properties": {
+          "floor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string"
+          },
+          "width_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "height_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "elevation_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_to_scene_matrix": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 16,
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "floor_id",
+          "name",
+          "width_m",
+          "height_m",
+          "elevation_m",
+          "local_to_scene_matrix"
+        ],
+        "additionalProperties": false
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "floor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "xy_m": {
+            "$ref": "#/components/schemas/Point2"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "floor_id",
+          "xy_m",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "Edge": {
+        "type": "object",
+        "properties": {
+          "edge_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "from_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "to_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "polyline_m": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point2"
+            },
+            "minItems": 2
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "step_free": {
+            "type": "boolean"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "bidirectional",
+              "forward",
+              "oneway",
+              "one_way",
+              "directed"
+            ]
+          },
+          "connector_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scene_polyline_xyz_m": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "edge_id",
+          "from_node_id",
+          "to_node_id",
+          "polyline_m",
+          "distance_m",
+          "kind",
+          "step_free",
+          "direction",
+          "connector_id",
+          "scene_polyline_xyz_m"
+        ],
+        "additionalProperties": false
+      },
+      "Connector": {
+        "type": "object",
+        "properties": {
+          "connector_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "from_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "to_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string"
+          },
+          "accessible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connector_id",
+          "from_node_id",
+          "to_node_id",
+          "kind",
+          "accessible"
+        ],
+        "additionalProperties": false
+      },
+      "IndoorMap": {
+        "type": "object",
+        "properties": {
+          "airport": {
+            "$ref": "#/components/schemas/AirportRef"
+          },
+          "coordinate_frame": {
+            "const": "local-floor-metres",
+            "type": "string"
+          },
+          "floors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Floor"
+            },
+            "minItems": 1
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            },
+            "minItems": 1
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            }
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connector"
+            }
+          },
+          "render_2d": {
+            "type": "object",
+            "properties": {
+              "legacy_geometry_url": {
+                "type": "string"
+              },
+              "base_map_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "legacy_geometry_url",
+              "base_map_url"
+            ],
+            "additionalProperties": false
+          },
+          "render_3d": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unconfigured",
+                  "calibrated"
+                ]
+              },
+              "model_url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "model_version": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "model_url",
+              "model_version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "airport",
+          "coordinate_frame",
+          "floors",
+          "nodes",
+          "edges",
+          "connectors",
+          "render_2d",
+          "render_3d"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

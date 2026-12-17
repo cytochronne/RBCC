@@ -1,0 +1,8 @@
+{
+  "revision": 0,
+  "command_id": "cmd-demo-1",
+  "action": "accept_candidate",
+  "args": {
+    "candidate_id": "candidate-demo-002"
+  }
+}
