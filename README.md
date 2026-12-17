@@ -4,6 +4,10 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 [![云途机场出发助手 · 点击查看中英双语演示](demo/Yuntu-cover.jpg)](https://raw.githubusercontent.com/cytochronne/RBCC/main/demo/Yuntu-ZH-EN.mp4)
 
+## 白云 T2 三维预演
+
+从桌面端首页进入「3D 室内预演」，也可以下载 [独立 HTML](frontend/dist/indoor.html) 在本地打开。外轮廓和登机口采用 OpenStreetMap 数据，室内布局、换层与无障碍服务用于流程模拟。详见[运行、数据来源与测试说明](doc/t2-indoor.md)。
+
 ## 本地部署和助手配置
 
 [Windows、macOS 和 Linux 本地启动与 OpenAI 配置指南](doc/local-setup.md)

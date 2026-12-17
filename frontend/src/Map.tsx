@@ -196,6 +196,13 @@ export default function Terminal({
   playing: boolean;
 }) {
   const floors = floorLabels(g);
+  const indoor = new URLSearchParams({
+    gate: s.gate,
+    origin: s.profile.origin === "M1" ? "B1" : s.profile.origin === "BUS" ? "1F" : "3F",
+    bag: String(Number(s.profile.bag)),
+    online: String(Number(s.profile.online)),
+    accessible: String(Number(s.profile.step_free)),
+  });
   const [viewer, view] = useState(false);
   const [searching, search] = useState(false);
   const map = useRef<HTMLElement>(null);
@@ -297,6 +304,17 @@ export default function Terminal({
           <MapPin />
           {s.t2 ? "白云 T2" : "T1 航站楼"} <span>/</span> {floors[floor]}
         </h2>
+        {s.t2 && (
+          <a
+            className="indoorLink"
+            href={"/assets/indoor.html#" + indoor.toString()}
+            target="_blank"
+            rel="noreferrer"
+            onClick={pause}
+          >
+            3D 室内预演
+          </a>
+        )}
         {s.t2 && (
           <button
             className="seekButton"

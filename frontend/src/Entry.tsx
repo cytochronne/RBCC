@@ -232,6 +232,9 @@ export function Entry({
             {logo}云途<span>GateMate</span>
           </div>
           <div className="entryActions">
+            <a className="indoorLink" href="/assets/indoor.html" target="_blank" rel="noreferrer">
+              3D 室内预演
+            </a>
             <a href="?demo=legacy">原版调试</a>
             <button className="edit" onClick={() => view(true)}>
               <MapPinned />

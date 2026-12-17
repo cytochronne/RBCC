@@ -512,3 +512,32 @@
     right: 7px;
   }
 }
+
+.entryActions .indoorLink,
+.mapHead .indoorLink {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--blue);
+  color: white;
+  font-weight: 600;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.mapHead .indoorLink {
+  margin-left: auto;
+}
+.mapHead:has(.indoorLink) .legend {
+  display: none;
+}
+.mapHead .indoorLink + .seekButton {
+  margin-left: 6px;
+}
+@media (max-width: 860px) {
+  .mapHead .indoorLink, .entryActions .indoorLink {
+    display: none;
+  }
+  .mapHead .indoorLink + .seekButton {
+    margin-left: auto;
+  }
+}
