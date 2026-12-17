@@ -37,6 +37,11 @@ import {
   Coffee,
   Toilet,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  PanelRightClose,
+  PanelRightOpen,
+  MoreHorizontal,
 } from "lucide-react";
 import {
   request,
@@ -66,67 +71,74 @@ const icons: Record<string, typeof Plane> = {
   checkin: ClipboardList,
   border: TicketCheck,
 };
-type Tab = "trip" | "ask" | "map" | "help";
-
 const logo = (
   <span className="logo" aria-hidden="true">
     <PlaneTakeoff size={23} strokeWidth={2.5} />
   </span>
 );
 
-const tabs = [
-  { id: "trip", name: "My trip", Icon: TicketCheck },
-  { id: "ask", name: "Ask", Icon: MessageCircle },
-  { id: "map", name: "Map", Icon: Map },
-  { id: "help", name: "Airport help", Icon: LifeBuoy },
-] as const;
-
 function Header({
   s,
   send,
-  tab,
-  navigate,
+  assistantOpen,
+  toggleAssistant,
+  showHelp,
+  showTools,
+  toolsOpen,
 }: {
   s: State;
   send: Send;
-  tab: Tab;
-  navigate: (tab: Tab) => void;
+  assistantOpen: boolean;
+  toggleAssistant: () => void;
+  showHelp: () => void;
+  showTools: () => void;
+  toolsOpen: boolean;
 }) {
   return (
     <header className="app-header">
       <div className="wrap header-inner">
-        <button className="brand" onClick={() => navigate("trip")}>
+        <div className="brand">
           {logo}
           <span>
-            GateMate<small>Yuntu · Airport departures</small>
+            GateMate<small>Airport departures</small>
           </span>
-        </button>
-        <nav className="app-nav" aria-label="Main navigation">
-          {tabs.map(({ id, name, Icon }) => (
-            <button
-              key={id}
-              className={tab === id ? "chosen" : ""}
-              aria-current={tab === id ? "page" : undefined}
-              onClick={() => navigate(id)}
-            >
-              <Icon /> <span>{name}</span>
-            </button>
-          ))}
-        </nav>
+        </div>
+        <ModeControls s={s} send={send} />
         <div className="controls">
           <span className="sim">
-            <i />
-            Simulation
+            <i /> Simulated data
           </span>
-          <a className="watch" href="/demo">
-            <CirclePlay size={18} /> <span>Watch demo</span>
-          </a>
           <button
-            className="plain reset"
-            aria-label="Reset"
-            onClick={() => send("reset")}
+            className="utility-button"
+            aria-label="Airport help"
+            title="Airport help"
+            onClick={showHelp}
           >
-            <RotateCcw /> <span>Reset</span>
+            <LifeBuoy />
+            <span>Airport help</span>
+          </button>
+          <button
+            className={
+              "utility-button assistant-toggle " +
+              (assistantOpen ? "active" : "")
+            }
+            aria-label="Assistant"
+            title={assistantOpen ? "Collapse assistant" : "Open assistant"}
+            aria-expanded={assistantOpen}
+            aria-controls="assistant-panel"
+            onClick={toggleAssistant}
+          >
+            {assistantOpen ? <PanelRightClose /> : <PanelRightOpen />}{" "}
+            <span>Assistant</span>
+          </button>
+          <button
+            className={"utility-button " + (toolsOpen ? "active" : "")}
+            aria-label="Simulation tools"
+            aria-expanded={toolsOpen}
+            aria-controls="simulation-tools"
+            onClick={showTools}
+          >
+            <MoreHorizontal />
           </button>
         </div>
       </div>
@@ -139,17 +151,17 @@ function TripOverview({
   g,
   t,
   edit,
-  navigate,
-  preview,
   locate,
+  expanded,
+  toggle,
 }: {
   s: State;
   g: Geometry;
   t: number;
   edit: () => void;
-  navigate: (tab: Tab) => void;
-  preview: () => void;
   locate: (id: string) => void;
+  expanded: boolean;
+  toggle: () => void;
 }) {
   const p = s.preview || s.profile,
     f = s.flight;
@@ -161,10 +173,10 @@ function TripOverview({
       : deadline === "checkin"
         ? "Check-in"
         : "Gate";
+  const okay = usable(s);
   const step = s.plan.steps.find(
     (e) => !s.done.includes(e.task) && (s.mode === "plan" || e.end > t),
   );
-  const okay = usable(s);
   const title = s.plan.reason_codes.includes("NO_WHEELCHAIR_ROUTE")
     ? "No wheelchair route available"
     : s.boarded
@@ -172,54 +184,45 @@ function TripOverview({
       : !okay
         ? "Check your timing"
         : s.plan.status === "tight"
-          ? "Your timing is tight"
-          : "You're on time";
+          ? "Tight timing"
+          : "On time";
   return (
-    <div className="journey-overview">
-      <section className="section ticket" aria-label="Flight information">
-        <div className="ticket-top">
-          <div className="flight">
-            <PlaneTakeoff size={19} />
+    <section
+      className="section ticket flight-strip"
+      aria-label="Flight information"
+    >
+      <div className="flight-row">
+        <div className="flight-id">
+          <span className="flight-symbol">
+            <PlaneTakeoff />
+          </span>
+          <div>
+            <small>Flight</small>
             <strong>{f.number}</strong>
-            <small>{f.airline}</small>
-          </div>
-          <span className="ticket-date">{s.date.replaceAll("-", ".")}</span>
-        </div>
-        <div className="cities">
-          <div>
-            <small>FROM</small>
-            <strong>{s.catalog.airport}</strong>
-            <span>{s.catalog.terminal}</span>
-          </div>
-          <div className="air">
-            <Plane />
-          </div>
-          <div>
-            <small>TO</small>
-            <strong>{f.destination}</strong>
-            <span>{f.requires_border ? "International" : "Domestic"}</span>
           </div>
         </div>
-        <div className="ticket-stats">
+        <div className="flight-route">
+          <small>
+            {s.catalog.terminal} · {f.airline}
+          </small>
+          <strong>
+            {s.catalog.airport}
+            <ArrowRight />
+            {f.destination}
+          </strong>
+        </div>
+        <div className="flight-metrics">
           <div className="stat">
             <small>Departure</small>
             <b>{f.departure}</b>
           </div>
           <div className="stat">
             <small>Gate</small>
-            <b className="blue">{s.gate}</b>
+            <b>{s.gate}</b>
           </div>
-          <div className="stat">
-            <small>{deadlineName} closes</small>
-            <b>{f[deadline as "bag" | "checkin" | "scan"]}</b>
-          </div>
-          <div className="stat">
+          <div className="stat buffer">
             <small>{deadlineName} buffer</small>
-            <b
-              className={
-                s.plan.status === "ok" && !s.alert ? "green" : "orange"
-              }
-            >
+            <b className={okay && s.plan.status === "ok" ? "green" : "orange"}>
               {margin == null || s.alert ? (
                 "—"
               ) : (
@@ -231,81 +234,99 @@ function TripOverview({
             </b>
           </div>
         </div>
-        <button
-          className="edit-trip"
-          disabled={s.boarded || !!s.proposal}
-          onClick={edit}
-        >
-          <SlidersHorizontal /> Edit trip <ChevronRight className="trailing" />
-        </button>
-      </section>
-      <section
-        className={
-          "trip-status section " +
-          (!okay || s.plan.status === "tight" ? "status-warning" : "")
-        }
-        aria-live="polite"
-      >
-        <div className="status-heading">
-          <span className="status-icon">
-            {okay ? <CheckCircle2 /> : <AlertTriangle />}
-          </span>
+        <div className="flight-buttons">
+          <button onClick={edit} disabled={s.boarded || !!s.proposal}>
+            <SlidersHorizontal /> Edit trip
+          </button>
+          <button
+            className="ticket-toggle"
+            aria-label={
+              expanded ? "Collapse flight details" : "Expand flight details"
+            }
+            aria-expanded={expanded}
+            aria-controls="flight-details"
+            onClick={toggle}
+          >
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <div className="flight-details" id="flight-details">
           <div>
-            <h2>{title}</h2>
-            <p>
-              {s.boarded
-                ? "Have a great flight!"
-                : s.alert ||
-                  (!okay
-                    ? "Review your settings before continuing."
-                    : `Estimated gate scan at ${s.plan.times.scan}`)}
-            </p>
+            <small>Travel date</small>
+            <strong>{s.date}</strong>
+          </div>
+          <div>
+            <small>Route type</small>
+            <strong>{f.requires_border ? "International" : "Domestic"}</strong>
+          </div>
+          <div>
+            <small>{deadlineName} closes</small>
+            <strong>{f[deadline as "bag" | "checkin" | "scan"]}</strong>
+          </div>
+          <div>
+            <small>Estimated gate scan</small>
+            <strong>{s.plan.times.scan || "—"}</strong>
+          </div>
+          <div>
+            <small>Airport entry</small>
+            <strong>
+              {g.facilities[p.origin]?.name || p.origin} · {p.start}
+            </strong>
+          </div>
+          <div>
+            <small>Mobility preference</small>
+            <strong>
+              {p.wheelchair
+                ? "Wheelchair"
+                : p.step_free
+                  ? "Step-free"
+                  : "Standard route"}
+            </strong>
           </div>
         </div>
-        {!s.boarded && okay && step && (
-          <div className="next-card">
-            <div>
-              <small>{s.mode === "plan" ? "First step" : "Next step"}</small>
-              <strong>{step.label}</strong>
-              <span>
-                {g.nodes[step.dst]?.floor_id} · {step.dst} ·{" "}
-                {clock(step.arrival)} arrival
-              </span>
-            </div>
-            <button
-              className="plain"
-              onClick={() => locate(step.dst)}
-              aria-label="View route on map"
-            >
-              <ArrowRight />
-            </button>
-          </div>
+      )}
+      <div className="flight-status">
+        <span
+          className={
+            !okay || s.plan.status === "tight"
+              ? "status-label attention"
+              : "status-label"
+          }
+        >
+          {okay ? <CheckCircle2 /> : <AlertTriangle />}
+          {title}
+        </span>
+        {okay && !s.boarded && step && (
+          <button
+            className="next-step-link"
+            onClick={() => locate(step.dst)}
+            aria-label="View route on map"
+          >
+            <small>{s.mode === "plan" ? "First step" : "Next step"}</small>
+            <strong>{step.label}</strong>
+            <span>
+              {g.nodes[step.dst]?.floor_id} · {clock(step.arrival)}
+            </span>
+            <ChevronRight />
+          </button>
         )}
-        <div className="trip-meta">
-          <Clock3 size={16} />{" "}
+        {!okay && (
+          <span className="route-warning-text">
+            {s.alert || "Review your journey settings."}
+          </span>
+        )}
+        <span className="flight-time">
+          <Clock3 />{" "}
           {s.mode === "plan"
             ? "Airport start " + p.start
             : "Simulated time " + clock(t)}{" "}
           <span>·</span>{" "}
-          {p.wheelchair
-            ? "Wheelchair"
-            : p.step_free
-              ? "Step-free"
-              : "Standard route"}
-        </div>
-        {!s.boarded && (
-          <button
-            className="primary overview-cta"
-            disabled={!okay || !!s.proposal}
-            onClick={s.mode === "plan" ? preview : () => navigate("map")}
-          >
-            {s.mode === "plan" ? <Play /> : <Navigation />}
-            {s.mode === "plan" ? "Preview route" : "Continue on map"}{" "}
-            <ChevronRight className="trailing" />
-          </button>
-        )}
-      </section>
-    </div>
+          {p.wheelchair ? "Wheelchair" : p.step_free ? "Step-free" : "Standard"}
+        </span>
+      </div>
+    </section>
   );
 }
 
@@ -349,6 +370,7 @@ function Timeline({
   speed,
   rate,
   show,
+  locate,
 }: {
   s: State;
   g: Geometry;
@@ -359,6 +381,7 @@ function Timeline({
   speed: number;
   rate: (v: number) => void;
   show: () => void;
+  locate: (id: string) => void;
 }) {
   const p = s.preview || s.profile,
     plan = s.plan;
@@ -418,7 +441,14 @@ function Timeline({
                 }
               >
                 <b>{clock(e.end)}</b>
-                <i>{done ? <Check /> : <Icon />}</i>
+                <button
+                  className="track-stop"
+                  aria-label={"Locate " + e.label}
+                  disabled={!g.facilities[e.dst]}
+                  onClick={() => locate(e.dst)}
+                >
+                  <i>{done ? <Check /> : <Icon />}</i>
+                </button>
                 <span>{e.task === "scan" ? s.gate + " scan" : e.label}</span>
               </div>
             );
@@ -429,7 +459,6 @@ function Timeline({
           {s.alert || "No available route. Check your trip settings."}
         </p>
       )}
-      <ModeControls s={s} send={send} />
       <div className="playback">
         {planMode ? (
           <>
@@ -596,11 +625,13 @@ function Guidance({
   send,
   g,
   visible,
+  collapse,
 }: {
   s: State;
   g: Geometry;
   send: Send;
   visible: boolean;
+  collapse: () => void;
 }) {
   const p = s.preview || s.profile,
     plan = s.plan;
@@ -624,7 +655,9 @@ function Guidance({
   };
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+    if (box.current)
+      box.current.scrollTop =
+        s.messages.length || pending ? box.current.scrollHeight : 0;
   }, [s.messages.at(-1)?.text, s.mode, s.proposal, pending, visible]);
   const ask = async (text: string) => {
     if (pending) return;
@@ -636,7 +669,7 @@ function Guidance({
     }
   };
   return (
-    <aside className="section guidance">
+    <aside className="section guidance" id="assistant-panel" hidden={!visible}>
       <div className="agentHead">
         <i>
           <Sparkles />
@@ -655,6 +688,13 @@ function Guidance({
                     : "Ready")
               : "Offline"}
         </small>
+        <button
+          className="plain collapse-agent"
+          aria-label="Collapse assistant"
+          onClick={collapse}
+        >
+          <PanelRightClose />
+        </button>
       </div>
       <div className="feed" ref={box} aria-live="polite">
         {s.boarded ? (
@@ -872,12 +912,23 @@ function JourneyActions({ s, send, g }: { s: State; send: Send; g: Geometry }) {
   return (
     <section className="section journey-actions">
       <h2>
-        <BellRing /> {offer ? "Review changes" : "Simulation controls"}
+        <BellRing />{" "}
+        {offer
+          ? "Review changes"
+          : s.preview
+            ? "Review trial route"
+            : s.boarded
+              ? "Journey complete"
+              : "Simulation controls"}
       </h2>
       <p className="muted">
         {offer
           ? "Review the new timing before applying it."
-          : "Try changes to your simulated journey."}
+          : s.preview
+            ? "Keep this route or return to your original plan."
+            : s.boarded
+              ? "Your simulation has finished."
+              : "Try changes to your simulated journey."}
       </p>
       <div className="suggestions">
         {offer ? (
@@ -974,12 +1025,12 @@ function Help({
   s,
   g,
   locate,
-  navigate,
+  ask,
 }: {
   s: State;
   g: Geometry;
   locate: (id: string) => void;
-  navigate: (tab: Tab) => void;
+  ask: () => void;
 }) {
   const groups = [
     {
@@ -1099,20 +1150,54 @@ function Help({
         })}
         {!facilities.length && <p>No matching facilities in this terminal.</p>}
       </div>
-      <button className="primary" onClick={() => navigate("ask")}>
+      <button className="primary" onClick={ask}>
         <MessageCircle /> Ask GateMate about airport services
       </button>
     </section>
   );
 }
 
+function HelpDialog({
+  s,
+  g,
+  locate,
+  ask,
+  close,
+}: {
+  s: State;
+  g: Geometry;
+  locate: (id: string) => void;
+  ask: () => void;
+  close: () => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  useEffect(() => modal.current?.showModal(), []);
+  return (
+    <dialog
+      ref={modal}
+      className="services-dialog"
+      aria-label="Airport services"
+      onCancel={close}
+    >
+      <button
+        className="plain service-close"
+        aria-label="Close airport help"
+        onClick={close}
+      >
+        <X />
+      </button>
+      <Help {...{ s, g, locate, ask }} />
+    </dialog>
+  );
+}
+
 function App() {
-  const [tab, setTab] = useState<Tab>("trip");
+  const [assistantOpen, setAssistantOpen] = useState(
+    () => window.matchMedia("(min-width: 900px)").matches,
+  );
+  const [ticketExpanded, setTicketExpanded] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [focus, setFocus] = useState<{ id: string; sequence: number }>();
-  const navigate = (next: Tab) => {
-    setTab(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
-  };
   const [s, update] = useState<State>(),
     [g, geometry] = useState<Geometry>();
   const [error, warn] = useState(""),
@@ -1214,7 +1299,11 @@ function App() {
   const locate = (id: string) => {
     if (g.facilities[id])
       setFocus((old) => ({ id, sequence: (old?.sequence || 0) + 1 }));
-    navigate("map");
+    close();
+    if (window.matchMedia("(max-width: 899px)").matches)
+      requestAnimationFrame(() =>
+        document.querySelector(".map")?.scrollIntoView({ block: "nearest" }),
+      );
   };
   const lastReminded = s.reminded.at(-1);
   const leaveReminder =
@@ -1232,35 +1321,22 @@ function App() {
   const pendingChange = s.proposal || s.live_candidate;
   return (
     <>
-      <Header s={s} send={send} tab={tab} navigate={navigate} />
-      <main className={"wrap workspace view-" + tab}>
-        <div className="page-title">
-          <div>
-            <h1>
-              {
-                {
-                  trip: "Your airport journey",
-                  ask: "How can we help?",
-                  map: "Find your way",
-                  help: "Airport services",
-                }[tab]
-              }
-            </h1>
-            <p>
-              {
-                {
-                  trip: "Know what to do next, all the way to your gate.",
-                  ask: "Ask a question or change your journey.",
-                  map: "Explore your route through the terminal.",
-                  help: "Find facilities and assistance in the terminal.",
-                }[tab]
-              }
-            </p>
-          </div>
-          <span className="simulation-label">
-            <Info size={15} /> Simulated airport & flight data
-          </span>
-        </div>
+      <Header
+        s={s}
+        send={send}
+        assistantOpen={assistantOpen}
+        toggleAssistant={() => setAssistantOpen((v) => !v)}
+        showHelp={() => popup("help")}
+        showTools={() => setToolsOpen((v) => !v)}
+        toolsOpen={toolsOpen}
+      />
+      <main className="wrap workbench">
+        <TripOverview
+          {...{ s, g, t, locate }}
+          edit={() => popup("edit")}
+          expanded={ticketExpanded}
+          toggle={() => setTicketExpanded((v) => !v)}
+        />
         {(s.alert || leaveReminder || pendingChange) && (
           <div className="journey-alert" role="status">
             <BellRing />
@@ -1275,62 +1351,68 @@ function App() {
               <p>
                 {s.alert ||
                   leaveReminder ||
-                  "Review the new route and timing in Simulation controls."}
+                  "Review the new route and timing below."}
               </p>
             </div>
-            {pendingChange && (
-              <button
-                onClick={() => {
-                  if (tab === "help") navigate("trip");
-                  window.requestAnimationFrame(() =>
-                    document
-                      .querySelector(".journey-actions")
-                      ?.scrollIntoView({ block: "center" }),
-                  );
-                }}
-              >
-                Review
-              </button>
-            )}
           </div>
         )}
-        <div className="workspace-content">
-          <div className="trip-column">
-            <TripOverview
-              {...{ s, g, t, navigate, locate }}
-              edit={() => popup("edit")}
-              preview={() => {
-                navigate("map");
-                send("preview").then(() => {
-                  if (
-                    state.current?.mode === "preview" &&
-                    usable(state.current)
-                  )
-                    play(true);
-                });
-              }}
-            />
-            <Timeline
-              {...{ s, g, t, send, playing, play, speed, rate }}
-              show={() => popup("detail")}
-            />
+        <div
+          className={
+            "journey-body " +
+            (assistantOpen ? "assistant-open" : "assistant-closed")
+          }
+        >
+          <div className="primary-map">
+            <Terminal s={s} g={g} t={t} focus={focus} send={send} />
           </div>
-          <div className="map-column">
-            <div className="map-panel">
-              <Terminal s={s} g={g} t={t} focus={focus} send={send} />
-              {tab === "trip" && (
-                <button className="map-link" onClick={() => navigate("map")}>
-                  <Map /> Explore airport map{" "}
-                  <ChevronRight className="trailing" />
-                </button>
-              )}
-            </div>
+          <Guidance
+            s={s}
+            g={g}
+            send={send}
+            visible={assistantOpen}
+            collapse={() => setAssistantOpen(false)}
+          />
+        </div>
+        {(pendingChange || s.preview) && (
+          <div className="route-review">
             <JourneyActions s={s} g={g} send={send} />
           </div>
-          <Guidance s={s} g={g} send={send} visible={tab === "ask"} />
-          <Help s={s} g={g} navigate={navigate} locate={locate} />
-        </div>
+        )}
+        <Timeline
+          {...{ s, g, t, send, playing, play, speed, rate, locate }}
+          show={() => popup("detail")}
+        />
       </main>
+      {toolsOpen && (
+        <div id="simulation-tools" className="tools-flyout section">
+          <div className="tools-flyout-head">
+            <strong>Simulation tools</strong>
+            <button
+              className="plain"
+              aria-label="Close simulation tools"
+              onClick={() => setToolsOpen(false)}
+            >
+              <X />
+            </button>
+          </div>
+          {!pendingChange && !s.preview && (
+            <JourneyActions s={s} g={g} send={send} />
+          )}
+          <div className="tools-footer">
+            <a className="watch" href="/demo">
+              <CirclePlay size={18} /> Watch demo
+            </a>
+            <button
+              onClick={() => {
+                send("reset");
+                setToolsOpen(false);
+              }}
+            >
+              <RotateCcw /> Reset
+            </button>
+          </div>
+        </div>
+      )}
       {error && (
         <div className="toast" role="alert">
           {error}
@@ -1338,6 +1420,15 @@ function App() {
       )}
       {dialog === "edit" && <Settings {...{ s, g, send, close }} />}
       {dialog === "detail" && <Details {...{ s, g, close }} />}
+      {dialog === "help" && (
+        <HelpDialog
+          {...{ s, g, locate, close }}
+          ask={() => {
+            close();
+            setAssistantOpen(true);
+          }}
+        />
+      )}
     </>
   );
 }

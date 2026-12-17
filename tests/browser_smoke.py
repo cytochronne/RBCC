@@ -35,7 +35,8 @@ def check_reply_layout(page):
 
     page.route("**/api/journeys/*", saved_messages)
     page.reload()
-    page.get_by_role("button", name="Ask", exact=True).click()
+    if not page.locator(".guidance").is_visible():
+        page.get_by_role("button", name="Assistant", exact=True).click()
     replies = page.locator(".bubble.assistant")
     expect(replies).to_have_count(4)
     expect(replies.first.locator("details")).to_have_count(0)
@@ -70,6 +71,22 @@ def run(page):
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()
 
+    def assistant():
+        if not page.locator(".guidance").is_visible():
+            click("Assistant")
+
+    def hide_assistant():
+        if page.locator(".guidance").is_visible():
+            click("Collapse assistant")
+
+    def tools():
+        if not page.locator("#simulation-tools").is_visible():
+            click("Simulation tools")
+
+    def close_tools():
+        if page.locator("#simulation-tools").is_visible():
+            click("Close simulation tools")
+
     def contains(selector, text):
         expect(page.locator(selector)).to_contain_text(text)
 
@@ -80,24 +97,32 @@ def run(page):
         expect(page.locator(".bubble.assistant")).to_have_count(count + 1, timeout=35000)
 
     contains(".ticket", "MOCK123")
+    expect(page.locator("#flight-details")).to_have_count(0)
+    click("Expand flight details")
+    expect(page.locator("#flight-details")).to_be_visible()
+    click("Collapse flight details")
+    expect(page.locator("#flight-details")).to_have_count(0)
+    assistant()
+    size_before = page.locator(".map").bounding_box()["width"]
+    hide_assistant()
+    assert page.locator(".map").bounding_box()["width"] > size_before + 200
+    expect(page.locator(".timeline")).to_be_visible()
+    assert page.locator(".timeline").bounding_box()["y"] > page.locator(".map").bounding_box()["y"]
     click("View route on map")
     expect(page.locator(".details")).to_be_visible()
     contains(".details", "Bag drop")
-    click("My trip")
-    click("Preview route")
+    click("Close details")
+    click("Start preview")
     expect(page.get_by_role("button", name="Route preview", exact=True)).to_have_attribute("aria-pressed", "true")
     click("Plan trip")
-    click("Ask")
+    assistant()
     contains(".summary", "pass to be scanned")
-    click("Map")
     for floor in ("B1", "L1", "L2"):
         click(floor)
-        assert not re.search(r"[\u4e00-\u9fff]", page.locator("body").text_content())
-    click("Ask")
+        assert not re.search(r"[一-鿿]", page.locator("body").text_content())
     connected = "Offline" not in page.locator(".agentHead").inner_text()
     if connected:
         ask("Preview a 15-minute charging stop after security and before boarding.")
-        click("My trip")
         contains(".track", "Charging")
         click("Back to plan")
     else:
@@ -105,7 +130,6 @@ def run(page):
         click("Send")
         contains(".toast", "Chat needs a model connection")
         expect(page.locator(".bubble.assistant")).to_have_count(0)
-    click("My trip")
     click("Edit trip")
     page.get_by_role("combobox", name="Flight").select_option("FL006")
     page.get_by_label("Checking a bag").uncheck()
@@ -118,36 +142,37 @@ def run(page):
     contains(".ticket", "HC612")
     contains(".track", "Charging")
     expect(page.locator(".track")).not_to_contain_text("Bag drop")
-    click("Ask")
+    assistant()
     contains(".tip", "15 min stay")
-    click("Map")
     click("Charging CH02")
     contains(".details", "Stay 15 min")
     click("Close details")
     click("Start preview")
     page.get_by_label("Speed", exact=True).select_option("600")
     expect(page.locator(".playback")).to_contain_text("Preview complete", timeout=24000)
+    tools()
     click("20 min late")
+    close_tools()
     click("Back to plan")
     contains(".track", "Charging")
     click("Live guidance")
+    tools()
     page.get_by_label("Change gate").select_option("G04")
-    click("My trip")
+    close_tools()
     contains(".ticket", "G04")
     page.reload()
     contains(".ticket", "G04")
     click("Next stop")
     expect(page.locator(".track .past")).to_have_count(2)
     click("Next stop")
-    click("Ask")
+    assistant()
     contains(".feed", "Leave Charging now")
-    click("My trip")
     click("Next stop")
     expect(page.locator(".track .past")).to_have_count(4)
     click("Next stop")
-    click("Ask")
+    assistant()
     contains(".notice", "You're on board")
-    click("My trip")
+    tools()
     click("Reset")
     contains(".ticket", "MOCK123")
     contains(".track", "Bag drop")
@@ -158,10 +183,15 @@ def run(page):
     check_reply_layout(page)
     page.set_viewport_size({"width": 390, "height": 844})
     check_reply_layout(page)
-    for tab in ("My trip", "Map", "Airport help", "Ask"):
-        click(tab)
-        assert page.evaluate("document.body.scrollWidth <= window.innerWidth"), tab
-    click("Map")
+    hide_assistant()
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    click("Expand flight details")
+    expect(page.locator("#flight-details")).to_be_visible()
+    click("Collapse flight details")
+    click("Airport help")
+    expect(page.get_by_role("dialog", name="Airport services")).to_be_visible()
+    click("Close airport help")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
     click("Route preview")
     expect(page.get_by_label("Preview time")).to_be_visible()
     click("Wheelchair")
@@ -174,14 +204,13 @@ def run(page):
     click("Assistance")
     contains(".details", "ASST01")
     click("Close details")
-    click("My trip")
     click("Edit trip")
     expect(page.get_by_label("Step-free route")).to_be_disabled()
     click("+ Add assistance stop · L2 ASST01")
     click("Update plan")
     contains(".track", "Assistance")
-    click("Map")
     click("Live guidance")
+    tools()
     facilities = page.get_by_label("Facilities", exact=True)
     facilities.select_option("E2")
     contains(".liftRoute", "E1")
@@ -190,11 +219,12 @@ def run(page):
     expect(page.get_by_role("button", name="Next stop")).to_be_disabled()
     facilities.select_option("E2")
     contains(".liftRoute", "E2")
+    close_tools()
     page.reload()
-    click("Map")
     expect(page.get_by_role("button", name="Wheelchair", exact=True)).to_have_attribute(
         "aria-pressed", "true"
     )
+    tools()
     click("Reset")
     expect(page.locator(".liftRoute")).to_have_count(0)
     click("Airport help")
@@ -205,6 +235,7 @@ def run(page):
     page.get_by_role("button", name=re.compile("Wheelchair assistance")).click()
     contains(".details", "ASST01")
     assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    tools()
     page.get_by_role("link", name="Watch demo").click()
     page.wait_for_function("document.querySelector('video').readyState >= 1")
     expect(page.locator("#lines button")).to_have_count(23)

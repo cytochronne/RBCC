@@ -10,7 +10,7 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 新版视频约 1 分 43 秒，1080p，配英文合成旁白和内嵌英文字幕。视频使用英文产品界面和 DeepSeek 实际对话，演示在 MOCK123 的行程中加入充电与午餐、预演跨楼层路线、试算列车晚点，以及现场从 G01 换到 G04。机场及航班均为模拟数据。
 
-启动后点击页首的 **Watch demo**，或打开 [默认播放页](http://127.0.0.1:8766/demo) / [DeepSeek 播放页](http://127.0.0.1:8767/demo)。播放页提供章节、可跳转的英文逐字稿和字幕下载。也可以直接打开 MP4 离线观看。
+启动后在右上角 **Simulation tools** 中点击 **Watch demo**，或打开 [默认播放页](http://127.0.0.1:8766/demo) / [DeepSeek 播放页](http://127.0.0.1:8767/demo)。播放页提供章节、可跳转的英文逐字稿和字幕下载。也可以直接打开 MP4 离线观看。
 
 Windows 下安装 Python 3.11+ 后，双击 [Start-Demo.cmd](Start-Demo.cmd)。首次运行会创建 `.venv` 并联网安装 Python 依赖。启动后访问 [云途出发助手](http://127.0.0.1:8766/)，按 Ctrl+C 停止本次启动的服务。前端已构建。地图、预演和按钮可以独立使用。文字对话需要[配置模型](#配置-deepseek)。
 
@@ -23,7 +23,7 @@ python -m backend --no-browser
 
 ### GateMate 网页导航
 
-新版网页沿用原来的行程 API 和模拟机场数据。顶部导航（手机上位于底部）分为 **My trip**（航班、时间线与预演）、**Ask**（AI 对话与路线建议）、**Map**（原三层 2D 地图及现场模拟）和 **Airport help**（从模拟地图查询服务设施）。点击服务设施会定位到所处楼层并显示详情，不会自动改动行程，也不会发出真实协助请求。模拟机场和航班仍然不是实时白云机场数据。
+新版网页沿用原来的行程 API 和模拟机场数据。顶部为 **Plan trip / Route preview / Live guidance** 模式切换与可折叠航班信息；中央以 2D 地图为主，右侧 **Assistant** 可独立收起或展开，底部始终显示横向行程时间线与播放控制。**Airport help** 打开服务设施查询，点击设施可定位到对应楼层；右上角 **Simulation tools** 集中模拟晚到、换登机口、设施停用、重置和观看 Demo 的入口。正式机场数据和协助请求仍未接入。
 
 macOS 安装 Python 3.11 或更新版本后，在仓库根目录打开终端，首次运行如下命令。
 
@@ -37,9 +37,9 @@ python3 -m venv .venv
 
 ### 轮椅路线演示
 
-1. 在 **Map** 页的地图上方点击 **Wheelchair**，或在 **My trip → Edit trip** 中勾选并保存。轮椅模式强制无台阶通行，跨楼层只采用地图明确标为无障碍的直梯。在预演中切换属于试算，点击 **Use this plan** 后再进入现场。
-2. 默认航班 MOCK123 从地铁 M1 出发，依次乘 E2（B1 到 L1）和 E4（L1 到 L2）。点击直梯编号定位。进入 **Live guidance**，在 **Facilities** 里关闭 E2，改走 E1。再关闭 E1 后路线中断，重新开放任意一部即可恢复。
-3. **Map → Assistance** 或 **Airport help → Wheelchair assistance** 可定位 L2 的 ASST01。需要经过协助点时，在 **Edit trip** 点 **Add assistance stop**，可编辑停留分钟数，默认只经过。开启轮椅模式不会自动增加此站，也不会预约轮椅。
+1. 在主地图上方点击 **Wheelchair**，或在 **Edit trip** 中勾选并保存。轮椅模式强制无台阶通行，跨楼层只采用地图明确标为无障碍的直梯。在预演中切换属于试算，点击 **Use this plan** 后再进入现场。
+2. 默认航班 MOCK123 从地铁 M1 出发，依次乘 E2（B1 到 L1）和 E4（L1 到 L2）。点击直梯编号定位。进入 **Live guidance**，在 **Simulation tools → Facilities** 里关闭 E2，改走 E1。再关闭 E1 后路线中断，重新开放任意一部即可恢复。
+3. **地图 → Assistance** 或 **Airport help → Wheelchair assistance** 可定位 L2 的 ASST01。需要经过协助点时，在 **Edit trip** 点 **Add assistance stop**，可编辑停留分钟数，默认只经过。开启轮椅模式不会自动增加此站，也不会预约轮椅。
 
 接口沿用行程命令，`profile` 和 `whatif` 接受 `wheelchair: true`，默认关闭。以上能力由云港模拟路网、设施开放时间和已公布的停用信息决定，未核验实际通道宽度、坡度或摆渡车上下车条件。
 

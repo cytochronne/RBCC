@@ -5,15 +5,15 @@
     system-ui,
     -apple-system,
     sans-serif;
-  color: #202e2d;
-  background: #f3f1e8;
-  --ink: #202e2d;
-  --blue: #086b72;
-  --accent: #076f74;
-  --sub: #536564;
-  --border: #d9ddd4;
-  --paper: #fffefa;
-  --soft: #ecefe7;
+  color: #202329;
+  background: #eeeae2;
+  --ink: #202329;
+  --blue: #315b96;
+  --accent: #262930;
+  --sub: #656970;
+  --border: #dcd8ce;
+  --paper: #fffdfa;
+  --soft: #eeebe5;
   --space: 20px;
   font-variant-numeric: tabular-nums;
 }
@@ -60,8 +60,8 @@ button {
 }
 button:hover:not(:disabled),
 select:hover:not(:disabled) {
-  background: #e6efea;
-  border-color: #a6bcb5;
+  background: #eeebe4;
+  border-color: #b7b1a5;
   color: var(--blue);
 }
 button:disabled,
@@ -74,7 +74,7 @@ input:focus-visible,
 select:focus-visible,
 a:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #45a7a8;
+  outline: 3px solid #638ac6;
   outline-offset: 2px;
 }
 button svg,
@@ -102,7 +102,7 @@ a {
 .tools .selected:hover:not(:disabled),
 .mode-switch .selected:hover:not(:disabled),
 .help-tabs .selected:hover:not(:disabled) {
-  background: #075258;
+  background: #414751;
   color: white;
 }
 .plain {
@@ -219,13 +219,13 @@ h3 {
   display: flex;
   gap: 5px;
   padding: 4px;
-  background: #eeefe8;
+  background: #edeae3;
   border-radius: 14px;
 }
 .app-nav button {
   border: 0;
   background: transparent;
-  color: #4d5f5d;
+  color: #555961;
   padding: 11px 15px;
   font-size: 14px;
   white-space: nowrap;
@@ -326,7 +326,7 @@ h3 {
   align-items: center;
   gap: 10px;
   padding: 16px 23px 12px;
-  background: #254943;
+  background: #262930;
   color: #fff;
 }
 .flight {
@@ -341,11 +341,11 @@ h3 {
   letter-spacing: 0.3px;
 }
 .flight small {
-  color: #dce7d8;
+  color: #dfdfdf;
   font-size: 12px;
 }
 .ticket-date {
-  color: #e3ebe2;
+  color: #e8e5de;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -381,7 +381,7 @@ h3 {
 }
 .air {
   width: 38px;
-  border-top: 1px dashed #93aaa1;
+  border-top: 1px dashed #acaaa4;
   color: var(--blue);
   display: grid;
   place-items: center;
@@ -393,7 +393,7 @@ h3 {
   transform: translateY(-50%) rotate(45deg);
 }
 .ticket-stats {
-  border-top: 1px dashed #bdc9bd;
+  border-top: 1px dashed #c8c1b6;
   position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -405,7 +405,7 @@ h3 {
   content: "";
   width: 16px;
   height: 16px;
-  background: #f3f1e8;
+  background: #eeeae2;
   border: 1px solid var(--border);
   border-radius: 50%;
   position: absolute;
@@ -436,7 +436,7 @@ h3 {
   display: flex;
   margin: 0 23px 20px;
   width: calc(100% - 46px);
-  border-color: #b6c8be;
+  border-color: #c4c0b7;
   color: var(--accent);
   justify-content: flex-start;
   min-height: 46px;
@@ -490,7 +490,7 @@ h3 {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #fffefa;
+  background: #fffdfa;
   padding: 13px 15px;
   margin-top: 16px;
   border-radius: 12px;
@@ -524,7 +524,7 @@ h3 {
   justify-content: flex-start;
   color: var(--accent);
   background: transparent;
-  border-color: #b6c8be;
+  border-color: #c4c0b7;
   min-height: 43px;
 }
 .timeline {
@@ -566,7 +566,7 @@ h3 {
   top: calc(50% + 19px);
   height: calc(100% - 34px);
   left: 78px;
-  border-left: 2px dashed #b5c8bf;
+  border-left: 2px dashed #babfc7;
 }
 .track b {
   font-size: 14px;
@@ -580,7 +580,7 @@ h3 {
   place-items: center;
   border-radius: 50%;
   color: var(--accent);
-  background: #e7efe8;
+  background: #e9e9e6;
 }
 .track i svg {
   width: 19px;
@@ -598,7 +598,7 @@ h3 {
   color: white;
 }
 .track .current i {
-  outline: 4px solid #d2e6df;
+  outline: 4px solid #d7e1f3;
 }
 .track .past i {
   background: #d8ead4;
@@ -616,7 +616,7 @@ h3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
   padding: 5px;
-  background: #eeefe8;
+  background: #edeae3;
   border-radius: 12px;
   margin-block: 4px 12px;
 }
@@ -686,7 +686,7 @@ h3 {
   min-width: 0;
 }
 .mapHead h2 span {
-  color: #a0b5a9;
+  color: #b0b1b1;
   font-weight: 400;
 }
 .legend {
@@ -712,7 +712,7 @@ h3 {
 .wheelchairToggle {
   color: var(--blue);
   font-size: 13px;
-  border-color: #b7dad5;
+  border-color: #c4d2ea;
   padding: 6px 11px;
 }
 .wheelchairToggle[aria-pressed="true"] {
@@ -722,7 +722,7 @@ h3 {
 }
 .wheelchairToggle[aria-pressed="true"]:hover:not(:disabled) {
   color: white;
-  background: #006455;
+  background: #315b96;
 }
 .liftRoute {
   display: flex;
@@ -733,13 +733,13 @@ h3 {
   padding: 6px 16px;
   font-size: 13px;
   color: var(--blue);
-  background: #eaf4ee;
-  border-bottom: 1px solid #c2e6e1;
+  background: #ebf0f9;
+  border-bottom: 1px solid #dbe6f6;
 }
 .liftRoute button {
   padding: 4px 8px;
   gap: 5px;
-  border-color: #b7dad5;
+  border-color: #c4d2ea;
 }
 .liftRoute strong {
   color: #a43622;
@@ -754,7 +754,7 @@ h3 {
 .canvas {
   flex: 1;
   position: relative;
-  background: #ebeee7;
+  background: #e8e6e1;
   overflow: hidden;
   min-height: 0;
 }
@@ -771,14 +771,14 @@ h3 {
 }
 .poi:hover rect,
 .poi:focus-visible rect {
-  stroke: #087e83;
+  stroke: #2961ae;
   stroke-width: 3;
 }
 .tools,
 .details {
   position: absolute;
   border-radius: 12px;
-  border: 1px solid #c9d4cc;
+  border: 1px solid #d8d6d0;
   background: var(--paper);
   box-shadow: 0 3px 12px #263f3718;
   padding: 4px;
@@ -889,7 +889,7 @@ h3 {
 }
 .agentHead {
   gap: 10px;
-  background: #e9efe6;
+  background: #f0ede6;
 }
 .agentHead i {
   background: var(--accent);
@@ -916,7 +916,7 @@ h3 {
   flex: 1;
   line-height: 1.7;
   scrollbar-width: thin;
-  color: #40514c;
+  color: #494b52;
   overflow-wrap: anywhere;
 }
 .summary h3,
@@ -954,9 +954,9 @@ h3 {
   font-weight: 650;
 }
 .best {
-  background: #e8f1e7;
-  border-color: #b2c9b4;
-  color: #22593e;
+  background: #eaf0f9;
+  border-color: #b7c9e2;
+  color: #294d83;
 }
 .comparison small {
   margin-top: 8px;
@@ -983,13 +983,13 @@ h3 {
   display: block;
 }
 .bubble {
-  background: #edf0e8;
+  background: #efede8;
   border-radius: 4px 14px 14px 14px;
   margin-top: 14px;
   padding: 11px 15px;
   width: fit-content;
   max-width: 95%;
-  color: #2d413b;
+  color: #30333a;
 }
 .bubble.user {
   margin-left: auto;
@@ -1016,7 +1016,7 @@ h3 {
   margin: 0;
 }
 .bubble.assistant details {
-  border-top: 1px solid #cedbd2;
+  border-top: 1px solid #d5d1c8;
 }
 .replyLead + details {
   margin-top: 10px;
@@ -1059,15 +1059,15 @@ h3 {
   display: flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid #b7c8c1;
+  border: 1px solid #c6c0b4;
   border-radius: 13px;
   padding: 7px;
   margin: 0 17px 17px;
-  background: #f7f7ef;
+  background: #f8f7f3;
 }
 .chat:focus-within {
   border-color: var(--accent);
-  outline: 2px solid #cbded7;
+  outline: 2px solid #dae4f5;
 }
 .chat input {
   flex: 1;
@@ -1081,7 +1081,7 @@ h3 {
   outline: none;
 }
 .chat input::placeholder {
-  color: #687c71;
+  color: #777981;
 }
 .chat button {
   min-width: 43px;
@@ -1154,11 +1154,11 @@ h3 {
   padding: 6px 14px;
   font-size: 13px;
   color: var(--accent);
-  background: #eef5ee;
+  background: #eaf1fb;
 }
 .facility-icon {
   color: var(--accent);
-  background: #e6efe5;
+  background: #edeae4;
   width: 42px;
   height: 42px;
   border-radius: 11px;
@@ -1247,8 +1247,8 @@ dialog p {
   margin-top: 16px;
 }
 .mobility {
-  border: 1px solid #c9e3df;
-  background: #eef5ee;
+  border: 1px solid #dce7f7;
+  background: #eaf1fb;
   padding: 10px 12px;
   border-radius: 12px;
 }
@@ -1283,7 +1283,7 @@ dialog p {
   width: 100%;
   min-height: 44px;
   margin-top: 5px;
-  border: 1px solid #bdcfc3;
+  border: 1px solid #cbc7bc;
   border-radius: 9px;
   padding: 7px 9px;
   background: var(--paper);
@@ -1327,7 +1327,7 @@ dialog p {
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: #f5f7ed;
+  background: #f6f4ee;
 }
 .activity .fields {
   margin-top: 8px;
@@ -1345,7 +1345,7 @@ dialog p {
 .toast {
   position: fixed;
   z-index: 30;
-  background: #24443d;
+  background: #272a31;
   color: white;
   bottom: 24px;
   left: 50%;
@@ -1447,7 +1447,7 @@ dialog p {
     height: 21px;
   }
   .app-nav button.chosen {
-    background: #e4efe4;
+    background: #ebe8e1;
     box-shadow: none;
   }
   .workspace {
@@ -1813,5 +1813,906 @@ dialog p {
   }
   .view-trip .map {
     height: 402px;
+  }
+}
+
+/* Journey workbench: compact itinerary, main map, optional assistant, bottom timeline. */
+:root {
+  --space: 12px;
+  --route: #2961ae;
+  font-size: 15px;
+}
+[hidden] {
+  display: none !important;
+}
+.wrap {
+  width: min(1840px, calc(100% - 32px));
+}
+.app-header {
+  position: relative;
+  z-index: 2;
+}
+.header-inner {
+  min-height: 64px;
+  gap: 18px;
+}
+.brand {
+  font-size: 23px;
+  gap: 9px;
+  user-select: none;
+}
+.brand small {
+  font-size: 10px;
+}
+.logo {
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+}
+.header-inner .mode-switch {
+  flex: 0 1 auto;
+  display: flex;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  gap: 4px;
+  border-radius: 10px;
+}
+.header-inner .mode-switch button {
+  min-width: 105px;
+  padding: 9px 11px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.header-inner .mode-switch .selected {
+  background: var(--ink);
+  color: #fff;
+}
+.controls {
+  gap: 7px;
+}
+.controls .sim {
+  margin-right: 5px;
+  font-size: 11px;
+}
+.utility-button {
+  font-size: 13px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  min-height: 40px;
+  white-space: nowrap;
+}
+.utility-button.active {
+  border-color: #8d9095;
+  background: #eeece6;
+}
+.utility-button svg {
+  width: 17px;
+  height: 17px;
+}
+.workbench {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space);
+  padding: 12px 0 14px;
+  height: calc(100dvh - 64px);
+  min-height: 660px;
+}
+.workbench:has(.flight-details),
+.workbench:has(.route-review),
+.workbench:has(.journey-alert) {
+  min-height: calc(100dvh - 64px);
+  height: auto;
+}
+.section {
+  border-radius: 14px;
+  box-shadow: 0 2px 7px #24221b08;
+}
+.flight-strip {
+  flex: none;
+  overflow: visible;
+}
+.flight-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 18px;
+  align-items: center;
+  padding: 12px 17px;
+}
+.flight-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.flight-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #eae6dc;
+  color: var(--ink);
+}
+.flight-symbol svg {
+  width: 22px;
+  height: 22px;
+}
+.flight-id small,
+.flight-route small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.flight-id strong {
+  display: block;
+  font-size: 20px;
+  line-height: 1.2;
+}
+.flight-route {
+  min-width: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--border);
+}
+.flight-route strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: clamp(17px, 1.65vw, 24px);
+  line-height: 1.25;
+  font-weight: 780;
+  letter-spacing: -0.65px;
+  overflow-wrap: anywhere;
+}
+.flight-route strong svg {
+  flex: none;
+  width: 19px;
+  color: var(--sub);
+}
+.flight-metrics {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+.flight-metrics .stat {
+  min-width: 65px;
+}
+.flight-metrics .stat small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.flight-metrics .stat b {
+  font-size: 23px;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+}
+.flight-buttons {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.flight-buttons button {
+  white-space: nowrap;
+  min-height: 39px;
+  background: var(--paper);
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.flight-buttons .ticket-toggle {
+  width: 40px;
+  padding: 7px;
+}
+.flight-details {
+  border-top: 1px dashed #c4bfb4;
+  padding: 14px 17px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+.flight-details strong {
+  display: block;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.flight-details small {
+  font-size: 11px;
+}
+.flight-status {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 7px 17px;
+  border-top: 1px solid var(--border);
+  background: #f8f6f0;
+  border-radius: 0 0 14px 14px;
+  font-size: 13px;
+}
+.status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 750;
+  color: #28704a;
+  white-space: nowrap;
+}
+.status-label svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.status-label.attention,
+.route-warning-text {
+  color: #a04a0b;
+}
+.next-step-link {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  gap: 7px;
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 13px;
+  min-width: 0;
+}
+.next-step-link small {
+  font-size: 11px;
+}
+.next-step-link span {
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.next-step-link svg {
+  color: var(--blue);
+  width: 16px;
+}
+.flight-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sub);
+}
+.flight-time svg {
+  width: 15px;
+  height: 15px;
+}
+.journey-alert {
+  flex: none;
+  margin: 0;
+  padding: 8px 14px;
+}
+.journey-alert p {
+  font-size: 12px;
+}
+.journey-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space);
+  flex: 1 1 auto;
+  min-height: 350px;
+  min-width: 0;
+}
+.journey-body.assistant-open {
+  grid-template-columns: minmax(0, 1fr) minmax(330px, 370px);
+}
+.workbench:has(.flight-details) .journey-body,
+.workbench:has(.route-review) .journey-body,
+.workbench:has(.journey-alert) .journey-body {
+  min-height: max(350px, calc(100dvh - 345px));
+}
+.primary-map {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.primary-map .map:not(.full) {
+  height: auto;
+  min-height: 0;
+  flex: 1;
+}
+.primary-map .mapHead {
+  min-height: 48px;
+  padding: 8px 14px;
+}
+.primary-map .mapHead h2 {
+  font-size: 16px;
+}
+.primary-map .canvas {
+  min-height: 0;
+  background: #e9e7e0;
+}
+.primary-map .mapHead .legend {
+  display: flex;
+  gap: 5px;
+}
+.legend i {
+  background: var(--route);
+}
+.tools .selected {
+  background: var(--ink);
+}
+.guidance {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.agentHead {
+  min-height: 48px;
+  padding: 8px 12px;
+  background: #f3f0e9;
+  gap: 8px;
+  flex: none;
+}
+.agentHead h2 {
+  font-size: 16px;
+}
+.agentHead i {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--ink);
+}
+.agentHead small {
+  font-size: 11px;
+  max-width: 82px;
+}
+.agentHead .collapse-agent {
+  padding: 6px;
+  flex: none;
+  margin-left: 0;
+  color: var(--ink);
+}
+.guidance .feed {
+  padding: 12px 14px;
+  font-size: 14px;
+  height: 0;
+  min-height: 100px;
+}
+.guidance .comparison {
+  margin: 11px 0;
+}
+.guidance .summary h3 {
+  font-size: 17px;
+}
+.guidance .choice {
+  padding: 7px 8px;
+  gap: 6px;
+  font-size: 12px;
+}
+.guidance .choice b {
+  font-size: 12px;
+}
+.chat-prompts {
+  padding: 7px 11px;
+  gap: 5px;
+}
+.chat-prompts button {
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.chat {
+  margin: 0 11px 11px;
+  border-radius: 10px;
+}
+.chat button {
+  min-height: 36px;
+  min-width: 36px;
+}
+.timeline {
+  flex: none;
+  padding: 11px 16px 10px;
+}
+.timeline .row {
+  gap: 10px;
+}
+.timeline h2 {
+  font-size: 16px;
+}
+.timeline .distance {
+  margin-left: auto;
+  font-size: 12px;
+}
+.timeline .row button {
+  padding: 5px 8px;
+  margin-left: 0;
+}
+.timeline .track {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 7px 2px 9px;
+  min-width: 0;
+  gap: 0;
+}
+.timeline .track > div {
+  flex: 1 0 105px;
+  min-width: 105px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: center;
+  min-height: 72px;
+}
+.timeline .track > div:not(:last-child):before {
+  top: 35px;
+  left: calc(50% + 19px);
+  width: calc(100% - 38px);
+  height: 0;
+  border-left: 0;
+  border-top: 2px dashed #b8bfcb;
+}
+.timeline .track b {
+  font-size: 15px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.timeline .track span {
+  font-size: 13px;
+  padding: 0 4px;
+  line-height: 1.2;
+  font-weight: 650;
+}
+.track-stop {
+  z-index: 1;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 50%;
+}
+.timeline .track i {
+  width: 35px;
+  height: 35px;
+  background: #edf0f5;
+  color: var(--route);
+}
+.timeline .track i svg {
+  width: 17px;
+  height: 17px;
+}
+.timeline .track > div:first-child i,
+.timeline .track > div:last-child i,
+.timeline .track .current i {
+  background: var(--route);
+  color: white;
+}
+.timeline .track .past i {
+  background: #e6ece5;
+  color: #28704a;
+}
+.timeline .track .miss b,
+.timeline .track .miss span {
+  color: #a04a0b;
+}
+.timeline .track .current span {
+  color: var(--route);
+}
+.timeline .track .current i {
+  outline: 3px solid #dce5f3;
+}
+.timeline .playback {
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding-top: 7px;
+}
+.timeline .playback span {
+  flex: 1 1 auto;
+  font-size: 12px;
+}
+.timeline .playback button,
+.timeline .playback select {
+  min-height: 35px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.timeline .playback input,
+.timeline .playback progress {
+  order: initial;
+  flex: 1 1 180px;
+  min-width: 100px;
+}
+.route-review {
+  flex: none;
+}
+.route-review .journey-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+.route-review .journey-actions > h2 {
+  font-size: 15px;
+  flex: none;
+}
+.route-review .journey-actions > p {
+  display: none;
+}
+.route-review .suggestions {
+  flex: 1;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0;
+  gap: 7px;
+}
+.route-review .proposal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.route-review .proposal .actions {
+  margin: 0;
+}
+.tools-flyout {
+  position: fixed;
+  z-index: 12;
+  top: 69px;
+  right: 16px;
+  width: min(395px, calc(100% - 32px));
+  max-height: calc(100dvh - 84px);
+  overflow: auto;
+  border: 1px solid #bcb7ae;
+  padding: 12px;
+  box-shadow: 0 12px 32px #26221d20;
+}
+.tools-flyout-head,
+.tools-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tools-flyout .journey-actions {
+  box-shadow: none;
+  border: 0;
+  padding: 8px 0 12px;
+}
+.tools-flyout .journey-actions > h2 {
+  display: none;
+}
+.tools-flyout .suggestions {
+  padding-top: 9px;
+}
+.tools-flyout .suggestions select {
+  max-width: 100%;
+}
+.tools-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.tools-footer button {
+  padding: 7px 12px;
+}
+.services-dialog {
+  width: min(900px, 94vw);
+  position: fixed;
+  padding: 20px;
+}
+.services-dialog .help-panel {
+  padding: 14px;
+  box-shadow: none;
+  border: 0;
+}
+.service-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+}
+.services-dialog .help-intro {
+  padding-right: 24px;
+}
+.services-dialog .facility-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+}
+.toast {
+  bottom: 18px;
+  z-index: 30;
+}
+@media (max-width: 1170px) {
+  .header-inner .mode-switch button {
+    min-width: auto;
+    padding: 8px 9px;
+  }
+  .controls .sim {
+    display: none;
+  }
+  .flight-row {
+    gap: 12px;
+  }
+  .flight-route {
+    padding-left: 12px;
+  }
+  .flight-metrics {
+    gap: 11px;
+  }
+  .journey-body.assistant-open {
+    grid-template-columns: minmax(0, 1fr) minmax(305px, 330px);
+  }
+  .primary-map .mapHead .legend {
+    display: none;
+  }
+  .primary-map .mapHead .wheelchairToggle {
+    margin-left: auto;
+  }
+}
+@media (max-width: 899px) {
+  .wrap {
+    width: calc(100% - 24px);
+  }
+  .header-inner {
+    min-height: 64px;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .brand {
+    font-size: 21px;
+  }
+  .brand small {
+    font-size: 10px;
+  }
+  .controls {
+    margin-left: auto;
+  }
+  .controls .utility-button span {
+    display: none;
+  }
+  .controls .utility-button {
+    min-width: 40px;
+  }
+  .header-inner .mode-switch {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: stretch;
+  }
+  .header-inner .mode-switch button {
+    flex: 1;
+    min-height: 39px;
+    white-space: normal;
+  }
+  .workbench,
+  .workbench:has(.flight-details),
+  .workbench:has(.route-review),
+  .workbench:has(.journey-alert) {
+    height: auto;
+    min-height: calc(100dvh - 110px);
+    padding: 10px 0 18px;
+  }
+  .flight-row {
+    grid-template-columns: 1fr auto;
+    padding: 10px 12px;
+    gap: 8px 10px;
+  }
+  .flight-id {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .flight-id strong {
+    font-size: 19px;
+  }
+  .flight-symbol {
+    width: 34px;
+    height: 34px;
+  }
+  .flight-buttons {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .flight-buttons button {
+    min-height: 38px;
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .flight-buttons .ticket-toggle {
+    width: 36px;
+  }
+  .flight-route {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    border: 0;
+    padding-left: 0;
+  }
+  .flight-route strong {
+    font-size: 25px;
+    line-height: 1.15;
+  }
+  .flight-metrics {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: space-between;
+    gap: 13px;
+  }
+  .flight-metrics .stat b {
+    font-size: 22px;
+  }
+  .flight-status {
+    gap: 7px 10px;
+    padding: 7px 12px;
+  }
+  .flight-time {
+    display: none;
+  }
+  .next-step-link {
+    margin-left: auto;
+    gap: 5px;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .next-step-link span {
+    font-size: 11px;
+  }
+  .flight-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 11px 12px;
+    gap: 10px;
+  }
+  .flight-details strong {
+    font-size: 13px;
+  }
+  .journey-body,
+  .journey-body.assistant-open,
+  .workbench:has(.flight-details) .journey-body,
+  .workbench:has(.route-review) .journey-body,
+  .workbench:has(.journey-alert) .journey-body {
+    display: block;
+    min-height: 0;
+  }
+  .primary-map .map:not(.full) {
+    min-height: 420px;
+    height: clamp(420px, 53dvh, 560px);
+  }
+  .primary-map .mapHead {
+    min-height: 45px;
+    padding: 7px 10px;
+  }
+  .primary-map .mapHead h2 {
+    font-size: 14px;
+  }
+  .primary-map .mapHead h2 svg {
+    width: 17px;
+  }
+  .primary-map .wheelchairToggle {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .primary-map .mapHead .legend {
+    display: none;
+  }
+  .guidance:not([hidden]) {
+    position: fixed;
+    z-index: 14;
+    inset: 12px 12px 12px;
+    height: auto;
+    max-height: none;
+    box-shadow:
+      0 5px 0 100vmax #26221d6b,
+      0 12px 25px #26221d30;
+  }
+  .guidance .feed {
+    min-height: 150px;
+  }
+  .timeline {
+    padding: 10px 12px;
+  }
+  .timeline .track > div {
+    min-width: 104px;
+  }
+  .timeline .playback {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .timeline .playback input,
+  .timeline .playback progress {
+    flex: 1 1 100%;
+    order: 5;
+  }
+  .timeline .playback span {
+    min-width: 110px;
+  }
+  .route-review .journey-actions {
+    display: block;
+  }
+  .route-review .suggestions {
+    padding-top: 7px;
+    justify-content: flex-start;
+  }
+  .tools-flyout {
+    top: 62px;
+    right: 12px;
+    width: calc(100% - 24px);
+  }
+  .services-dialog {
+    padding: 12px;
+  }
+  .services-dialog .help-panel {
+    padding: 12px;
+  }
+}
+@media (max-width: 365px) {
+  .wrap {
+    width: calc(100% - 16px);
+  }
+  .header-inner {
+    gap: 5px;
+  }
+  .header-inner .mode-switch button {
+    font-size: 11px;
+    padding: 7px 4px;
+  }
+  .header-inner .mode-switch button svg {
+    width: 15px;
+  }
+  .brand {
+    font-size: 19px;
+    gap: 5px;
+  }
+  .controls {
+    gap: 3px;
+  }
+  .controls .utility-button {
+    min-width: 35px;
+    padding: 7px;
+  }
+  .flight-route strong {
+    font-size: 21px;
+  }
+  .flight-status .next-step-link {
+    margin-left: 0;
+  }
+}
+
+/* Explicit placement prevents legacy named grid areas from creating implicit rows. */
+.journey-body {
+  grid-template-areas: "terminal";
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.journey-body.assistant-open {
+  grid-template-areas: "terminal assistant";
+}
+.primary-map {
+  grid-area: terminal;
+  align-self: stretch;
+}
+.journey-body .guidance {
+  grid-area: assistant;
+  width: 100%;
+  align-self: stretch;
+}
+.track-stop:disabled {
+  opacity: 1;
+  cursor: default;
+}
+@media (min-width: 900px) and (max-height: 800px) {
+  .flight-row {
+    padding-block: 9px;
+  }
+  .flight-status {
+    min-height: 34px;
+    padding-block: 5px;
+  }
+  .timeline {
+    padding: 8px 14px;
+  }
+  .timeline .track {
+    padding-block: 5px;
+  }
+  .timeline .playback {
+    padding-top: 5px;
   }
 }

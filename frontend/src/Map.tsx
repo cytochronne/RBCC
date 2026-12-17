@@ -330,7 +330,7 @@ export default function Terminal({
                   points={p.join(" ")}
                   fill="none"
                   stroke={
-                    route[i].end <= t && !overview ? "#8bb7b6" : "#087e83"
+                    route[i].end <= t && !overview ? "#99aecb" : "#2961ae"
                   }
                   strokeWidth="7"
                   strokeLinejoin="round"
@@ -381,7 +381,7 @@ export default function Terminal({
               const color = off
                 ? "#8a96a7"
                 : active
-                  ? "#075e63"
+                  ? "#244d87"
                   : coffee
                     ? "#ad622f"
                     : "#455e79";
@@ -405,9 +405,9 @@ export default function Terminal({
               const bg = off
                 ? "#e0e6ee"
                 : routeLift
-                  ? "#007466"
+                  ? "#385d8f"
                   : active
-                    ? "#087e83"
+                    ? "#2961ae"
                     : coffee
                       ? "#fff2da"
                       : sec
@@ -471,7 +471,7 @@ export default function Terminal({
                       cx={w / 2 - 2}
                       cy={-13}
                       r="7"
-                      fill="#12c3a0"
+                      fill="#d8a34a"
                       stroke="#fff"
                       strokeWidth="2"
                     />
@@ -490,8 +490,8 @@ export default function Terminal({
               }
               pointerEvents="none"
             >
-              <circle r="34" fill="#087e83" opacity=".15" />
-              <circle r="22" fill="#13545a" stroke="#fff" strokeWidth="4" />
+              <circle r="34" fill="#2961ae" opacity=".15" />
+              <circle r="22" fill="#213e69" stroke="#fff" strokeWidth="4" />
               <Traveler x={-15} y={-15} size={30} color="white" />
             </g>
           )}
