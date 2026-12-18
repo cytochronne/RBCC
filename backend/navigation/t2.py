@@ -281,7 +281,12 @@ def corridor(q, *, lifts_only=False):
     return pack, labels
 
 
-def plan(q: Trip, *, lifts_only=False) -> Result:
+def walking_speed(step_free: bool, walk_mps: float | None = None) -> float:
+    """Resolve metres per second without adding private data to the trip."""
+    return walk_mps if walk_mps is not None else (48 if step_free else 68) / 60
+
+
+def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
     if q.shops and not q.gate.startswith("A"):
         raise HTTPException(422, "国内出发路线无法进入国际出发免税区。")
     directory = {shop.id: shop for shop in SHOPS}
@@ -297,7 +302,7 @@ def plan(q: Trip, *, lifts_only=False) -> Result:
     pack, labels = corridor(q, lifts_only=lifts_only)
     leg, schedule = solve_itinerary(
         pack, version(), pack.entries[0], pack.gates[0], q.step_free,
-        (48 if q.step_free else 68) / 60, start=q.start_at, cutoff=q.cutoff_at,
+        walking_speed(q.step_free, walk_mps), start=q.start_at, cutoff=q.cutoff_at,
         buffer_min=q.buffer_min, stops=stops,
     )
     stages = []
@@ -362,8 +367,12 @@ def routes(connect):
                 accounts.limit(db, request, "t2-immediate" if immediate else "t2-assistant")
             support = accounts.support_for(db, owner)
             carrying = equipment.held_kind(db, owner)
-        return proposals.Planner(owner, bool(support and support.wheelchair) or carrying == "wheelchair",
-                                 carrying == "trolley")
+        profile_wheelchair = bool(support and support.wheelchair)
+        return proposals.Planner(
+            owner, assisted=profile_wheelchair or carrying == "wheelchair", trolley=carrying == "trolley",
+            walk_mps=support.walk_mps if support else None,
+            profile_wheelchair=profile_wheelchair,
+        )
 
     @api.post("/plan")
     def itinerary(request: Request, query: Trip) -> Result:
@@ -374,7 +383,7 @@ def routes(connect):
         # One atomic snapshot taken on confirmation, never the position from the model turn.
         session = planner(request)
         trip, cursor = query.trip, query.progress
-        proposals.validate(session.owner, trip, cursor)
+        session.validate(trip, cursor)
         if query.drop and (not cursor or query.proposal or query.finish_stop):
             raise HTTPException(422, "请在 Live 室内行走时拖动位置。")
         try:
@@ -414,7 +423,7 @@ def routes(connect):
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
         passenger = planner(request, asking=True, immediate=bool(intent.urgent(query.question)))
-        proposals.validate(passenger.owner, query.trip, query.progress)
+        passenger.validate(query.trip, query.progress)
         if query.trip:
             baseline = query.trip.model_copy(update={"stops": []}) if query.progress else query.trip
             result = passenger.build(baseline)

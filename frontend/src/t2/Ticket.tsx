@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   X,
   PlaneTakeoff,
@@ -8,6 +8,7 @@ import {
   Check,
   Plus,
 } from "lucide-react";
+import { TripInterests } from "./TripInterests";
 import { TicketScan } from "./TicketScan";
 import { gates } from "../indoor/plan";
 import {
@@ -29,6 +30,9 @@ export function Ticket({
   submit,
   close,
   locked,
+  profileEntry,
+  catalog,
+  shops,
   setup = false,
   recordDraft,
   example,
@@ -36,17 +40,24 @@ export function Ticket({
 }: {
   settings: Settings;
   leg: AccessLeg | null;
-  submit: (s: Settings) => void;
+  submit: (s: Settings, visits: Selection[]) => void;
+  profileEntry?: ReactNode;
+  catalog?: Catalog;
+  shops: Selection[];
   close: () => void;
   locked: boolean;
   setup?: boolean;
   recordDraft?: (settings: Settings) => void;
-  example?: (settings: Settings) => void;
+  example?: (settings: Settings, visits: Selection[]) => void;
   visionReady: boolean | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [scanning, setScanning] = useState(false);
   const [draft, set] = useState(settings);
+  const [visits, changeVisits] = useState(shops);
+  useEffect(() => {
+    if (setup) changeVisits(shops);
+  }, [shops, setup]);
   useEffect(() => {
     if (setup) set(settings);
   }, [settings, setup]);
@@ -78,7 +89,11 @@ export function Ticket({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (valid) submit({ ...draft, island, stairs: useStairs });
+        if (valid)
+          submit(
+            { ...draft, island, stairs: useStairs },
+            draft.gate.startsWith("B") ? [] : visits,
+          );
       }}
     >
       {setup ? (
@@ -94,14 +109,14 @@ export function Ticket({
                 <button
                   className="trip-example"
                   type="button"
-                  title="用本地示例体验中山大学到 B268 的行程"
-                  onClick={() => example(draft)}
+                  title={`用本地示例体验中山大学到 ${visits.length ? "A145" : "B268"} 的行程`}
+                  onClick={() => example(draft, visits)}
                 >
                   试跑全程 <ArrowRight />
                 </button>
               )}
           </div>
-          <p>先确认航班，再比较到机场的路线。时间均为北京时间。</p>
+          <p>可先设置偏好，也可直接填航班。时间均为北京时间。</p>
         </div>
       ) : (
         <>
@@ -121,6 +136,17 @@ export function Ticket({
           <p>北京时间 · 使用登机牌上的截止时间，请以现场航班屏为准。</p>
         </>
       )}
+      {profileEntry}
+      <TripInterests
+        catalog={catalog}
+        gate={draft.gate}
+        stops={draft.stops ?? []}
+        shops={visits}
+        onChange={(stops, selections) => {
+          update({ stops });
+          changeVisits(selections);
+        }}
+      />
       <TicketScan
         ready={visionReady}
         busy={scanning}

@@ -51,6 +51,7 @@ import { Access, type AccessLeg, type Place } from "./Access";
 import { FacilitySearch, FacilityPreview } from "./Facilities";
 import { FloorMap } from "./FloorMap";
 import { InstallApp } from "./InstallApp";
+import { ProfileEntry, TravelProfile } from "./TravelProfile";
 import { Ticket, Shops } from "./Ticket";
 import {
   availableIslands,
@@ -177,6 +178,8 @@ export function T2App() {
   const [peek, peekIndoor] = useState(false);
   const [passenger, setPassenger] = useState<Passenger>();
   const [account, openAccount] = useState(false);
+  const [profileOpen, openProfile] = useState(false);
+  const [profileConfigured, setProfileConfigured] = useState(false);
   const [planned, setPlanned] = useState(false);
   const [tab, select] = useState<Tab>("ticket"),
     [closed, collapse] = useState(false),
@@ -335,7 +338,11 @@ export function T2App() {
       warn("");
       const person: Passenger =
         (await request("account")) || (await request("auth/guest", {}));
-      if (!cancelled) setPassenger(person);
+      const profile = await request("account/travel-profile").catch(() => null);
+      if (!cancelled) {
+        setProfileConfigured(!!profile?.configured);
+        setPassenger(person);
+      }
       const data: Catalog = await request("v2/t2/catalog");
       if (!cancelled) loaded(data);
     }
@@ -593,7 +600,7 @@ export function T2App() {
       jump(stage, startPin);
     }
   }
-  function update(next: Settings) {
+  function update(next: Settings, visits?: Selection[]) {
     live.end();
     const resetAccess = next.gate[0] !== gate[0] && leg;
     if (resetAccess) {
@@ -603,6 +610,7 @@ export function T2App() {
       receive(undefined);
     }
     if (next.gate.startsWith("B")) choose([]);
+    else if (visits) choose(visits);
     if (leg && !resetAccess)
       next = {
         ...next,
@@ -620,16 +628,20 @@ export function T2App() {
     );
   }
 
-  function example(draft: Settings) {
+  function example(draft: Settings, visits: Selection[]) {
+    const international = visits.length > 0;
+    choose(visits);
     const tomorrow = local(Date.now() + 86400_000).slice(0, 10);
     const campus = landmarks.find((item) => item.place.name === "中山大学")!;
-    const options = demoRoutes(campus, tomorrow + "T11:45", false).sort(
+    // The international sample includes border checks and a separate dining floor.
+    const departure = tomorrow + (international ? "T10:45" : "T11:45");
+    const options = demoRoutes(campus, departure, international).sort(
       (a, b) => a.duration_s - b.duration_s,
     );
     route(options[0], options, [], {
       ...draft,
-      gate: "B268",
-      flight_number: "GM8306",
+      gate: international ? "A145" : "B268",
+      flight_number: international ? "GM8307" : "GM8306",
       cutoff_at: tomorrow + "T14:45",
       cutoff_estimate_min: 15,
     });
@@ -817,6 +829,15 @@ export function T2App() {
               <Ticket
                 setup
                 example={example}
+                shops={shops}
+                catalog={catalog}
+                profileEntry={
+                  <ProfileEntry
+                    configured={profileConfigured}
+                    disabled={!passenger}
+                    open={() => openProfile(true)}
+                  />
+                }
                 recordDraft={(s) => {
                   ticketDraft.current = s;
                 }}
@@ -892,6 +913,18 @@ export function T2App() {
                 options={options}
                 unavailable={unavailable}
                 edit={() => showEdit(true)}
+                skipExtras={() =>
+                  update(
+                    {
+                      ...settings,
+                      stops: settings.stops?.filter(
+                        (stop) =>
+                          stop.urgent || !["cafe", "food"].includes(stop.kind),
+                      ),
+                    },
+                    [],
+                  )
+                }
                 select={(option) => route(option, options, unavailable)}
                 indoor={enterTerminal}
                 step={roadStep}
@@ -1442,6 +1475,16 @@ export function T2App() {
       {account && passenger && (
         <AccountDialog
           passenger={passenger}
+          profileEntry={
+            live.active ? (
+              <p>结束 Live 后可修改出行偏好。</p>
+            ) : (
+              <ProfileEntry
+                configured={profileConfigured}
+                open={() => openProfile(true)}
+              />
+            )
+          }
           settings={tab === "ticket" ? ticketDraft.current : settings}
           locked={accessible && !step_free}
           apply={(next) => {
@@ -1465,8 +1508,22 @@ export function T2App() {
           }}
         />
       )}
+      {profileOpen && passenger && (
+        <TravelProfile
+          guest={passenger.guest}
+          configured={profileConfigured}
+          close={() => openProfile(false)}
+          applied={(configured) => {
+            setProfileConfigured(configured);
+            openProfile(false);
+            if (planned) set((previous) => ({ ...previous }));
+          }}
+        />
+      )}
       {edit && (
         <Ticket
+          shops={shops}
+          catalog={catalog}
           visionReady={visionReady}
           settings={settings}
           submit={update}

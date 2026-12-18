@@ -198,7 +198,7 @@ def _key(stage):
     return stage.floor, stage.name
 
 
-def _transfer(q, floor, target, start, lifts_only):
+def _transfer(q, floor, target, start, lifts_only, speed):
     """Find a shared airside shaft. Some piers connect only through 3F."""
     kind = "lift" if q.step_free or lifts_only else "stairs" if q.stairs else "escalator"
     area = "international" if q.gate.startswith("A") else "domestic"
@@ -230,10 +230,10 @@ def _transfer(q, floor, target, start, lifts_only):
         name=f'{shaft["name"]} → {target}', desc=f"在安检后区域换层，前往 {target}。",
         service_s=round(60 * shaft["minutes"]), walk_s=0, distance_m=0,
     )
-    return _leg(step, route, 48 if q.step_free else 68)
+    return _leg(step, route, speed)
 
 
-def _airside(q, source, done, last, lifts_only):
+def _airside(q, source, done, last, lifts_only, speed):
     floor, start = last.next_floor or last.floor, last.path_xz[-1]
     target = source[-1].floor
     # Transfers are not checkpoints. A second gate change can reuse a shaft.
@@ -244,18 +244,18 @@ def _airside(q, source, done, last, lifts_only):
         pier = [s for s in remaining if s.kind in {"wait", "gate"}]
         if floor == target:
             return pier
-        direct = _transfer(q, floor, target, start, lifts_only)
+        direct = _transfer(q, floor, target, start, lifts_only, speed)
         if direct:
             return [direct, *pier]
     # No common shaft (e.g. B gates on 2F and the east pier on 4F), or a
     # pending duty-free visit. Stay behind security when returning to 3F.
-    connector = _transfer(q, floor, "3F", start, lifts_only)
+    connector = _transfer(q, floor, "3F", start, lifts_only, speed)
     if not connector:
         raise HTTPException(422, "当前候机区没有可达的换层通道，请联系工作人员。")
     return [connector, *remaining]
 
 
-def _remaining(q, base, prefix, lifts_only, previous):
+def _remaining(q, base, prefix, lifts_only, previous, speed):
     """Keep completed procedures even if the preferred desk, gate or transfer changes."""
     if not prefix:
         return list(base.stages)
@@ -270,11 +270,11 @@ def _remaining(q, base, prefix, lifts_only, previous):
     if (extra_bag or needs_desk) and ("security" in done or "customs" in done):
         raise HTTPException(422, "已通过查验，不能返回值机区办理业务。")
     if "security" in done:
-        return _airside(q, air, done, last, lifts_only)
+        return _airside(q, air, done, last, lifts_only, speed)
     if floor == "1F" and not any(s.floor == floor for s in source):
         # Already changed floors once. Board a new direct lift here, not at B1/B2.
         transfer = q.model_copy(update={"origin": "1F"})
-        landing = t2.plan(transfer, lifts_only=lifts_only).stages
+        landing = t2.plan(transfer, lifts_only=lifts_only, walk_mps=speed).stages
         source = [next(s for s in landing if s.next_floor), *source]
     remaining = [s for s in source if PUBLIC[s.floor] >= PUBLIC[floor] and _key(s) not in done]
     # Once in a lane, stay in it until security is cleared, even on a gate change.
@@ -302,7 +302,7 @@ def _leg(stage, path, speed):
     return t2.Stage.model_validate({
         **stage.model_dump(),
         "path_xz": path, "distance_m": distance,
-        "walk_s": math.ceil(distance * 60 / speed - 1e-9),
+        "walk_s": math.ceil(distance / speed - 1e-9),
     })
 
 
@@ -375,19 +375,20 @@ def _visit(point, stop, path, speed):
 
 
 def _other_floor(q, floor, start, stop, speed, region, lifts_only):
-    """An airside pier may have no aid station. Use only its own bank of shafts."""
+    """An airside pier may lack a facility. Use only its own bank of shafts."""
     targets = {
         p["floor"] for p in t2.graph()["amenities"] if p["kind"] == stop.kind
         and p["floor"] != floor and paths.zone(p["floor"], p["x"], p["z"]) == region
+        and (stop.urgent or not stop.id or stop.id == p["id"])
     }
     best = None
     for target in sorted(targets):
-        direct = _transfer(q, floor, target, start, lifts_only)
+        direct = _transfer(q, floor, target, start, lifts_only, speed)
         if direct:
             outbound = [direct]
         elif "3F" not in (floor, target):
-            to_hub = _transfer(q, floor, "3F", start, lifts_only)
-            onward = to_hub and _transfer(q, "3F", target, to_hub.path_xz[-1], lifts_only)
+            to_hub = _transfer(q, floor, "3F", start, lifts_only, speed)
+            onward = to_hub and _transfer(q, "3F", target, to_hub.path_xz[-1], lifts_only, speed)
             if not onward:
                 continue
             outbound = [to_hub, onward]
@@ -404,7 +405,7 @@ def _other_floor(q, floor, start, stop, speed, region, lifts_only):
         back = []
         current = visit.path_xz[-1]
         for leg in reversed(outbound):
-            step = _transfer(q, leg.next_floor, leg.floor, current, lifts_only)
+            step = _transfer(q, leg.next_floor, leg.floor, current, lifts_only, speed)
             if not step:
                 break
             back.append(step)
@@ -412,6 +413,14 @@ def _other_floor(q, floor, start, stop, speed, region, lifts_only):
         else:
             best = eta, [*outbound, visit, *back], len(outbound) + 1
     return best[1:] if best else None
+
+
+def _resume(stages, index, speed, detour, advance):
+    """Return to the uncompleted task, leaving the next request after the visit."""
+    stage = stages[index]
+    path = paths.walk(stage.floor, detour[-1].path_xz[-1], stage.path_xz[-1])
+    stages[index:index + 1] = [*detour, _leg(stage, path, speed)]
+    return index + advance
 
 
 def _urgent(q, stages, stop, speed, index, prefix, lifts_only):
@@ -448,15 +457,12 @@ def _urgent(q, stages, stop, speed, index, prefix, lifts_only):
             detour, advance = other
         else:
             break
-        # Rejoin the unfinished task directly, not via the old cursor.
-        resume = paths.walk(floor, detour[-1].path_xz[-1], stage.path_xz[-1])
-        stages[index:index + 1] = [*detour, _leg(stage, resume, speed)]
-        return index + advance
+        return _resume(stages, index, speed, detour, advance)
     label = {"wc": "卫生间", "pharmacy": "急救点或 AED"}.get(stop.kind, "该类设施")
     raise HTTPException(422, f"当前区域没有可达的{label}，不能绕过查验。请立即向现场工作人员求助。")
 
 
-def _insert(stages, stop, speed, earliest, start_index):
+def _insert(q, stages, stop, speed, earliest, start_index, lifts_only):
     """Branch off a reachable aisle and return to it, preserving the original pier."""
     points = [
         p for p in t2.graph()["amenities"]
@@ -503,6 +509,18 @@ def _insert(stages, stop, speed, earliest, start_index):
         if not best or key < best[0]:
             best = key, point, detour
     if not best:
+        # Some boarding floors (notably 3F A gates) have no dining. Only
+        # after exhausting the original route, branch at a secure landing
+        # and return on the same side of security. Never change a named POI.
+        region = "international" if q.gate.startswith("A") else "domestic"
+        for index, stage in enumerate(stages[start_index:], start_index):
+            if not (stage.next_floor or stage.kind in {"wait", "gate"}):
+                continue
+            if paths.zone(stage.floor, *stage.path_xz[-1]) != region:
+                continue
+            other = _other_floor(q, stage.floor, stage.path_xz[0], stop, speed, region, lifts_only)
+            if other:
+                return _resume(stages, index, speed, *other)
         raise HTTPException(422, "剩余路线没有可达的该类设施，请选择其他站点或取消此停留。")
     (_, _, index, code, cut), point, detour = best
     path = stages[index].path_xz
@@ -604,8 +622,10 @@ def _schedule(q, base, stages, progress, excluded):
     })
 
 
-def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> t2.Result:
-    base = t2.plan(q, lifts_only=lifts_only)
+def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
+          walk_mps: float | None = None) -> t2.Result:
+    speed = t2.walking_speed(q.step_free, walk_mps)
+    base = t2.plan(q, lifts_only=lifts_only, walk_mps=speed)
     if not progress and not q.stops:
         return base
     stops = {stop.kind: stop for stop in q.stops}
@@ -622,11 +642,10 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> 
         if previous[-1].name != base.stages[-1].name:
             prefix = [_history(s.floor, s.path_xz, s.walk_s, s.service_s)
                       if s.kind in ("wait", "gate") else s for s in prefix]
-    speed = 48 if q.step_free else 68
     pending = _pending(q.stops, prefix)
 
     def onward(plan):
-        stages = _remaining(q, plan, prefix, lifts_only, previous)
+        stages = _remaining(q, plan, prefix, lifts_only, previous, speed)
         if prefix:
             _join(stages, prefix[-1].path_xz[-1], speed, tail)
         index = 0
@@ -639,7 +658,7 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> 
                           and _paused(prefix, s)), None)
             if prior and not stop.id:
                 stop = stop.model_copy(update={"id": prior.stop_id})
-            index = _insert(stages, stop, speed, bool(progress) or len(q.stops) > 1, index)
+            index = _insert(q, stages, stop, speed, bool(progress) or len(q.stops) > 1, index, lifts_only)
         for i, stage in enumerate(stages):
             if (stage.stop_id or stage.kind in CONTROLS) and (used := _paused(prefix, stage)):
                 remaining = max(0, stage.service_s - used)
@@ -653,7 +672,7 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> 
     if excluded and not any(s.kind == "shop" and not s.stop_id for s in stages):
         # If a hold invalidated the last visit, also remove any lift rides
         # added solely to reach duty free from another boarding floor.
-        stages = onward(t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only))
+        stages = onward(t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only, walk_mps=speed))
     if len(prefix) + len(stages) > 256:
         raise HTTPException(422, "调整次数过多，请重新开始行程。")
     return _schedule(q, base, prefix + stages, progress, excluded)

@@ -463,6 +463,7 @@ function Profile({ passenger, setPassenger, startNew }: SessionProps) {
 }
 
 type AccountProps = SessionProps & {
+  profileEntry: React.ReactNode;
   settings: Settings;
   locked: boolean;
   apply: (next: Settings) => void;
@@ -535,13 +536,14 @@ export function AccountDialog(props: AccountProps) {
             close();
           }}
         >
+          {props.profileEntry}
           <div className="needs-intro">
             <span>
               <LockKeyhole />
             </span>
             <div>
               <h2>本次出行需求</h2>
-              <p>无需登录。修改只用于本次行程，不写入旅客档案。</p>
+              <p>无需登录，以下设置只用于本次行程。</p>
             </div>
           </div>
           <fieldset>

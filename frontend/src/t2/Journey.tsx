@@ -53,6 +53,7 @@ export function Overview({
   result,
   select,
   edit,
+  skipExtras,
   indoor,
   step,
   focus,
@@ -69,6 +70,7 @@ export function Overview({
   result?: Result;
   select: (leg: AccessLeg) => void;
   edit: () => void;
+  skipExtras: () => void;
   indoor: () => void;
   step: number;
   focus: (index: number) => void;
@@ -95,6 +97,10 @@ export function Overview({
     : margin < settings.buffer_min * 60
       ? "tight"
       : "ok";
+  const canSkipExtras =
+    settings.stops?.some(
+      (s) => !s.urgent && (s.kind === "cafe" || s.kind === "food"),
+    ) || result?.stages.some((s) => s.kind === "shop" && !s.stop_id);
   const lag = live ? live.eta - start - (schedule?.elapsed_s || 0) * 1000 : 0;
   return (
     <section className="journey" aria-label="全程总览">
@@ -140,15 +146,54 @@ export function Overview({
           </div>
         )}
       </div>
+      {schedule &&
+        !live &&
+        (schedule.visits.length > 0 || schedule.excluded.length > 0) && (
+          <section className="journey-visits" aria-label="计划停留">
+            <div className="t2-row">
+              <strong>计划停留</strong>
+              {schedule.dwell_s > 0 && (
+                <span>共 {mins(schedule.dwell_s)} · 已计入全程</span>
+              )}
+            </div>
+            {schedule.visits.map((visit, i) => (
+              <div key={i} className="t2-row">
+                <span>
+                  {time(Date.parse(visit.start_at), departure)}　{visit.name}
+                </span>
+                <span>
+                  {visit.duration_s ? mins(visit.duration_s) : "仅途经"}
+                </span>
+              </div>
+            ))}
+            {schedule.excluded.length > 0 && (
+              <span>
+                {schedule.excluded.length}{" "}
+                家免税店未排入，可在「免税店」查看原因。
+              </span>
+            )}
+          </section>
+        )}
       {schedule && status !== "ok" && (
         <p className="t2-warn">
-          {late
-            ? "预计赶不上登机，请尽快联系航司确认改签。"
-            : !live
-              ? "剩余时间不足预留目标，建议提前出发。"
-              : settings.stops?.some((stop) => stop.urgent)
-                ? "时间紧张，请联系航司说明情况。"
-                : "时间紧张，请优先前往登机口。"}
+          {!live && canSkipExtras ? (
+            <>
+              {late
+                ? "预计晚到，可取消餐饮和免税停留后重新计算。"
+                : "剩余时间不足预留目标，可减少停留。"}
+              <button className="t2-quiet" onClick={skipExtras}>
+                取消餐饮和免税停留
+              </button>
+            </>
+          ) : late ? (
+            "预计赶不上登机，请尽快联系航司确认改签。"
+          ) : !live ? (
+            "剩余时间不足预留目标，建议提前出发。"
+          ) : settings.stops?.some((stop) => stop.urgent) ? (
+            "时间紧张，请联系航司说明情况。"
+          ) : (
+            "时间紧张，请优先前往登机口。"
+          )}
         </p>
       )}
       <div className="journey-actions">

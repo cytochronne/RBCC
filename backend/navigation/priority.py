@@ -76,7 +76,7 @@ def _location(info):
     return f"{name}，沿可走路线约 {info['distance_m']} 米，步行约 {duration}。"
 
 
-def _lookup(query, stop, response):
+def _lookup(query, stop, response, speed):
     from . import replan
 
     position = query.position
@@ -91,7 +91,7 @@ def _lookup(query, stop, response):
             point, path = match
             distance = replan._length(path)
             info = _details(
-                point, distance, math.ceil(distance * 60 / 68), stop.minutes
+                point, distance, math.ceil(distance / speed - 1e-9), stop.minutes
             )
             return {
                 **response,
@@ -146,7 +146,7 @@ def respond(session):
     if not trip or (
         query.live and not query.progress and query.live.stage == "已到达登机口"
     ):
-        return _lookup(query, stop, {**response, "dismissed": True})
+        return _lookup(query, stop, {**response, "dismissed": True}, session.planner.speed(trip))
     if (
         query.live
         and not query.progress

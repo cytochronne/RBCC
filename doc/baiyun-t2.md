@@ -11,6 +11,13 @@
 5. Live 通过模拟时钟串联在途、换乘和每个室内步骤的步行及服务时长。旅客停留会延后 ETA，暂停时间则冻结演示。拖动进度条跳转模拟位置，仍受行李车归还规则限制。尚未接入实际定位、真实队列或航班动态。
 6. 国际出发最多可选 5 项免税区停留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，确认后才会应用。打开助手或查询设施不会暂停 Live。
 
+## 初始偏好与本次停留
+
+- 出行偏好在机票表单前可见，访客也可填写。年龄仅作记录，不据此推断行动能力。步速可选慢行、日常和快走（0.8、1.1、1.4 米/秒），也可用走 100 米所需的 50 至 200 秒估算。未填步速时，室内默认每分钟 68 米，无台阶路线默认每分钟 48 米。主动选择步速会覆盖默认值。室外接驳、排队、乘梯和店内停留时长不随步速缩放。
+- 访客设置与本次会话绑定。登录或注册会结束访客会话，不把其档案并入账号。登录后保存的设置跟随账号。个人偏好与工作人员查看的资料分开授权，首页不显示具体数值。清除偏好只清空年龄（含年龄段）、步速和轮椅需求。手动选择的无台阶路线、已借设备和本次停留仍然有效。
+- 室内规划、助手试算、Live 变更都由服务端读取偏好。启用轮椅协助时强制无台阶通行，设备取还和航司协助需单独办理。改变步速或轮椅约束后，旧路线和候选签名失效，需按新设置重新规划。前端在 Live 期间不开放档案修改。
+- 咖啡和用餐使用本次行程的 `stops`，国际免税店使用 `shops`，均不写入档案。示例默认 B268，先选免税店时改用 A145。实际填票时以选定的登机口为准。3F 国际出发可经安检后的通道前往 4F 用餐，再返回 3F 登机。全程总览的停留明细按规划结果显示。余量不足时可一键取消餐饮及免税停留，不清除紧急需求。
+
 ## 行程助手与 Live 改道
 
 在「试跑全程」启动 Live，快进到 T2，拖动地图上的红点模拟临时偏离。松手后旅客停下，时钟继续。落点须在同一楼层的可通行区域，不能穿墙、绕过检查点或在办理必经手续时换位置。点「继续赶路」沿新路线走。也可以打开助手说「加一站咖啡，停留 10 分钟」，接着说「改成五分钟」或「比较方案」。方案卡展示预计抵达、耗时变化、剩余时间和途经点。
@@ -106,6 +113,8 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 | 接口 | 参数与返回值 |
 | --- | --- |
+| GET /api/account/travel-profile | 需要会话。只返回 `configured`，表示是否已设置任一出行偏好，不返回实际值。 |
+| POST /api/account/travel-profile | 按字段更新 `age`（1 至 120 整数）、`walk_mps`（0.5 至 2 米/秒）、`wheelchair`（布尔值）。省略的字段保持原值，传 `null` 清除相应字段。响应同 GET。请勿将这些字段附加到行程或模型请求。 |
 | GET /api/v2/t2/catalog | 返回高德、行程问答和机票识别（`vision_ready`）的配置状态、目录、模型版本和区域点。配置状态只说明本地是否填了 Key，不能证明权限或配额有效。 |
 | POST /api/v2/access/places | `query`、`scope`（origin、t2、metro）、`share_with_amap: true`。返回可选择的 POI 名称、地址与经纬度。 |
 | POST /api/v2/access/compare | `origin`（lng、lat）、`crs: GCJ-02`、`international`、`share_with_amap: true` 和可选的带时区 `departure_at`。返回按用时排序的 `options`，含出行方式 `travel`、入口 `entry`、终点 `destination` 和路线各字段。另有 `unavailable` 及 `walking_allowed`。 |
@@ -159,4 +168,4 @@ pnpm build
 cd ..
 ```
 
-修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_gate_floors.py` 检查桌面和手机的逐口定位、机票楼层和 Live 目的地。用 `python tests/browser_replan.py` 检查桌面和触屏拖动、咖啡改道、提前离开与最终到达。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应。用 `python tests/browser_journey.py` 检查本地演示全程、Live 和移动端交互。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标比较各交通方式，再核对真实下客点与现场接驳。
+修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_gate_floors.py` 检查桌面和手机的逐口定位、机票楼层和 Live 目的地。用 `python tests/browser_replan.py` 检查桌面和触屏拖动、咖啡改道、提前离开与最终到达。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应。用 `python tests/browser_preferences.py` 验证访客偏好、步速、多站行程和清除偏好。用 `python tests/browser_journey.py` 检查本地演示全程、Live 和移动端交互。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标比较各交通方式，再核对真实下客点与现场接驳。

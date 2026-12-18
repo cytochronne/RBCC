@@ -117,8 +117,10 @@ lucide-react/dist/esm/icons/share.js:
 lucide-react/dist/esm/icons/shield-check.js:
 lucide-react/dist/esm/icons/shopping-bag.js:
 lucide-react/dist/esm/icons/shopping-cart.js:
+lucide-react/dist/esm/icons/sliders-horizontal.js:
 lucide-react/dist/esm/icons/sparkles.js:
 lucide-react/dist/esm/icons/ticket-check.js:
+lucide-react/dist/esm/icons/timer.js:
 lucide-react/dist/esm/icons/toilet.js:
 lucide-react/dist/esm/icons/train-front.js:
 lucide-react/dist/esm/icons/trash-2.js:

@@ -118,6 +118,23 @@
 .journey-slack:not([data-status="ok"]) b {
   color: #ffdb8b;
 }
+.journey-visits {
+  display: grid;
+  gap: 5px;
+  margin-top: 12px;
+  padding: 11px 14px;
+  color: var(--sub);
+  background: #f3f7ff;
+  border-radius: 12px;
+  font-size: 12px;
+}
+.journey-visits strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.journey-visits .t2-row > :last-child {
+  flex-shrink: 0;
+}
 .journey .t2-warn {
   margin: 10px 0 0;
 }

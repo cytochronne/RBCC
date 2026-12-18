@@ -11,7 +11,7 @@ from typing import Literal
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 COOKIE = "yuntu_session"
 # Accept an existing session until it expires. Only issue the new cookie.
@@ -26,12 +26,35 @@ class Preferences(BaseModel):
     frequency: Literal["unspecified", "first", "occasional", "frequent"] = "unspecified"
 
 
-class Support(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class TravelProfilePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    age: int | None = Field(default=None, ge=1, le=120)
+    walk_mps: float | None = Field(default=None, ge=0.5, le=2)
+    wheelchair: bool | None = None
+
+
+class Support(TravelProfilePatch):
     age_group: Literal["under16", "young", "adult", "senior"] | None = None
     pregnant: bool | None = None
     disability: bool | None = None
-    wheelchair: bool | None = None
+
+    def travel_configured(self) -> bool:
+        # Include legacy age bands, but reveal nothing about unrelated support data.
+        return any(v is not None for v in (self.age_group, self.walk_mps, self.wheelchair))
+
+    @model_validator(mode="after")
+    def derive_group(self):
+        # Old profiles only contain the group selected on registration.
+        if self.age is not None:
+            if self.age < 16:
+                self.age_group = "under16"
+            elif self.age < 25:
+                self.age_group = "young"
+            elif self.age < 60:
+                self.age_group = "adult"
+            else:
+                self.age_group = "senior"
+        return self
 
 
 class Credentials(BaseModel):
@@ -57,6 +80,13 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS web_sessions(
         token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL
     )""")
+    # Keep guest ciphertext tied to the hashed session token. Logout, account
+    # changes and the existing session expiry sweep all revoke it atomically.
+    db.execute("""CREATE TABLE IF NOT EXISTS guest_support(
+        token TEXT PRIMARY KEY, support BLOB NOT NULL
+    ) WITHOUT ROWID""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS clear_guest_support AFTER DELETE ON web_sessions
+        BEGIN DELETE FROM guest_support WHERE token=OLD.token; END""")
     db.execute("""CREATE TABLE IF NOT EXISTS login_limits(
         scope TEXT PRIMARY KEY, attempts INTEGER NOT NULL, until_s INTEGER NOT NULL
     )""")
@@ -94,16 +124,35 @@ def staff_key(db, create=False):
 
 
 def support_for(db, owner):
-    row = db.execute("SELECT support FROM passengers WHERE owner=?", (owner,)).fetchone()
+    if owner and owner.startswith("guest-"):
+        row = db.execute(
+            """SELECT support FROM guest_support JOIN web_sessions USING(token)
+               WHERE owner=? AND expires>?""",
+            (owner, int(time.time())),
+        ).fetchone()
+    else:
+        row = db.execute("SELECT support FROM passengers WHERE owner=?", (owner,)).fetchone()
     if not row:
         return None
     try:
         data = Fernet(key_file(db, "profiles")).decrypt(row[0])
         return Support.model_validate_json(data)
-    except (InvalidToken, ValueError) as exc:
+    except (InvalidToken, ValueError):
         raise HTTPException(
             503, "Cannot read private settings. Check the local account key."
-        ) from exc
+        ) from None
+
+
+def _encrypt_support(db, profile):
+    # Do not silently create a replacement key if an existing store lost its key.
+    empty = not db.execute(
+        "SELECT 1 FROM passengers UNION ALL SELECT 1 FROM guest_support LIMIT 1"
+    ).fetchone()
+    try:
+        cipher = Fernet(key_file(db, "profiles", create=empty))
+        return cipher.encrypt(profile.model_dump_json().encode())
+    except (OSError, ValueError):
+        raise HTTPException(503, "Cannot save private settings.") from None
 
 
 def digest(request):
@@ -195,6 +244,44 @@ def routes(connect, *, staff_enabled=True):
         with closing(connect()) as db:
             return who(db, current(db, request))
 
+    @api.get("/account/travel-profile")
+    def travel_profile(request: Request):
+        with closing(connect()) as db:
+            owner = current(db, request)
+            if not owner:
+                raise HTTPException(401, "会话已过期，请刷新后再试。")
+            profile = support_for(db, owner)
+            return {"configured": profile is not None and profile.travel_configured()}
+
+    @api.post("/account/travel-profile")
+    def update_travel_profile(body: TravelProfilePatch, request: Request):
+        with closing(connect()) as db, db:
+            # Serialize partial edits from different tabs before reading old values.
+            db.execute("BEGIN IMMEDIATE")
+            owner = current(db, request)
+            if not owner:
+                raise HTTPException(401, "会话已过期，请刷新后再试。")
+            profile = support_for(db, owner) or Support()
+            patch = body.model_dump(exclude_unset=True)
+            if "age" in patch and patch["age"] is None:
+                patch["age_group"] = None
+            updated = Support.model_validate(profile.model_dump() | patch)
+            if owner.startswith("guest-"):
+                if updated.model_dump(exclude_none=True):
+                    db.execute(
+                        """INSERT INTO guest_support(token, support) VALUES(?,?)
+                           ON CONFLICT(token) DO UPDATE SET support=excluded.support""",
+                        (digest(request), _encrypt_support(db, updated)),
+                    )
+                else:
+                    db.execute("DELETE FROM guest_support WHERE token=?", (digest(request),))
+            else:
+                db.execute(
+                    "UPDATE passengers SET support=? WHERE owner=?",
+                    (_encrypt_support(db, updated), owner),
+                )
+            return {"configured": updated.travel_configured()}
+
     @api.post("/auth/guest")
     def guest(request: Request, response: Response):
         with closing(connect()) as db, db:
@@ -205,10 +292,11 @@ def routes(connect, *, staff_enabled=True):
         with closing(connect()) as db, db:
             limit(db, request, "register")
             owner, salt = secrets.token_hex(16), secrets.token_bytes(16)
-            key = key_file(db, "profiles", create=True)
+            verifier = password_hash(body.password, salt)
+            db.execute("BEGIN IMMEDIATE")  # Serialize key creation with guest profile writes.
             if staff_enabled and not os.getenv("RBCC_STAFF_KEY", "").strip():
                 staff_key(db, create=True)
-            encrypted = Fernet(key).encrypt(body.support.model_dump_json().encode())
+            encrypted = _encrypt_support(db, body.support)
             try:
                 db.execute(
                     "INSERT INTO passengers VALUES(?,?,?,?,?,?)",
@@ -216,7 +304,7 @@ def routes(connect, *, staff_enabled=True):
                         owner,
                         body.user_id,
                         salt,
-                        password_hash(body.password, salt),
+                        verifier,
                         body.preferences.model_dump_json(),
                         encrypted,
                     ),
@@ -269,6 +357,9 @@ def routes(connect, *, staff_enabled=True):
             key = staff_key(db)
             if not key or not secrets.compare_digest(key, body.key.get_secret_value().encode()):
                 raise HTTPException(403, "Staff access denied.")
-            return support_for(db, owner)
+            # Preserve the legacy staff view without exposing exact age or pace.
+            return support_for(db, owner).model_dump(
+                include={"age_group", "disability", "pregnant", "wheelchair"}
+            )
 
     return api

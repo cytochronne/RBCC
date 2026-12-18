@@ -6,14 +6,25 @@ import hmac
 import json
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from . import advisor, priority
 from .agent_tools import Changes
-from .t2 import Cursor, Question, Result, Stage, Stop, Trip, gate_ref, graph, version
+from .t2 import (
+    Cursor,
+    Question,
+    Result,
+    Stage,
+    Stop,
+    Trip,
+    gate_ref,
+    graph,
+    version,
+    walking_speed,
+)
 
 # Ephemeral and local to the single-process desktop demo. No stored conversations,
 # credentials, addresses or positions. Restarting invalidates outstanding previews.
@@ -88,7 +99,7 @@ def _key(trip):
     return data
 
 
-def signature(owner, trip: Trip, stages: list[Stage]):
+def signature(owner, trip: Trip, stages: list[Stage], *, profile=()):
     # JSON numbers round-trip through JS (integer-looking doubles / negative zero).
     steps = [s.model_dump() for s in stages]
     for step in steps:
@@ -96,12 +107,12 @@ def signature(owner, trip: Trip, stages: list[Stage]):
         # back as floats. Discard sub-micrometre serialization differences.
         step["path_xz"] = [[round(float(n), 7) or 0.0 for n in p] for p in step["path_xz"]]
         step["distance_m"] = round(float(step["distance_m"]), 7)
-    return _digest("route", version(), owner, _key(trip), steps)
+    return _digest("route", version(), owner, _key(trip), steps, *profile)
 
 
-def validate(owner, trip, cursor: Cursor | None):
+def validate(owner, trip, cursor: Cursor | None, *, profile=()):
     if cursor and (not trip or not hmac.compare_digest(
-            cursor.route_sig, signature(owner, trip, cursor.stages))):
+            cursor.route_sig, signature(owner, trip, cursor.stages, profile=profile))):
         raise HTTPException(409, STALE)
 
 
@@ -110,6 +121,21 @@ class Planner:
     owner: str
     assisted: bool
     trolley: bool
+    walk_mps: float | None = field(default=None, repr=False)
+    profile_wheelchair: bool = field(default=False, repr=False)
+
+    def _profile(self):
+        # Bind the MAC, never the client-readable candidate, to the private
+        # routing inputs. Borrowing equipment must still allow a Live rejoin.
+        if self.walk_mps is None and not self.profile_wheelchair:
+            return ()
+        return self.walk_mps, self.profile_wheelchair
+
+    def validate(self, trip, cursor):
+        validate(self.owner, trip, cursor, profile=self._profile())
+
+    def speed(self, trip: Trip | None) -> float:
+        return walking_speed(self.assisted or self.trolley or bool(trip and trip.step_free), self.walk_mps)
 
     def build(self, trip, cursor=None, *, drop=None, queue_s=None) -> Result:
         from . import replan
@@ -124,12 +150,13 @@ class Planner:
                 position=cursor.position, drop=drop, queue_s=queue_s,
             )
         result = replan.build(q, lifts_only=self.trolley and not self.assisted and not trip.step_free,
-                              progress=progress)
-        result.route_sig = signature(self.owner, trip, result.stages)
+                              progress=progress, walk_mps=self.speed(trip))
+        result.route_sig = signature(self.owner, trip, result.stages, profile=self._profile())
         return result
 
     def _sign(self, trip, value):
-        return _digest("preview", self.owner, self.assisted, self.trolley, version(), _key(trip), value)
+        return _digest("preview", self.owner, self.assisted, self.trolley, version(), _key(trip), value,
+                       *self._profile())
 
     def encode(self, trip, candidate):
         data = {**candidate, "until": int(time.time()) + 1800}
