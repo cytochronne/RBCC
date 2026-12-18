@@ -5,13 +5,15 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-WEB_VERSION = "2.1.0"
+WEB_VERSION = "2.2.0"
 
 
 def load_local_settings(path: Path):
     allowed = {
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_MODEL",
+        "OPENAI_API_KEY",
+        "OPENAI_VISION_MODEL",
         "AMAP_WEB_SERVICE_KEY",
         "RBCC_STAFF_KEY",
         "RBCC_OFFLINE",

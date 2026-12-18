@@ -29,7 +29,7 @@ export function Ticket({
   close,
   locked,
   setup = false,
-  ready = true,
+  visionReady,
 }: {
   settings: Settings;
   leg: AccessLeg | null;
@@ -37,7 +37,7 @@ export function Ticket({
   close: () => void;
   locked: boolean;
   setup?: boolean;
-  ready?: boolean;
+  visionReady: boolean | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [scanning, setScanning] = useState(false);
@@ -74,7 +74,7 @@ export function Ticket({
         <div className="new-trip">
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
           <h1>规划出发路线</h1>
-          <p>后台识别后不保存图片。也可按北京时间手动填写。</p>
+          <p>可按北京时间手动填写，请核对登机口和截止时间。</p>
         </div>
       ) : (
         <>
@@ -95,7 +95,7 @@ export function Ticket({
         </>
       )}
       <TicketScan
-        ready={ready}
+        ready={visionReady}
         busy={scanning}
         setBusy={setScanning}
         draft={draft}

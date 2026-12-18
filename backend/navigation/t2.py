@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, field_validator
 
-from .. import accounts, deepseek
+from .. import accounts, deepseek, vision
 from . import amap
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
@@ -55,6 +55,7 @@ SHOPS = [
 class Catalog(Data):
     amap_ready: bool
     assistant_ready: bool
+    vision_ready: bool
     map_version: str
     source: Literal["training"] = "training"
     directory: str = DIRECTORY
@@ -321,6 +322,7 @@ def routes(connect):
     def catalog() -> Catalog:
         return Catalog(
             amap_ready=amap.configured(), assistant_ready=bool(deepseek.config()),
+            vision_ready=bool(vision.api_key()),
             map_version=version(), shops=SHOPS, zone_xz=ZONE,
         )
 

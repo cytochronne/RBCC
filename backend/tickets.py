@@ -1,26 +1,18 @@
-"""On-device OCR for a single uploaded ticket. Only selected travel fields leave this module."""
+"""Authenticated, opt-in ticket images for the vision model."""
 
 from contextlib import closing
-from functools import lru_cache
-from io import BytesIO
-from threading import Lock
 
-from fastapi import APIRouter, HTTPException, Request
-from PIL import Image, ImageOps, UnidentifiedImageError
-from pillow_heif import register_heif_opener
+from fastapi import APIRouter, Header, HTTPException, Request
 from python_multipart.exceptions import FormParserError
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from . import accounts
-from .ticket_fields import Box, ScanResult, normalize, review
+from . import accounts, vision
+from .navigation.t2 import graph
+from .ticket_fields import ScanResult, review
 
-register_heif_opener()
 MAX_BYTES = 10 * 1024 * 1024
 MAX_BODY = MAX_BYTES + 64 * 1024
-MAX_PIXELS = 24_000_000
-OCR_LOCK = Lock()
 FILE_SCHEMA = {
     "type": "object",
     "required": ["file"],
@@ -62,73 +54,22 @@ async def read_image(request):
         await form.close()
 
 
-@lru_cache(maxsize=1)
-def engine():
-    # Defer loading the bundled Chinese + English models until the first request.
-    import onnxruntime
-
-    onnxruntime.disable_telemetry_events()
-    from rapidocr_onnxruntime import RapidOCR
-
-    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
-
-
-def decode(data):
-    try:
-        with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP", "HEIF")) as image:
-            w, h = image.size
-            if w * h > MAX_PIXELS:
-                raise HTTPException(413, "图片超过 2400 万像素，请裁剪到机票区域。")
-            if min(w, h) < 32 or max(w, h) > min(w, h) * 12 or getattr(image, "n_frames", 1) != 1:
-                raise HTTPException(422, "请使用清晰的单张静态机票图片。")
-            image.thumbnail((1800, 1800))
-            image = ImageOps.exif_transpose(image)
-            if "A" in image.getbands() or "transparency" in image.info:
-                rgba = image.convert("RGBA")
-                image = Image.new("RGB", rgba.size, "white")
-                image.paste(rgba, mask=rgba.getchannel("A"))
-            return image.convert("RGB")
-    except Image.DecompressionBombError:
-        raise HTTPException(413, "图片像素过高，请裁剪到机票区域。") from None
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError):
-        raise HTTPException(415, "无法读取图片，请使用 JPG、PNG、WebP 或 HEIC。") from None
-
-
-def scan(data: bytes) -> ScanResult:
-    if not OCR_LOCK.acquire(blocking=False):
-        raise HTTPException(429, "正在识别另一张机票，请稍后重试。")
-    try:
-        with decode(data) as image:
-            try:
-                results, _ = engine()(image)
-            # Native OCR libraries use several exception types and may include input in errors.
-            except Exception:  # noqa: BLE001
-                raise HTTPException(503, "本地识别服务不可用，请稍后重试或手动填写。") from None
-        boxes = []
-        for points, text, score in results or []:
-            if score < 0.65:
-                continue
-            xs, ys = zip(*points)
-            boxes.append(
-                Box(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), normalize(text))
-            )
-        result = review(boxes)
-        fields = result.fields
-        if result.status == "review" and not (
-            fields.flight_number
-            or fields.gate
-            or fields.cutoff_time
-            or (
-                fields.flight_date
-                and (fields.origin or fields.departure_time or fields.boarding_time)
-            )
-        ):
-            raise HTTPException(
-                422, "未识别到机票信息，请裁剪到单个航段并保持文字清晰，或手动填写。"
-            )
-        return result
-    finally:
-        OCR_LOCK.release()
+def image_type(data: bytes) -> str:
+    """Check the container, ignoring the upload's filename and declared MIME type."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR":
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff") and len(data) > 16:
+        return "image/jpeg"
+    if (
+        data.startswith(b"RIFF")
+        and data[8:12] == b"WEBP"
+        and data[12:16] in {b"VP8 ", b"VP8L", b"VP8X"}
+        and len(data) > 20
+    ):
+        if data[12:16] == b"VP8X" and data[20] & 2:
+            raise HTTPException(415, "请上传静态图片。")
+        return "image/webp"
+    raise HTTPException(415, "请上传 JPG、PNG 或 WebP 格式的机票截图或照片。")
 
 
 def routes(connect):
@@ -146,12 +87,33 @@ def routes(connect):
             }
         },
     )
-    async def scan_ticket(request: Request):
-        """Read a ticket image locally. Review the extracted fields before planning."""
+    async def scan_ticket(
+        request: Request,
+        consent: str | None = Header(
+            default=None,
+            alias="X-Share-With-OpenAI",
+            description="Set to true only after agreeing to send this image to OpenAI.",
+        ),
+    ):
+        """Share one ticket with OpenAI for extraction, then review before planning."""
         with closing(connect()) as db:
             if not accounts.current(db, request):
                 raise HTTPException(401, "会话已过期，请刷新后再试。")
+            if consent != "true":
+                raise HTTPException(403, "请先确认同意将本张机票图片发送给 OpenAI。")
+            key = vision.api_key()
+            if not key:
+                raise HTTPException(
+                    503, "图片识别未启用，请配置 OPENAI_API_KEY 并关闭离线模式，或手动填写。"
+                )
             accounts.limit(db, request, "ticket-scan")
-        return await run_in_threadpool(scan, await read_image(request))
+        image = await read_image(request)
+        reading = await vision.extract(image, image_type(image), key)
+        result = review(reading, graph()["piers"])
+        if result is None:
+            raise HTTPException(
+                422, "未识别到机票信息，请裁剪到单个航段并保持文字清晰，或手动填写。"
+            )
+        return result
 
     return router

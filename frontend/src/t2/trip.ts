@@ -14,6 +14,7 @@ export type Shop = {
 export type Catalog = {
   amap_ready: boolean;
   assistant_ready: boolean;
+  vision_ready: boolean;
   shops: Shop[];
   directory: string;
   zone_xz: P;

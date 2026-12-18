@@ -4,7 +4,7 @@
 
 ## 从出发地到登机口
 
-1. 上传机票或登机牌图片，核对自动填写的航班号、登机口和截止时间，也可手动填写。按需要选择托运、线上值机和无台阶偏好。时间以北京时间为准。
+1. 选择机票或登机牌图片并确认发送给 OpenAI 识别，核对自动填写的航班号、登机口和截止时间，也可手动填写。按需要选择托运、线上值机和无台阶偏好。时间以北京时间为准。
 2. 把广州的公共地标作为起点，确认授权后搜索。下车点必须经旅客确认。公交方案须包含公共交通且能解析全程，含铁路或出租车的方案会跳过。驾车和步行只使用当前查询耗时，选未来时间不会获得未来路况预测。
 3. 机场北站接 B1，出发层接 3F。室内起步时间为高德预计抵达时间加换乘预留，默认 5 分钟，可修改。若直接填入时间，选择 B2 停车区、B1 地铁出站口、1F 接驳下客点或 3F 出租车下客点，填入已经计入换乘的到达时间。修改出发区时需重新确认适用的下车点。
 4. 在时间线上点击步骤，地图显示该楼层并突出所选路段。拖动旋转、右键平移、滚轮缩放。2D 与 3D 共用行程。静态步骤标记仅用于查看路线，不代表定位。
@@ -13,7 +13,9 @@
 
 ## 机票识别
 
-先启动后端。网页会自动创建访客会话。独立客户端可用以下示例上传单个航段的图片，将 `ticket.jpg` 换成实际路径。
+在服务端的 `.env` 设置 `OPENAI_API_KEY`，关闭离线模式并重启服务。默认使用 `gpt-4.1-mini`，可通过 `OPENAI_VISION_MODEL` 指定兼容 OpenAI Responses API 图片输入和严格 JSON Schema 的模型。行程助手继续使用自己的配置。
+
+网页自动创建访客会话。选择图片后先核对文件，点击确认才会上传。独立客户端必须先取得旅客对本次图片发送给 OpenAI 的同意，再使用以下示例。
 
 ```python
 import httpx
@@ -21,15 +23,21 @@ import httpx
 with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
     client.post("/api/auth/guest", json={}).raise_for_status()
     with open("ticket.jpg", "rb") as image:
-        response = client.post("/api/v2/t2/ticket/scan", files={"file": image})
+        response = client.post(
+            "/api/v2/t2/ticket/scan",
+            headers={"X-Share-With-OpenAI": "true"},
+            files={"file": image},
+        )
     ticket = response.raise_for_status().json()
 ```
 
 - `fields` 返回航班号、日期、出发和到达机场代码、航站楼、登机口、座位号、开始登机时间、登机截止时间和起飞时间。没有识别出的字段为 `null`。日期缺年份时只返回月和日。
 - `status` 为 `review` 时，核对 `warnings` 和识别结果后再提交行程。`gate_ref` 是现有 T2 地图的登机口标识，部分登机口共用位置。`cutoff_at` 是北京时间的表单值，如 `2026-12-19T12:50`，调用 plan 时需加上 `+08:00`。缺少完整日期或明确的截止时间、时间顺序异常时请手动核对。重新识别时不会沿用旧票的截止时间和登机口。
 - 检测到非白云 T2 出发时返回 `incompatible`，航段冲突时返回 `ambiguous`。这两种情况下都不自动填入。识别结果来自图片，无法验证机票或实时登机口变更。
-- 接受 JPG、PNG、WebP 和 HEIC 静态图片。未登录且无访客会话返回 401，超过 10 MB 或 2400 万像素返回 413，格式不支持返回 415，无法获取有效字段返回 422。每个 IP 每分钟最多 10 次请求，限流或引擎忙时返回 429。
-- 后端在内存中解码图片和识别文字。图片不会转发给高德或聊天模型，不保存原图和全文。可预先遮挡姓名、证件、票号和条码。航班号仅用于页面显示，行程计算继续使用核对后的登机口和时间。
+- 接口只接收单张 JPG、PNG 或 WebP，最大 10 MB。浏览器原生支持 HEIC / HEIF 时，网页可先转为 JPEG。否则请用 Mac 的「预览」导出 JPG 或改用截图。
+- 未建立会话返回 401，未确认发送图片返回 403，图片过大返回 413，格式不支持返回 415，无法获取有效字段返回 422。每个 IP 每分钟最多 10 次请求。限流或上游额度不足返回 429，未启用识别返回 503，服务调用失败和超时分别返回 502、504。可随时改为手动填写。
+- GateMate 仅在内存中处理上传文件。确认后，图片内容会发送到 OpenAI，包括图片上可见的个人信息。请先遮挡姓名、证件、票号和条码。后端请求指定 `store: false`，不附加账号、档案、文件名或室外路线。服务商的数据处理以其[数据政策](https://platform.openai.com/docs/guides/your-data)为准。取消操作可停止回填，已经发出的请求无法撤回。
+- 服务端只接收限定的行程字段，校验日期、时间和登机口映射后返回。机票图片和原始模型响应均不写入应用数据库。航班号仅用于页面显示，行程计算使用核对后的登机口和时间。
 
 ## 地图和动线
 
@@ -65,10 +73,10 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 | 接口 | 参数与返回值 |
 | --- | --- |
-| GET /api/v2/t2/catalog | 返回高德和问答服务的配置状态、目录、模型版本和区域点。配置状态只说明本地是否填了 Key，不能证明权限或配额有效。 |
+| GET /api/v2/t2/catalog | 返回高德、行程问答和机票识别（`vision_ready`）的配置状态、目录、模型版本和区域点。配置状态只说明本地是否填了 Key，不能证明权限或配额有效。 |
 | POST /api/v2/access/places | `query`、`scope`（origin、t2、metro）、`share_with_amap: true`。返回可选择的 POI 名称、地址与经纬度。 |
 | POST /api/v2/access/route | `origin` 与 `destination` 为 lng、lat，`crs` 为 GCJ-02，`mode` 为 driving、transit 或 walking，可选带时区的 `departure_at`，要求明确授权。返回路线折线、逐段说明、距离、持续秒数和到达时间。 |
-| POST /api/v2/t2/ticket/scan | 单张图片，使用 multipart/form-data 的 `file` 字段。返回票面字段、可填入行程的值和核对提示。 |
+| POST /api/v2/t2/ticket/scan | 经同意后设置 `X-Share-With-OpenAI: true`，使用 multipart/form-data 的 `file` 字段提交单张图片。返回票面字段、可填入行程的值和核对提示。 |
 | POST /api/v2/t2/plan | 示例见下。返回 `schedule`、`distance_m`、`stages`、`step_free` 与版本。服务端会保留账号的无台阶约束。 |
 | POST /api/v2/t2/ask | `trip` 使用与 plan 相同的参数，`question` 为问题，显式传入 `share_with_model: true`。后端按账号约束重新计算行程，只发送问题和服务端生成的室内摘要。 |
 | GET /api/v2/t2/graph | 下载版本化的 T2 派生路网。 |

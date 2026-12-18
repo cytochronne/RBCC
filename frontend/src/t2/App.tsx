@@ -134,6 +134,7 @@ export function T2App() {
   const [catalog, loaded] = useState<Catalog>(),
     [retry, again] = useState(0),
     [error, warn] = useState("");
+  const visionReady = !catalog && !error ? undefined : !!catalog?.vision_ready;
   const [settings, set] = useState(initial),
     [leg, changeLeg] = useState<AccessLeg | null>(null),
     [shops, choose] = useState<Selection[]>([]);
@@ -479,7 +480,7 @@ export function T2App() {
             {tab === "ticket" && (
               <Ticket
                 setup
-                ready={!!passenger}
+                visionReady={visionReady}
                 settings={settings}
                 submit={update}
                 leg={null}
@@ -948,6 +949,7 @@ export function T2App() {
       )}
       {edit && (
         <Ticket
+          visionReady={visionReady}
           settings={settings}
           submit={update}
           close={() => showEdit(false)}
