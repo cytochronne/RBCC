@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { request } from "../model";
 import { Clock3, ArrowRight, X, PlaneTakeoff, ShoppingBag } from "lucide-react";
 import type { AccessLeg } from "./Access";
 import {
@@ -6,6 +7,7 @@ import {
   type Settings,
   type Selection,
   fetchTrip,
+  tripInput,
   time,
   mins,
 } from "./trip";
@@ -15,6 +17,7 @@ type Props = {
   leg: AccessLeg | null;
   shops: Selection[];
   result: Result;
+  enabled: boolean;
   start: number;
   delay: number;
   apply: (minutes: number) => void;
@@ -29,12 +32,16 @@ export function Advisor({
   leg,
   shops,
   result,
+  enabled,
   start,
   delay,
   apply,
   close,
   openShops,
 }: Props) {
+  const [question, write] = useState("");
+  const [answer, reply] = useState("");
+  const [waiting, wait] = useState(false);
   const [test, setTest] = useState(delay || 15);
   const [preview, show] = useState<Result>();
   const [error, warn] = useState("");
@@ -85,7 +92,49 @@ export function Advisor({
           <X />
         </button>
       </div>
-      <p>基于当前行程试算 · 不含实时排队</p>
+      <p>基于当前行程估算 · 不含实时排队</p>
+      {enabled && (
+        <form
+          className="t2-question"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!question.trim() || waiting) return;
+            wait(true);
+            reply("");
+            try {
+              const response = await request("v2/t2/ask", {
+                trip: tripInput(settings, start, shops),
+                question: question.trim(),
+                share_with_model: true,
+              });
+              reply(response.answer);
+            } catch {
+              reply("问答暂时不可用，请稍后重试。");
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          <input
+            maxLength={600}
+            aria-label="询问行程"
+            placeholder="还有时间买杯咖啡吗？"
+            value={question}
+            disabled={waiting}
+            onChange={(e) => {
+              write(e.target.value);
+              reply("");
+            }}
+          />
+          <button disabled={waiting || !question.trim()}>
+            {waiting ? "回答中…" : "发送"}
+          </button>
+          <small>
+            发送时会将问题和室内行程摘要提供给 AI 服务。请勿输入证件或私人信息。
+          </small>
+          {answer && <p role="status">{answer}</p>}
+        </form>
+      )}
       <h3>
         <PlaneTakeoff />
         还能赶上登机吗？
@@ -99,7 +148,7 @@ export function Advisor({
             "。"}
         预计 {time(Date.parse(s.arrival_at), start)} 到达 {settings.gate}。
         {s.status === "late"
-          ? "已经超时，请尽快联系航司。"
+          ? "按计划将晚于登机截止时间，请尽快联系航司确认能否登机或改签。"
           : available < 0
             ? "未达到预留目标，请直接前往登机口。"
             : "扣除提前 " +
@@ -173,7 +222,7 @@ export function Advisor({
         {delay === test
           ? "已使用此方案"
           : test
-            ? "按晚到 " + test + " 分钟预演"
+            ? "将到达时间延后 " + test + " 分钟"
             : "恢复原到达时间"}
       </button>
     </section>

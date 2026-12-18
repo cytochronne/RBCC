@@ -575,7 +575,7 @@ function concourses(b: Builder, deck: boolean) {
     }
   }
 }
-export function makeFloor(f: Floor, plan: Plan, ref: string, closed: string[]) {
+export function makeFloor(f: Floor, plan: Pick<Plan, "points" | "areas">, ref: string, closed: string[]) {
   const b = new Builder();
   const deck = f === "2F" || f === "4F";
   terminalSlab(b, f);

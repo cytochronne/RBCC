@@ -1,4 +1,4 @@
-"""Baiyun T2 rehearsal: trusted model corridors -> PAJP -> timed playback.
+"""Baiyun T2 gate itineraries on the supplied lightweight terminal model.
 
 The only positional handoff is a passenger-selected public entrance. No
 geographic coordinate is projected onto the historical, unsurveyed model.
@@ -7,16 +7,17 @@ geographic coordinate is projected onto the historical, unsurveyed model.
 import json
 import math
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, field_validator
 
-from .. import accounts
+from .. import accounts, deepseek
 from . import amap
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
@@ -52,6 +53,7 @@ SHOPS = [
 
 class Catalog(Data):
     amap_ready: bool
+    assistant_ready: bool
     map_version: str
     source: Literal["training"] = "training"
     directory: str = DIRECTORY
@@ -82,6 +84,19 @@ class Trip(Data):
             value = datetime.fromisoformat(value)
         if isinstance(value, datetime) and not 2 <= value.year <= 9998:
             raise ValueError("Time outside supported range.")
+        return value
+
+
+class Question(Data):
+    trip: Trip
+    question: str = Field(min_length=1, max_length=600)
+    share_with_model: Literal[True]
+
+    @field_validator("share_with_model", mode="before")
+    @classmethod
+    def explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Explicit consent required.")
         return value
 
 
@@ -229,11 +244,51 @@ def plan(q: Trip) -> Result:
                     walk_s=0, service_s=wait + visit.duration_s,
                 ))
     if sum(s.walk_s + s.service_s for s in stages) != schedule.elapsed_s:
-        raise HTTPException(500, "路线时间不一致，无法生成预演。")
+        raise HTTPException(500, "路线时间不一致，无法生成行程。")
     return Result(
         schedule=schedule, map_version=version(), step_free=q.step_free,
         distance_m=leg.distance_m, stages=stages,
     )
+
+
+def explain(query: Question, result: Result, config: tuple[str, str, str]) -> str:
+    """Only submit the passenger's question and a minimal server-computed itinerary."""
+    url, model, key = config
+    china = timezone(timedelta(hours=8))
+    schedule = result.schedule
+    trip = query.trip
+    summary = {
+        "gate": trip.gate,
+        "terminal_entry": trip.start_at.astimezone(china).isoformat(),
+        "gate_arrival": schedule.arrival_at.astimezone(china).isoformat(),
+        "cutoff": trip.cutoff_at.astimezone(china).isoformat(),
+        "buffer_min": trip.buffer_min,
+        "margin_s_before_cutoff": schedule.margin_s,
+        "status": schedule.status,
+        "steps": [[s.floor, s.name, s.walk_s, s.service_s] for s in result.stages],
+    }
+    instructions = (
+        "你是 GateMate 白云机场 T2 行程助手。只根据下面的估算行程用用户的语言简洁回答。"
+        "steps 每项为楼层、名称、步行秒数、办理或停留秒数。不要猜测用户身份、健康或当前位置。"
+        "没有实时航班、排队、交通或定位数据，不能办理业务、改变路线或保证赶上航班。"
+        "不得编造机场政策、设施和时间。若晚到建议尽快联系航司。在 120 字内给出建议。"
+        + json.dumps(summary, ensure_ascii=False)
+    )
+    try:
+        response = httpx.post(
+            url, headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, timeout=18,
+            json={"model": model, "max_tokens": 512, "messages": [
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": query.question.strip()},
+            ]},
+        )
+        response.raise_for_status()
+        answer = response.json()["choices"][0]["message"]["content"]
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("Empty response")
+        return answer.strip()
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+        raise HTTPException(502, "助手暂时无法回答，原行程仍可使用。") from None
 
 
 def routes(connect):
@@ -241,21 +296,39 @@ def routes(connect):
 
     @api.get("/catalog")
     def catalog() -> Catalog:
-        return Catalog(amap_ready=amap.configured(), map_version=version(), shops=SHOPS, zone_xz=ZONE)
+        return Catalog(
+            amap_ready=amap.configured(), assistant_ready=bool(deepseek.config()),
+            map_version=version(), shops=SHOPS, zone_xz=ZONE,
+        )
 
     @api.get("/graph")
     def download():
         return FileResponse(GRAPH, filename="t2-graph.json")
 
-    @api.post("/plan")
-    def preview(request: Request, query: Trip) -> Result:
+    def passenger_plan(request: Request, query: Trip, *, asking=False) -> Result:
         with closing(connect()) as db:
             owner = accounts.current(db, request)
             if not owner:
                 raise HTTPException(401, "请刷新页面，重新进入行程。")
+            if asking:
+                accounts.limit(db, request, "t2-assistant")
             support = accounts.support_for(db, owner)
         if support and support.wheelchair:
             query.step_free = True
         return plan(query)
+
+    @api.post("/plan")
+    def itinerary(request: Request, query: Trip) -> Result:
+        return passenger_plan(request, query)
+
+    @api.post("/ask")
+    def ask(request: Request, query: Question) -> dict[str, str]:
+        if not query.question.strip():
+            raise HTTPException(422, "请先输入问题。")
+        result = passenger_plan(request, query.trip, asking=True)
+        config = deepseek.config()
+        if not config:
+            raise HTTPException(503, "尚未配置行程问答。")
+        return {"answer": explain(query, result, config)}
 
     return api

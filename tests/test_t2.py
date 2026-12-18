@@ -103,6 +103,37 @@ class T2Test(unittest.TestCase):
         self.assertEqual(shops["general"], ("00:00", "24:00"))
         self.assertEqual(shops["beauty"], ("07:00", "23:00"))
 
+    def test_assistant_only_receives_server_computed_indoor_summary(self):
+        self.client.post("/api/auth/register", json={
+            "user_id": "route-passenger", "password": "not-a-real-credential",
+            "support": {"wheelchair": True, "age_group": "senior"},
+        }).raise_for_status()
+        payload = {"trip": self.query, "question": "How much time do I have?"}
+        with patch("backend.navigation.t2.httpx.post") as post:
+            for consent in (False, 1, "true"):
+                self.assertEqual(self.client.post(
+                    BASE+"ask", json={**payload, "share_with_model": consent},
+                ).status_code, 422)
+            payload["share_with_model"] = True
+            self.assertEqual(self.client.post(BASE+"ask", json=payload).status_code, 503)
+            self.assertEqual(self.client.post(
+                BASE+"ask", json={**payload, "coordinates": [1, 2]},
+            ).status_code, 422)
+            post.assert_not_called()
+            post.return_value.json.return_value = {
+                "choices": [{"message": {"content": "An answer."}}],
+            }
+            with patch.dict(os.environ, {"RBCC_OFFLINE": "0", "DEEPSEEK_API_KEY": "test-token"}):
+                response = self.client.post(BASE+"ask", json=payload)
+            self.assertEqual(response.json(), {"answer": "An answer."})
+            messages = post.call_args.kwargs["json"]["messages"]
+            self.assertEqual(messages[1]["content"], payload["question"])
+            context = messages[0]["content"]
+            self.assertIn("A60", context)
+            self.assertIn("gate_arrival", context)
+            for secret in ["route-passenger", "senior", "wheelchair", "step_free", "test-token", "path_xz"]:
+                self.assertNotIn(secret, context)
+
     def test_invalid_trip_and_selection_fields(self):
         too_many = ("tumi", "coach", "mcm", "marc", "chloe", "general")
         for changes in (

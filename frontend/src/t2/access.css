@@ -254,3 +254,76 @@
     left: 8px;
   }
 }
+.t2-access .access-modes {
+  grid-template-columns: 1.3fr 1.3fr 0.8fr;
+}
+.t2-access .access-modes button {
+  font-size: 12px;
+  padding: 8px 3px;
+}
+.t2-access .access-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.access-choice button {
+  flex: 1;
+  color: #62738c;
+  font-size: 12px;
+  padding: 8px 2px;
+}
+.access-choice button[aria-pressed="true"] {
+  background: #eaf1ff;
+  color: #225de2;
+}
+.t2-access h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+}
+.t2-access label:not(.access-consent) {
+  font-size: 13px;
+  font-weight: 550;
+}
+.t2-access select,
+.t2-access input[type="datetime-local"] {
+  display: block;
+  background: white;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #cbd4e2;
+  border-radius: 9px;
+  font-size: 14px;
+  padding: 9px;
+  margin-top: 6px;
+}
+.t2-access .access-linkup {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid #dce3ed;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.access-linkup span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.access-linkup small:not([data-status="ok"]) {
+  color: #a74615;
+}
+.t2-access .access-offline {
+  padding: 10px 12px;
+  background: #eff4fc;
+  border: none;
+  border-radius: 10px;
+}
+.access-offline summary {
+  color: #31548d;
+  font-weight: 550;
+}
+.access-offline p {
+  margin-top: 6px;
+}

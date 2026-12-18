@@ -9,7 +9,7 @@ import {
   Plus,
   Route,
 } from "lucide-react";
-import type { Geometry } from "../model";
+import type { layout } from "../indoor/plan";
 import "./camera.css";
 
 export type Pin = {
@@ -18,14 +18,16 @@ export type Pin = {
   id?: string;
   priority?: number;
 };
-export type Overlay = { lines: number[][][]; pins: Pin[]; traveler?: number[] };
+export type Overlay = {
+  lines: number[][][];
+  highlighted: number[][];
+  pins: Pin[];
+  traveler?: number[];
+};
 export type View = {
-  g?: Geometry;
   floor: string;
-  url?: string;
-  t2?: import("../indoor/plan").Plan;
-  gate?: string;
-  closed?: string[];
+  t2: ReturnType<typeof layout>;
+  gate: string;
 };
 type Mode = "free" | "route" | "follow";
 export type Engine = {
@@ -53,7 +55,7 @@ export function Scene({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine>();
-  const opening = view.t2 ? "正在打开白云 T2 楼层…" : "Opening 3D model…";
+  const opening = "正在打开白云 T2 楼层…";
   const [status, setStatus] = useState(opening);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
@@ -62,8 +64,7 @@ export function Scene({
   const [mode, setMode] = useState<Mode>("free");
   const latest = useRef({ overlay, onPick, focusPoint, pan, top, mode });
   latest.current = { overlay, onPick, focusPoint, pan, top, mode };
-  const { floor, url, g, t2, gate } = view;
-  const closures = JSON.stringify(view.closed ?? []);
+  const { floor, t2, gate } = view;
   const [x, y, z] = focusPoint ?? [];
   const hasRoute = overlay.lines.some((path) => path.length >= 2);
   const hasTraveler = !!overlay.traveler;
@@ -83,10 +84,9 @@ export function Scene({
       if (abort.signal.aborted) return;
       const instance = await mount(
         host.current!,
-        { floor, url, g, t2, gate, closed: JSON.parse(closures) },
+        { floor, t2, gate },
         abort.signal,
         (id) => latest.current.onPick?.(id),
-        setStatus,
         () => setMode("free"),
         fail,
       );
@@ -103,26 +103,20 @@ export function Scene({
       else instance.mode(state.mode);
       setStatus("");
     };
-    start().catch(() =>
-      fail(
-        t2
-          ? "三维地图未能打开。请重试，或切至二维地图。"
-          : "3D unavailable. Check the floor model and WebGL support.",
-      ),
-    );
+    start().catch(() => fail("三维地图未能打开。请重试，或切至二维地图。"));
     return () => {
       abort.abort();
       engine.current?.dispose();
       engine.current = undefined;
     };
-  }, [floor, url, g, t2, gate, closures, attempt]);
+  }, [floor, t2, gate, attempt]);
 
   useEffect(() => engine.current?.update(overlay), [overlay]);
   useEffect(() => {
     if (x == null || y == null || z == null) return;
     setMode("free");
     engine.current?.focus([x, y, z]);
-  }, [x, y, z, floor, url, g, t2, gate, closures]);
+  }, [x, y, z, floor, t2, gate]);
   useEffect(() => {
     if (
       (mode === "follow" && !hasTraveler) ||
@@ -153,11 +147,11 @@ export function Scene({
                 onClick={() => retry((n) => n + 1)}
                 aria-label="Retry 3D"
               >
-                {t2 ? "重新加载" : "Retry 3D"}
+                {"重新加载"}
               </button>
               {back && (
                 <button type="button" onClick={back} aria-label="Return to 2D">
-                  {t2 ? "返回二维地图" : "Return to 2D"}
+                  {"返回二维地图"}
                 </button>
               )}
             </div>
@@ -168,32 +162,32 @@ export function Scene({
           className="camera-toolbar"
           role="group"
           aria-label="3D camera"
-          lang={t2 ? "zh-CN" : "en"}
+          lang={"zh-CN"}
         >
           {hasTraveler && (
             <button
               type="button"
-              title={t2 ? "跟随旅客" : "Follow traveler"}
+              title="定位所选路段"
               aria-label="Follow traveler"
               aria-pressed={mode === "follow"}
               onClick={() => changeMode(mode === "follow" ? "free" : "follow")}
             >
-              <Crosshair /> <span>{t2 ? "跟随" : "Follow"}</span>
+              <Crosshair /> <span>定位</span>
             </button>
           )}
           {hasRoute && (
             <button
               type="button"
-              title={t2 ? "查看完整路线" : "Fit route"}
+              title={"查看完整路线"}
               aria-label="Fit route"
               onClick={() => changeMode("route")}
             >
-              <Route /> <span>{t2 ? "全路线" : "Fit route"}</span>
+              <Route /> <span>{"全路线"}</span>
             </button>
           )}
           <button
             type="button"
-            title={t2 ? "俯视楼层" : "Top view"}
+            title={"俯视楼层"}
             aria-label="Top view"
             aria-pressed={top}
             onClick={() => {
@@ -201,11 +195,11 @@ export function Scene({
               engine.current?.top(!top);
             }}
           >
-            <Layers /> <span>{t2 ? "俯视" : "Top"}</span>
+            <Layers /> <span>{"俯视"}</span>
           </button>
           <button
             type="button"
-            title={t2 ? "平移地图" : "Pan map"}
+            title={"平移地图"}
             aria-label="Pan map"
             aria-pressed={pan || top}
             onClick={() => {
@@ -220,11 +214,11 @@ export function Scene({
               engine.current?.pan(!pan);
             }}
           >
-            <Hand /> <span>{t2 ? "平移" : "Pan"}</span>
+            <Hand /> <span>{"平移"}</span>
           </button>
           <button
             type="button"
-            title={t2 ? "放大" : "Zoom in"}
+            title={"放大"}
             aria-label="Zoom in"
             onClick={() => engine.current?.zoom(1.3)}
           >
@@ -232,7 +226,7 @@ export function Scene({
           </button>
           <button
             type="button"
-            title={t2 ? "缩小" : "Zoom out"}
+            title={"缩小"}
             aria-label="Zoom out"
             onClick={() => engine.current?.zoom(1 / 1.3)}
           >
@@ -240,7 +234,7 @@ export function Scene({
           </button>
           <button
             type="button"
-            title={t2 ? "恢复楼层全景" : "Reset 3D view"}
+            title={"恢复楼层全景"}
             aria-label="Reset 3D view"
             onClick={() => {
               setTop(false);

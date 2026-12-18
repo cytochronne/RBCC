@@ -1,8 +1,6 @@
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { View, Overlay, Engine } from "./Scene";
-import type { Geometry } from "../model";
 import { makeFloor } from "../indoor/architecture";
 import type { Floor } from "../indoor/plan";
 
@@ -44,131 +42,28 @@ function release(root: T.Object3D) {
   root.clear();
 }
 
-// These legacy floor drawings have separate origins. Never infer global shaft positions.
-function floorModel(g: Geometry, floor: string) {
-  const root = new T.Group();
-  const { width_m: w, height_m: d } = g.floors.find(
-    (f) => f.floor_id === floor,
-  )!;
-  const unit = new T.BoxGeometry();
-  const paints = new Map<number, T.MeshStandardMaterial>();
-  const box = (
-    x: number,
-    y: number,
-    z: number,
-    a: number,
-    b: number,
-    c: number,
-    color: number,
-  ) => {
-    if (!paints.has(color))
-      paints.set(color, new T.MeshStandardMaterial({ color, roughness: 0.85 }));
-    const mesh = new T.Mesh(unit, paints.get(color));
-    mesh.position.set(x, y, z);
-    mesh.scale.set(a, b, c);
-    root.add(mesh);
-    return mesh;
-  };
-  const white = 0xfafbf9,
-    glass = 0x90b4c8,
-    steel = 0x55718a,
-    navy = 0x365884;
-  box(w / 2, -6, d / 2, w, 10, d, 0x93a5ad);
-  box(w / 2, -0.6, d / 2, w, 1.2, d, 0xe2e9ed);
-  for (let i = 1; i < 22; i++)
-    box((i * w) / 22, 0.04, d / 2, 0.48, 0.08, d, 0xcbd5dc);
-  for (let i = 1; i < 12; i++)
-    box(w / 2, 0.04, (i * d) / 12, w, 0.08, 0.48, 0xcbd5dc);
-  for (const side of [0, w]) box(side, 5, d / 2, 3, 10, d, white);
-  for (let i = 0; i < 28; i++) {
-    box((i * w) / 28, 9, 1, 2, 18, 3, white);
-    box(((i + 0.5) * w) / 28, 8, 1, w / 28 - 2, 16, 2, glass);
-  }
-  for (const wall of g.walls.filter((r) => r.floor_id === floor)) {
-    wall.points_m.slice(1).forEach(([x, z], i) => {
-      const [a, b] = wall.points_m[i];
-      box(
-        (x + a) / 2,
-        5,
-        (z + b) / 2,
-        Math.hypot(x - a, z - b),
-        10,
-        2.5,
-        glass,
-      ).rotation.y = -Math.atan2(z - b, x - a);
-    });
-  }
-  for (const room of g.rooms.filter((r) => r.floor_id === floor)) {
-    const [x, z] = room.center_m,
-      [a, c] = room.size_m;
-    const kind = g.facilities[room.facility_id]?.type;
-    const counter = [
-      "checkin",
-      "bag",
-      "passport",
-      "security",
-      "gate",
-      "train",
-    ].includes(kind);
-    const top = counter
-      ? navy
-      : ["coffee", "food"].includes(kind)
-        ? 0xc08450
-        : kind === "elevator"
-          ? 0x467377
-          : steel;
-    const h = counter ? 9 : 13;
-    box(x, 0.24, z, a + 3, 0.4, c + 3, 0xb9c9d2);
-    box(x, h / 2, z, a, h, c, white);
-    box(x, h, z, a + 0.6, 1.4, c + 0.6, top);
-    const count = Math.max(1, Math.floor(a / 12));
-    for (let i = 0; i < count; i++)
-      box(
-        x - a / 2 + ((i + 0.5) * a) / count,
-        h * 0.47,
-        z + c / 2,
-        a / count - 1.6,
-        h * 0.68,
-        0.8,
-        glass,
-      );
-    if (counter) {
-      for (let i = 0; i < count; i++)
-        box(
-          x - a / 2 + ((i + 0.5) * a) / count,
-          2,
-          z + c / 2 + 3,
-          a / count - 2,
-          4,
-          4,
-          steel,
-        );
-    }
-  }
-  return root;
-}
-
-// The two strokes share a GPU buffer. Moving the first walk point during
-// playback changes positions without allocating new tubes or line objects.
-function routeLayer(scene: T.Scene) {
+// Reuse the line buffers when a passenger selects another part of the trip.
+function routeLayer(scene: T.Scene, highlight = false) {
   let positions = new Float32Array(6);
   let geometry = new LineSegmentsGeometry().setPositions(positions);
   geometry.instanceCount = 0;
-  const strokes = [0xffffff, 0x215fba].map((color, i) => {
-    const line = new LineSegments2(
-      geometry,
-      new LineMaterial({
-        color,
-        linewidth: i ? 4 : 8,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-    line.frustumCulled = false;
-    line.renderOrder = 2 + i;
-    scene.add(line);
-    return line;
-  });
+  const strokes = [0xffffff, highlight ? 0x1657e8 : 0x79a7db].map(
+    (color, i) => {
+      const line = new LineSegments2(
+        geometry,
+        new LineMaterial({
+          color,
+          linewidth: i ? (highlight ? 5 : 3.5) : 8,
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      line.frustumCulled = false;
+      line.renderOrder = (highlight ? 4 : 2) + i;
+      scene.add(line);
+      return line;
+    },
+  );
   const bounds = new T.Box3();
   function update(lines: number[][][]) {
     const count = lines.reduce(
@@ -209,46 +104,15 @@ function routeLayer(scene: T.Scene) {
   return { bounds, update };
 }
 
-async function loadModel(
-  url: string,
-  signal: AbortSignal,
-  progress: (s: string) => void,
-) {
-  progress("Downloading terminal floor…");
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw Error("Floor missing");
-  const buffer = await response.arrayBuffer();
-  signal.throwIfAborted();
-  progress("Preparing 3D floor…");
-  // A terminal pack is self-contained. Disallow external resource fetches.
-  const manager = new T.LoadingManager().setURLModifier((src) => {
-    if (!src.startsWith("blob:")) throw Error("External model resource");
-    return src;
-  });
-  return (await new GLTFLoader(manager).parseAsync(buffer, "")).scene;
-}
-
 export async function mount(
   el: HTMLDivElement,
   view: View,
   signal: AbortSignal,
   pick: (id: string) => void,
-  progress: (message: string) => void,
   manual: () => void,
   fail: (message: string) => void,
 ): Promise<Engine> {
-  const model = view.t2
-    ? makeFloor(
-        view.floor as Floor,
-        view.t2,
-        view.gate ??
-          view.t2.steps.find((step) => step.poi.kind === "gate")?.poi.ref ??
-          "",
-        view.closed ?? [],
-      )
-    : view.url
-      ? await loadModel(view.url, signal, progress)
-      : floorModel(view.g!, view.floor);
+  const model = makeFloor(view.floor as Floor, view.t2, view.gate, []);
   const bounds = new T.Box3().setFromObject(model);
   const center = bounds.getCenter(new T.Vector3());
   const scale = bounds.getSize(new T.Vector3()).length();
@@ -265,11 +129,11 @@ export async function mount(
   }
 
   const scene = new T.Scene();
-  scene.background = new T.Color(0xe8e8e5);
+  scene.background = new T.Color(0xeaf0f6);
   const light = new T.DirectionalLight(0xfff9e8, 1.85);
   light.position.set(30, 70, 35);
   scene.add(model, new T.HemisphereLight(0xffffff, 0xd1def2, 1.92), light);
-  if (view.t2) {
+  {
     // The supplied architecture is static. Bake its shadows once per floor.
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFShadowMap;
@@ -292,6 +156,7 @@ export async function mount(
     light.shadow.normalBias = 0.1;
   }
   const route = routeLayer(scene);
+  const selected = routeLayer(scene, true);
   const traveler = new T.Vector3();
   const dot = document.createElement("span");
   dot.className = "scene-traveler";
@@ -309,9 +174,7 @@ export async function mount(
   el.append(canvas, labels, dot);
 
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, scale * 10);
-  const oblique = view.t2
-    ? new T.Vector3(0.13, 1.04, 1).normalize()
-    : new T.Vector3(0.19, 1.12, 0.96).normalize();
+  const oblique = new T.Vector3(0.13, 1.04, 1).normalize();
   camera.position.copy(center).addScaledVector(oblique, scale * 3);
   const controls = new OrbitControls(camera, canvas);
   controls.target.copy(center);
@@ -391,7 +254,7 @@ export async function mount(
     if (!redraw) return;
     redraw = false;
     const placed: number[][] = [];
-    const topEdge = view.t2 ? 55 : 0;
+    const topEdge = 55;
     const lowEdge = height - 56;
     for (const { point, tag, half } of pins) {
       screen.copy(point).project(camera);
@@ -446,8 +309,7 @@ export async function mount(
     return Math.min(
       Math.max(1, width - (box === bounds ? 34 : 82)) /
         Math.max(scale * 0.06, extent(0)),
-      Math.max(1, height - (view.t2 ? 128 : 100)) /
-        Math.max(scale * 0.06, extent(4)),
+      Math.max(1, height - 128) / Math.max(scale * 0.06, extent(4)),
     );
   }
   function setZoom(value: number) {
@@ -471,7 +333,7 @@ export async function mount(
     camera.right = width / 2;
     camera.top = height / 2;
     camera.bottom = -height / 2;
-    camera.setViewOffset(width, height, 0, view.t2 ? 0 : 16, width, height);
+    camera.setViewOffset(width, height, 0, 0, width, height);
     controls.minZoom = (Math.min(width, height) * 0.35) / scale;
     controls.maxZoom = (Math.max(width, height) * 12) / scale;
     measurePins();
@@ -522,12 +384,7 @@ export async function mount(
   }
   function lost(e: Event) {
     e.preventDefault();
-    if (!disposed)
-      fail(
-        view.t2
-          ? "三维画面已中断，请重新加载当前楼层。"
-          : "The 3D display was interrupted. Retry to reopen this floor.",
-      );
+    if (!disposed) fail("三维画面已中断，请重新加载当前楼层。");
   }
   const observer = new ResizeObserver(resize);
   observer.observe(el);
@@ -539,6 +396,7 @@ export async function mount(
   let pinVersion = "";
   function update(data: Overlay) {
     if (route.update(data.lines)) invalidate();
+    if (selected.update([data.highlighted])) invalidate();
     const key = JSON.stringify(data.pins);
     if (key !== pinVersion) {
       pinVersion = key;

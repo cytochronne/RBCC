@@ -14,7 +14,7 @@ import "./floor-map.css";
 
 type Props = {
   floor: Floor;
-  model: Plan;
+  model: Pick<Plan, "points" | "areas">;
   overlay: Overlay;
   onPick: (id: string) => void;
   focusPoint?: number[];
@@ -414,10 +414,21 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
               />
               <path
                 d={route}
-                stroke="#225de2"
-                strokeWidth={4.5}
+                stroke="#79a7db"
+                strokeWidth={3.5}
                 vectorEffect="non-scaling-stroke"
               />
+              {overlay.highlighted.length > 1 && (
+                <path
+                  d={
+                    "M" +
+                    overlay.highlighted.map(([x, , z]) => x + "," + z).join("L")
+                  }
+                  stroke="#1657e8"
+                  strokeWidth={5}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
             </g>
           )}
         </g>
@@ -427,7 +438,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
       {traveler && (
         <span
           className="fm-traveler"
-          aria-label="当前位置"
+          aria-label="所选路段起点"
           role="img"
           style={{
             left: offsetX + traveler[0] * scale,

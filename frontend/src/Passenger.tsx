@@ -1,4 +1,3 @@
-import { RoutePlanner } from "./navigation/RoutePlanner";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -10,14 +9,11 @@ import {
   EyeOff,
   LockKeyhole,
   LogOut,
-  Luggage,
   PlaneTakeoff,
   ShieldCheck,
-  TicketCheck,
   X,
 } from "lucide-react";
 import { request } from "./model";
-import { TerminalScene } from "./TerminalScene";
 import "./passenger.css";
 
 interface Preferences {
@@ -31,11 +27,9 @@ interface Support {
   pregnant: boolean | null;
   wheelchair: boolean | null;
 }
-interface Passenger extends Preferences {
+export interface Passenger extends Preferences {
   user_id: string | null;
   guest: boolean;
-  completed_trips: number;
-  journey_id: string | null;
 }
 export interface SessionProps {
   passenger: Passenger;
@@ -171,7 +165,7 @@ function SupportForm({
   );
 }
 
-function Entry({ done }: { done: (p: Passenger) => void }) {
+export function Entry({ done }: { done: (p: Passenger) => void }) {
   const [signup, register] = useState(false),
     [visible, reveal] = useState(false);
   const [prefs, update] = useState<Preferences>(initialPrefs);
@@ -220,7 +214,7 @@ function Entry({ done }: { done: (p: Passenger) => void }) {
       <p>
         {signup
           ? "Choose your passenger ID and travel preferences."
-          : "Sign in to pick up where you left off."}
+          : "Sign in to use your travel preferences."}
       </p>
       <label>
         Passenger ID
@@ -296,166 +290,6 @@ function Entry({ done }: { done: (p: Passenger) => void }) {
           {signup ? "Sign in" : "Create account"}
         </button>
       </div>
-      {!signup && (
-        <>
-          <div className="entry-divider">or</div>
-          <button
-            type="button"
-            disabled={busy}
-            className="guest-action"
-            onClick={() => authenticate("guest", {})}
-          >
-            <PlaneTakeoff />
-            Try the demo as a guest
-          </button>
-        </>
-      )}
-    </form>
-  );
-}
-
-function Departure({
-  passenger,
-  done,
-  back,
-}: {
-  passenger: Passenger;
-  done: (p: Passenger) => void;
-  back: () => void;
-}) {
-  const [planner, showPlanner] = useState(false);
-  const [online, checkedIn] = useState(false),
-    [bag, checkBag] = useState(true),
-    [counter, atDesk] = useState(true);
-  const [error, warn] = useState(""),
-    [busy, wait] = useState(false);
-  function choices(
-    title: string,
-    options: [string, string],
-    value: boolean,
-    set: (b: boolean) => void,
-  ) {
-    return (
-      <fieldset>
-        <legend>{title}</legend>
-        <div>
-          {options.map((name, i) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={value === !!i}
-              onClick={() => set(!!i)}
-            >
-              {value === !!i && <Check />}
-              {name}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-    );
-  }
-  return (
-    <form
-      className="entry-form departure-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        wait(true);
-        warn("");
-        try {
-          const trip = await request("journeys", {
-            online,
-            bag,
-            counter_bag: counter,
-          });
-          done({ ...passenger, journey_id: trip.id });
-        } catch (e) {
-          warn(errText(e));
-        } finally {
-          wait(false);
-        }
-      }}
-    >
-      <div className="entry-label">
-        <span /> Departure setup
-      </div>
-      <h1>Before you go</h1>
-      <p>Choose what you need for this flight.</p>
-      {choices(
-        "Have you checked in?",
-        ["Not yet", "Checked in online"],
-        online,
-        checkedIn,
-      )}
-      {choices(
-        "What are you bringing?",
-        ["Carry-on only", "Checked baggage"],
-        bag,
-        checkBag,
-      )}
-      {!online && bag && (
-        <label className="counter-option">
-          <input
-            type="checkbox"
-            checked={counter}
-            onChange={(e) => atDesk(e.target.checked)}
-          />
-          Drop bags at the check-in counter
-        </label>
-      )}
-      <div className="departure-preview">
-        {bag ? <Luggage /> : <TicketCheck />}
-        <div>
-          <small>First stop</small>
-          <strong>
-            {online
-              ? bag
-                ? "Bag drop"
-                : "Security"
-              : bag && counter
-                ? "Check-in + bag drop"
-                : "Check-in"}
-          </strong>
-          <p>
-            {online
-              ? bag
-                ? "Go straight to the bag drop counter."
-                : "Skip the counters and go to security."
-              : !bag
-                ? "Check in, then go straight to security."
-                : counter
-                  ? "One queue for both services."
-                  : "Visit a separate bag drop counter after check-in."}
-          </p>
-        </div>
-      </div>
-      {error && (
-        <p className="passenger-error" role="alert">
-          {error}
-        </p>
-      )}
-      <button
-        type="button"
-        disabled={busy}
-        className="guest-action"
-        onClick={() => showPlanner(true)}
-      >
-        <PlaneTakeoff />
-        Plan a route from home
-      </button>
-      {planner && <RoutePlanner close={() => showPlanner(false)} />}
-      <button disabled={busy} className="primary entry-action">
-        Open my trip
-        <ArrowRight />
-      </button>
-      <button
-        type="button"
-        disabled={busy}
-        className="plain entry-back"
-        onClick={back}
-      >
-        <ArrowLeft />
-        {passenger.journey_id ? "Back to current trip" : "Back to sign in"}
-      </button>
     </form>
   );
 }
@@ -579,12 +413,6 @@ export function ProfileDialog({
           <small>Passenger ID</small>
           <strong>{passenger.user_id || "Guest"}</strong>
         </div>
-        {!staff && (
-          <div>
-            <small>Completed demo trips</small>
-            <strong>{passenger.completed_trips}</strong>
-          </div>
-        )}
       </div>
       {staff ? (
         <StaffReview back={() => review(false)} />
@@ -602,15 +430,15 @@ export function ProfileDialog({
                 }}
               />
               <p>
-                Your default route applies to new trips. Use Edit trip to change
-                this journey.
+                GateMate uses your travel support settings to plan the route
+                inside T2.
               </p>
               <button
                 className="primary entry-action"
                 onClick={async () => {
                   try {
                     const next = await request("account/preferences", prefs);
-                    setPassenger({ ...next, journey_id: passenger.journey_id });
+                    setPassenger(next);
                     notify(true);
                     warn("");
                   } catch (e) {
@@ -665,76 +493,27 @@ export function ProfileDialog({
   );
 }
 
-export function SessionGate({
-  children,
-}: {
-  children: (props: SessionProps) => React.ReactNode;
-}) {
-  const [passenger, setPassenger] = useState<Passenger | null>();
-  const [setup, enter] = useState(false),
-    [error, warn] = useState("");
+export function AccountDialog(props: SessionProps & { close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const reset = () => {
-      setPassenger(null);
-      enter(false);
-    };
-    request("account")
-      .then(setPassenger)
-      .catch((e) => warn(errText(e)));
-    window.addEventListener("session-expired", reset);
-    const channel =
-      typeof BroadcastChannel === "undefined"
-        ? null
-        : new BroadcastChannel("gatemate-login");
-    if (channel) channel.onmessage = () => window.location.reload();
-    const changed = () => channel?.postMessage("changed");
-    window.addEventListener("passenger-changed", changed);
-    return () => {
-      window.removeEventListener("session-expired", reset);
-      window.removeEventListener("passenger-changed", changed);
-      channel?.close();
-    };
-  }, []);
-  if (passenger === undefined)
-    return <div className="loading">{error || "Opening GateMate…"}</div>;
-  if (passenger && passenger.journey_id && !setup)
-    return children({ passenger, setPassenger, startNew: () => enter(true) });
+    if (props.passenger.guest) dialog.current?.showModal();
+  }, [props.passenger.guest]);
+  if (!props.passenger.guest) return <ProfileDialog {...props} />;
   return (
-    <main className="entry-layout">
-      <TerminalScene />
-      <section className="entry-content">
-        {passenger ? (
-          <Departure
-            passenger={passenger}
-            done={(p) => {
-              setPassenger(p);
-              enter(false);
-            }}
-            back={async () => {
-              if (!passenger.journey_id) {
-                try {
-                  await request("auth/logout", {});
-                  setPassenger(null);
-                } catch (e) {
-                  warn(errText(e));
-                }
-              }
-              enter(false);
-            }}
-          />
-        ) : (
-          <Entry done={setPassenger} />
-        )}
-        {error && (
-          <p role="alert" className="passenger-error">
-            {error}
-          </p>
-        )}
-        <a className="t2-entry" href="/t2"><PlaneTakeoff size={17}/> Baiyun T2 · 3D trip planner</a>
-        <small className="entry-note">
-          Yungang airport simulation · Use sample data only
-        </small>
-      </section>
-    </main>
+    <dialog
+      className="profile-dialog"
+      ref={dialog}
+      aria-label="旅客登录"
+      onCancel={props.close}
+    >
+      <button
+        className="plain account-close"
+        aria-label="关闭登录"
+        onClick={props.close}
+      >
+        <X />
+      </button>
+      <Entry done={props.setPassenger} />
+    </dialog>
   );
 }

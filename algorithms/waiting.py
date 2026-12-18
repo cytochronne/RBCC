@@ -1,4 +1,4 @@
-"""Arrival-time lookup on the simulator forecast visible to this plan."""
+"""Arrival-time lookup on the wait forecast visible to this plan."""
 
 from .routing import Blocked, closed
 

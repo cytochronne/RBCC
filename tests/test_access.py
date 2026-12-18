@@ -195,6 +195,17 @@ class AccessTest(unittest.TestCase):
         self.assertIn("地铁3号线", data["steps"][1]["instruction"])
         self.assertEqual((data["duration_s"], data["distance_m"], len(data["polyline"])), (990, 2120, 4))
 
+    def test_scheduled_access_uses_china_time_and_preserves_date(self):
+        self.reply(route={"transits": [transit()]})
+        scheduled = self.route | {"mode": "transit", "departure_at": "2027-03-01T23:20:00Z"}
+        data = self.post("route", scheduled)
+        params = self.get_params(access.ENDPOINTS["transit"])
+        self.assertEqual((params["date"], params["time"]), ("2027-03-02", "07:20"))
+        self.assertEqual(data["arrival_at"], "2027-03-02T07:36:30+08:00")
+        self.http.reset_mock()
+        self.post("route", scheduled | {"departure_at": "2027-03-02T07:20:00"}, 422)
+        self.http.assert_not_called()
+
     def test_transit_skips_unusable_alternatives(self):
         interrupted = transit() | {"emergency": [{"linetype": "1"}]}
         train = transit()

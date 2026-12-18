@@ -26,12 +26,14 @@ export function Ticket({
   submit,
   close,
   locked,
+  setup = false,
 }: {
   settings: Settings;
   leg: AccessLeg | null;
   submit: (s: Settings) => void;
   close: () => void;
   locked: boolean;
+  setup?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, set] = useState(settings);
@@ -47,60 +49,71 @@ export function Ticket({
       ? Date.parse(leg.arrival_at) + draft.transfer * 60000
       : china(draft.start_at);
   const horizon = china(draft.cutoff_at) - start;
-  const valid = Number.isFinite(horizon) && Math.abs(horizon) <= 86400_000;
-  return (
-    <dialog
-      ref={dialog}
-      className="t2-dialog"
-      aria-label="行程设置"
-      onCancel={close}
+  const valid =
+    !!draft.gate &&
+    Number.isFinite(horizon) &&
+    (setup || Math.abs(horizon) <= 86400_000);
+  const form = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) submit(draft);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) submit(draft);
-        }}
-      >
-        <div className="t2-row">
-          <h2>
-            <PlaneTakeoff /> 行程设置
-          </h2>
-          <button
-            type="button"
-            className="t2-quiet"
-            onClick={close}
-            aria-label="关闭设置"
-          >
-            <X />
-          </button>
+      {setup ? (
+        <div className="new-trip">
+          <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
+          <h1>规划出发路线</h1>
+          <p>
+            按登机牌填写信息，计算从出发地到登机口的时间。所有时间均为北京时间。
+          </p>
         </div>
-        <p>
-          北京时间 ·
-          使用机票上的截止时间。登机口分区沿用原模型，现场请核对航班屏。
-        </p>
-        <div className="t2-pair">
-          <label>
-            登机口
-            <select
-              value={draft.gate}
-              onChange={(e) => update({ gate: e.target.value })}
+      ) : (
+        <>
+          <div className="t2-row">
+            <h2>
+              <PlaneTakeoff /> 行程设置
+            </h2>
+            <button
+              type="button"
+              className="t2-quiet"
+              onClick={close}
+              aria-label="关闭设置"
             >
-              {["A", "B"].map((prefix) => (
-                <optgroup
-                  key={prefix}
-                  label={prefix === "A" ? "国际出发 · A" : "国内出发 · B"}
-                >
-                  {gates
-                    .filter((g) => g.ref.startsWith(prefix))
-                    .map((g) => (
-                      <option key={g.ref} value={g.ref}>
-                        {g.ref}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+              <X />
+            </button>
+          </div>
+          <p>北京时间 · 使用登机牌上的截止时间，请以现场航班屏为准。</p>
+        </>
+      )}
+      <div className="t2-pair">
+        <label>
+          登机口
+          <select
+            required
+            value={draft.gate}
+            onChange={(e) => update({ gate: e.target.value })}
+          >
+            <option value="" disabled>
+              选择 T2 登机口
+            </option>
+            {["A", "B"].map((prefix) => (
+              <optgroup
+                key={prefix}
+                label={prefix === "A" ? "国际出发 · A" : "国内出发 · B"}
+              >
+                {gates
+                  .filter((g) => g.ref.startsWith(prefix))
+                  .map((g) => (
+                    <option key={g.ref} value={g.ref}>
+                      {g.ref}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        {!setup && (
           <label>
             室内起点
             <select
@@ -117,93 +130,109 @@ export function Ticket({
               ))}
             </select>
           </label>
-        </div>
-        {willReset && (
-          <p className="t2-warn">
-            出发区已更换，请重新确认高德下客点。保存后会清除原室外路线。
-          </p>
         )}
-        {leg && !willReset ? (
-          <label>
-            下车至室内起点预留（分钟）
-            <input
-              type="number"
-              required
-              min={0}
-              max={120}
-              value={draft.transfer}
-              onChange={(e) => update({ transfer: +e.target.value })}
-            />
-          </label>
-        ) : (
-          <label>
-            到达室内起点
-            <input
-              required
-              type="datetime-local"
-              value={draft.start_at}
-              onChange={(e) => update({ start_at: e.target.value })}
-            />
-          </label>
-        )}
+      </div>
+      {!setup && (
+        <>
+          {willReset && (
+            <p className="t2-warn">
+              出发区已更换，请重新确认高德下客点。保存后会清除原室外路线。
+            </p>
+          )}
+          {leg && !willReset ? (
+            <label>
+              下车至室内起点预留（分钟）
+              <input
+                type="number"
+                required
+                min={0}
+                max={120}
+                value={draft.transfer}
+                onChange={(e) => update({ transfer: +e.target.value })}
+              />
+            </label>
+          ) : (
+            <label>
+              到达室内起点
+              <input
+                required
+                type="datetime-local"
+                value={draft.start_at}
+                onChange={(e) => update({ start_at: e.target.value })}
+              />
+            </label>
+          )}
+        </>
+      )}
+      <label>
+        登机截止
+        <input
+          required
+          type="datetime-local"
+          value={draft.cutoff_at}
+          onChange={(e) => update({ cutoff_at: e.target.value })}
+        />
+      </label>
+      <label>
+        提前到登机口（分钟）
+        <input
+          type="number"
+          required
+          min={0}
+          max={120}
+          value={draft.buffer_min}
+          onChange={(e) => update({ buffer_min: +e.target.value })}
+        />
+      </label>
+      <div className="t2-checks">
         <label>
-          登机截止
           <input
-            required
-            type="datetime-local"
-            value={draft.cutoff_at}
-            onChange={(e) => update({ cutoff_at: e.target.value })}
+            type="checkbox"
+            checked={draft.bag}
+            onChange={(e) => update({ bag: e.target.checked })}
           />
+          有托运
         </label>
         <label>
-          提前到登机口（分钟）
           <input
-            type="number"
-            required
-            min={0}
-            max={120}
-            value={draft.buffer_min}
-            onChange={(e) => update({ buffer_min: +e.target.value })}
+            type="checkbox"
+            checked={draft.online}
+            onChange={(e) => update({ online: e.target.checked })}
           />
+          已线上值机
         </label>
-        <div className="t2-checks">
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.bag}
-              onChange={(e) => update({ bag: e.target.checked })}
-            />
-            有托运
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.online}
-              onChange={(e) => update({ online: e.target.checked })}
-            />
-            已线上值机
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              disabled={locked}
-              checked={draft.step_free || locked}
-              onChange={(e) => update({ step_free: e.target.checked })}
-            />
-            无台阶
-          </label>
-        </div>
-        {!valid ? (
+        <label>
+          <input
+            type="checkbox"
+            disabled={locked}
+            checked={draft.step_free || locked}
+            onChange={(e) => update({ step_free: e.target.checked })}
+          />
+          无台阶
+        </label>
+      </div>
+      {!setup &&
+        (!valid ? (
           <p className="t2-warn" role="alert">
             请填写完整时间，起点与截止时间需在 24 小时内。
           </p>
         ) : (
           horizon <= 0 && <p className="t2-warn">到达时已超过登机截止时间。</p>
-        )}
-        <button type="submit" className="t2-submit" disabled={!valid}>
-          更新行程 <ArrowRight />
-        </button>
-      </form>
+        ))}
+      <button type="submit" className="t2-submit" disabled={!valid}>
+        {setup ? "下一步 · 前往机场" : "更新行程"} <ArrowRight />
+      </button>
+    </form>
+  );
+  if (setup) return <section className="t2-dialog t2-new">{form}</section>;
+  return (
+    <dialog
+      ref={dialog}
+      className="t2-dialog"
+      aria-label="行程设置"
+      onCancel={close}
+    >
+      {form}
     </dialog>
   );
 }

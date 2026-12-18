@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MessageCircle,
-  ArrowLeft,
+  CircleUserRound,
   ArrowRight,
   ArrowUpDown,
   BusFront,
@@ -13,29 +13,19 @@ import {
   Navigation,
   PanelLeftClose,
   PanelLeftOpen,
-  Pause,
   PlaneTakeoff,
-  Play,
   RotateCcw,
   Route,
   Settings2,
   ShieldCheck,
   ShoppingBag,
-  SkipBack,
-  SkipForward,
   TrainFront,
   X,
 } from "lucide-react";
-import {
-  plan,
-  defaults,
-  floors,
-  titles,
-  osm,
-  type Floor,
-} from "../indoor/plan";
+import { layout, floors, titles, osm, type Floor } from "../indoor/plan";
 import { Scene, type Overlay, type Pin } from "../navigation/Scene";
 import { request } from "../model";
+import { AccountDialog, type Passenger } from "../Passenger";
 import { Access, AccessMap, type AccessLeg } from "./Access";
 import { FloorMap } from "./FloorMap";
 import { Ticket, Shops } from "./Ticket";
@@ -54,12 +44,12 @@ import {
   point,
   time,
   timed,
-  traveler,
 } from "./trip";
 import { Advisor } from "./Advisor";
 import "./t2.css";
 
 const tabs = [
+  ["ticket", "行程", PlaneTakeoff],
   ["out", "到机场", BusFront],
   ["in", "航站楼", Route],
   ["shops", "免税店", ShoppingBag],
@@ -80,31 +70,6 @@ const icons: Record<string, typeof Navigation> = {
 const dataUrl =
   "data:application/json;charset=utf-8," +
   encodeURIComponent(JSON.stringify(osm));
-
-function useClock(total: number) {
-  const [at, seek] = useState(0),
-    [playing, play] = useState(false),
-    [speed, rate] = useState(30);
-  useEffect(() => {
-    if (!playing) return;
-    let then = performance.now(),
-      frame: number;
-    function tick(now: number) {
-      const dt = Math.min(300, now - then);
-      if (dt >= 33) {
-        seek((t) => Math.min(total, t + (dt * speed) / 1000));
-        then = now;
-      }
-      frame = requestAnimationFrame(tick);
-    }
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, speed, total]);
-  useEffect(() => {
-    if (at >= total) play(false);
-  }, [at, total]);
-  return { at, seek, playing, play, speed, rate };
-}
 
 function stagesOnFloor(
   floor: Floor,
@@ -134,14 +99,17 @@ function stagesOnFloor(
         priority: active === i ? 10 : s.kind === "gate" ? 5 : 1,
       });
   });
-  if (catalog && floor === "3F" && (intl || tab === "shops"))
+  if (stages.length && catalog && floor === "3F" && (intl || tab === "shops"))
     pins.push({
       name: "免税集中区",
       id: "shops",
       point: point(catalog.zone_xz),
       priority: tab === "shops" ? 15 : 2,
     });
-  return { pins, lines };
+  const current = stages[active];
+  const highlighted =
+    current?.floor === floor ? current.path_xz.map(point) : [];
+  return { pins, lines, highlighted };
 }
 
 export function T2App() {
@@ -153,7 +121,10 @@ export function T2App() {
   const [settings, set] = useState(initial),
     [leg, changeLeg] = useState<AccessLeg | null>(null),
     [shops, choose] = useState<Selection[]>([]);
-  const [tab, select] = useState<Tab>("in"),
+  const [passenger, setPassenger] = useState<Passenger>();
+  const [account, openAccount] = useState(false);
+  const [planned, setPlanned] = useState(false);
+  const [tab, select] = useState<Tab>("ticket"),
     [closed, collapse] = useState(false),
     [fold, toggle] = useState(false),
     [edit, showEdit] = useState(false),
@@ -161,8 +132,7 @@ export function T2App() {
   const [view, show] = useState<Floor>(),
     [focus, aim] = useState<number[]>(),
     [flat, project] = useState(false);
-  const [result, receive] = useState<Result>(),
-    [custom, edited] = useState(false);
+  const [result, receive] = useState<Result>();
   const {
     gate,
     origin,
@@ -182,34 +152,27 @@ export function T2App() {
   const schedule = result?.schedule,
     total = schedule?.elapsed_s || 0;
   const stages = useMemo(() => timed(result?.stages ?? []), [result]);
-  const { at, seek, playing, play, speed, rate } = useClock(total);
-  const index = stages.reduce((last, s, i) => (s.start <= at ? i : last), 0);
+  const [step, setStep] = useState(0);
+  const index = Math.min(step, Math.max(0, stages.length - 1));
   const active = stages[index],
     floor = view ?? active?.floor ?? origin;
   const accessible = result?.step_free ?? step_free;
   const model = useMemo(() => {
-    const original = plan({
-      ...defaults,
-      gate,
-      origin,
-      bag,
-      online,
-      accessible,
-    });
-    // Keep the old shell and footprints. Its illustrative 4F duty-free sign
+    const original = layout(gate);
+    // Use the same T2 footprint. Its illustrative 4F duty-free sign
     // must not compete with the sourced, post-control 3F catalog.
     original.areas = original.areas.map((a) =>
       a.kind === "duty" ? { ...a, kind: "shop", name: "商店" } : a,
     );
     return original;
-  }, [gate, origin, bag, online, accessible]);
+  }, [gate]);
   const overlay = useMemo(
     () => stagesOnFloor(floor, stages, index, catalog, intl, tab),
     [floor, stages, index, catalog, intl, tab],
   );
   const now: Overlay =
     active?.floor === floor
-      ? { ...overlay, traveler: traveler(active, at) }
+      ? { ...overlay, traveler: point(active.path_xz[0]) }
       : overlay;
   const panel = useRef<HTMLDivElement>(null),
     strip = useRef<HTMLDivElement>(null);
@@ -224,7 +187,9 @@ export function T2App() {
     let cancelled = false;
     async function init() {
       warn("");
-      if (!(await request("account"))) await request("auth/guest", {});
+      const person: Passenger =
+        (await request("account")) || (await request("auth/guest", {}));
+      if (!cancelled) setPassenger(person);
       const data: Catalog = await request("v2/t2/catalog");
       if (!cancelled) loaded(data);
     }
@@ -236,11 +201,10 @@ export function T2App() {
     };
   }, [retry]);
   useEffect(() => {
-    if (!catalog) return;
+    if (!catalog || !planned || !gate) return;
     const controller = new AbortController();
     receive(undefined);
-    play(false);
-    seek(0);
+    setStep(0);
     warn("");
     const timer = setTimeout(async () => {
       try {
@@ -268,19 +232,28 @@ export function T2App() {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [catalog, settings, shops, start]);
+  }, [catalog, settings, shops, start, planned]);
   useEffect(() => {
-    const target = strip.current?.children[index] as HTMLElement | undefined;
+    const target = strip.current?.querySelector<HTMLElement>(
+      '[aria-pressed="true"]',
+    );
     if (target && strip.current)
       strip.current.scrollLeft =
         target.offsetLeft -
         strip.current.clientWidth / 2 +
         target.offsetWidth / 2;
-    if (playing && tab === "in") {
-      const row = panel.current?.querySelector('[aria-current="step"]');
-      row?.scrollIntoView({ block: "nearest" });
-    }
-  }, [index, stages, playing, tab]);
+  }, [index, stages, tab]);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("gatemate-login");
+    channel.onmessage = () => window.location.reload();
+    const update = () => channel.postMessage("changed");
+    window.addEventListener("passenger-changed", update);
+    return () => {
+      window.removeEventListener("passenger-changed", update);
+      channel.close();
+    };
+  }, []);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -296,17 +269,15 @@ export function T2App() {
     explain(false);
     collapse(false);
     select(next);
-    play(false);
     aim(undefined);
     show(next === "shops" ? "3F" : undefined);
     if (panel.current) panel.current.scrollTop = 0;
   }
-  function jump(t: number, stage?: Timed) {
+  function jump(stage: Timed) {
     select("in");
-    play(false);
-    seek(Math.min(total, Math.max(0, t)));
+    setStep(stages.indexOf(stage));
     show(undefined);
-    aim(stage ? point(stage.path_xz.at(-1)!) : undefined);
+    aim(point(stage.path_xz.at(-1)!));
   }
   function pick(id: string) {
     if (id === "shops") {
@@ -316,44 +287,46 @@ export function T2App() {
     const startPin = id.startsWith("start-");
     const stage = stages[Number(id.replace("start-", ""))];
     if (stage) {
-      jump(stage.start, stage);
+      jump(stage);
       if (startPin) aim(point(stage.path_xz[0]));
     }
   }
   function update(next: Settings) {
-    if (next.gate[0] !== gate[0] && leg?.mode !== "transit") changeLeg(null);
+    const resetAccess =
+      next.gate[0] !== gate[0] && leg && leg.mode !== "transit";
+    if (resetAccess) {
+      changeLeg(null);
+      setPlanned(false);
+      receive(undefined);
+    }
     if (next.gate.startsWith("B")) choose([]);
+    if (leg && !resetAccess)
+      next = {
+        ...next,
+        start_at: local(Date.parse(leg.arrival_at) + next.transfer * 60000),
+      };
     set(next);
-    if (
-      next.start_at !== start_at ||
-      next.transfer !== transfer ||
-      next.origin !== origin ||
-      next.gate[0] !== gate[0]
-    )
-      postpone(0);
-    if (next.cutoff_at !== cutoff_at) edited(true);
+    postpone(0);
     showEdit(false);
-    pickTab("in");
+    pickTab(resetAccess || !planned ? "out" : "in");
   }
+
   function route(next: AccessLeg | null) {
     changeLeg(next);
     postpone(0);
     ask(false);
     show(undefined);
     aim(undefined);
+    receive(undefined);
+    setPlanned(!!next);
     if (next) {
-      const arrival = Date.parse(next.arrival_at);
-      const validCutoff =
-        custom &&
-        Math.abs(china(cutoff_at) - arrival - transfer * 60000) < 86400_000;
       set({
         ...settings,
         origin: next.mode === "transit" ? "B1" : "3F",
-        start_at: local(arrival + transfer * 60000),
-        cutoff_at: validCutoff ? cutoff_at : local(arrival + 90 * 60000),
+        start_at: local(Date.parse(next.arrival_at) + transfer * 60000),
       });
-      if (!validCutoff) edited(false);
     }
+    if (panel.current) panel.current.scrollTop = 0;
   }
   const map3d = (
     <Scene
@@ -365,9 +338,9 @@ export function T2App() {
     />
   );
   return (
-    <div className="t2-shell" data-closed={closed}>
+    <div className="t2-shell" data-closed={closed} data-planned={planned}>
       <header className="t2-top">
-        <a href="/" className="t2-brand" aria-label="返回工作台">
+        <a href="/" className="t2-brand" aria-label="开始新行程">
           <span>
             <PlaneTakeoff />
           </span>{" "}
@@ -386,7 +359,7 @@ export function T2App() {
           }}
           aria-expanded={info}
         >
-          <Info /> 模型预演
+          <Info /> 地图说明
         </button>
         <button
           className="t2-ask"
@@ -396,23 +369,35 @@ export function T2App() {
           onClick={() => {
             ask(!advisor);
             explain(false);
-            play(false);
           }}
         >
           <MessageCircle />
           <span>行程助手</span>
         </button>
-        <a href="/" className="t2-exit">
-          <ArrowLeft /> 工作台
-        </a>
+        <button
+          className="t2-account"
+          disabled={!passenger}
+          onClick={() => openAccount(true)}
+          aria-label={passenger?.guest ? "登录" : "旅客档案"}
+        >
+          <CircleUserRound />
+          <span>{passenger?.guest ? "登录" : "我的档案"}</span>
+        </button>
       </header>
       <div className="t2-body">
         <aside className="t2-panel" hidden={closed}>
           <nav className="t2-tabs" aria-label="行程分段">
             {tabs.map(([key, label, Icon]) => (
               <button
+                disabled={
+                  key === "out"
+                    ? !gate || tab === "ticket"
+                    : key !== "ticket" && !planned
+                }
                 key={key}
-                onClick={() => pickTab(key)}
+                onClick={() =>
+                  key === "ticket" && planned ? showEdit(true) : pickTab(key)
+                }
                 aria-pressed={key === tab}
               >
                 <Icon />
@@ -435,10 +420,51 @@ export function T2App() {
                 </button>
               </div>
             )}
+            {tab === "ticket" && (
+              <Ticket
+                setup
+                settings={settings}
+                submit={update}
+                leg={null}
+                close={() => {}}
+                locked={false}
+              />
+            )}
             <div hidden={tab !== "out"}>
-              {catalog && (
+              {tab === "out" && !catalog && !error && (
+                <p role="status">正在连接行程服务…</p>
+              )}
+              {gate && (
+                <div className="t2-pass t2-access-pass">
+                  <div className="t2-row">
+                    <div>
+                      <strong>
+                        {gate} · {intl ? "国际" : "国内"}出发
+                      </strong>
+                      <small>{cutoff_at.replace("T", " ")} 截止登机</small>
+                    </div>
+                    <button
+                      onClick={() =>
+                        planned ? showEdit(true) : pickTab("ticket")
+                      }
+                    >
+                      <Settings2 /> 修改
+                    </button>
+                  </div>
+                </div>
+              )}
+              {catalog && gate && (
                 <Access
                   ready={catalog.amap_ready}
+                  settings={settings}
+                  start={start}
+                  result={result}
+                  onArrival={(next) => {
+                    set(next);
+                    postpone(0);
+                    setPlanned(true);
+                    pickTab("in");
+                  }}
                   international={intl}
                   leg={leg}
                   onChange={route}
@@ -507,17 +533,15 @@ export function T2App() {
                         </div>
                       </div>
                       <div className="t2-ticketnote">
-                        {!custom ? "示例时间 · " : ""}
-                        {bag ? "有托运" : "无托运"} ·{" "}
-                        {accessible ? "无台阶" : "常规路线"} · 提前 {buffer_min}{" "}
-                        分钟
+                        {online ? "已线上值机" : "需值机"} ·{" "}
+                        {bag ? "有托运" : "无托运"} · 提前 {buffer_min} 分钟
                       </div>
                     </>
                   )}
                 </section>
                 {delay > 0 && (
                   <button className="t2-linkout" onClick={() => postpone(0)}>
-                    已模拟晚到 {delay} 分钟 · 恢复原时间 <RotateCcw />
+                    到达延后 {delay} 分钟 · 恢复原时间 <RotateCcw />
                   </button>
                 )}
                 {leg && (
@@ -569,7 +593,7 @@ export function T2App() {
                           <li key={i}>
                             <button
                               aria-current={i === index ? "step" : undefined}
-                              onClick={() => jump(s.start, s)}
+                              onClick={() => jump(s)}
                             >
                               <i>
                                 <Icon />
@@ -642,7 +666,6 @@ export function T2App() {
                     onClick={() => {
                       show(f);
                       aim(undefined);
-                      play(false);
                     }}
                   >
                     {f}
@@ -680,6 +703,7 @@ export function T2App() {
           </button>
           {advisor && result && (
             <Advisor
+              enabled={!!catalog?.assistant_ready}
               settings={settings}
               leg={leg}
               shops={shops}
@@ -707,8 +731,8 @@ export function T2App() {
                 </button>
               </div>
               <p>
-                沿用原白云 T2 模型。A 区按国际 4F、B 区按国内 2F
-                预演。实际国际出发还包括东五、东六和东连廊
+                白云 T2 轻量模型按 A 区国际 4F、B 区国内 2F
+                规划。实际国际出发还包括东五、东六和东连廊
                 3F。请以机场标识和登机牌为准。
               </p>
               <p>
@@ -728,99 +752,75 @@ export function T2App() {
           )}
         </section>
       </div>
-      <footer className="t2-timeline">
-        {active && schedule ? (
-          <>
-            <div className="t2-commands">
-              <button
-                className="t2-back"
-                aria-label="上一步"
-                disabled={index === 0 && at === 0}
-                onClick={() => jump(stages[Math.max(index - 1, 0)].start)}
-              >
-                <SkipBack />
-              </button>
-              <button
-                className="t2-play"
-                aria-label={
-                  playing ? "暂停预演" : at >= total ? "重新预演" : "播放预演"
-                }
-                onClick={() => {
-                  if (at >= total) seek(0);
-                  aim(undefined);
-                  show(undefined);
-                  select("in");
-                  play(!playing);
-                }}
-              >
-                {playing ? (
-                  <Pause />
-                ) : at >= total ? (
-                  <RotateCcw />
-                ) : (
-                  <Play fill="currentColor" />
-                )}
-              </button>
-              <button
-                aria-label="下一步"
-                disabled={at >= total}
-                onClick={() => jump(active.end)}
-              >
-                <SkipForward />
-              </button>
-              <select
-                aria-label="预演速度"
-                value={speed}
-                onChange={(e) => rate(+e.target.value)}
-              >
-                {[1, 10, 30, 60, 120].map((x) => (
-                  <option value={x} key={x}>
-                    {x}×
-                  </option>
-                ))}
-              </select>
-              <div className="t2-guide">
-                <b>
-                  {time(start + at * 1000, start)} <ChevronRight />{" "}
-                  {at >= total ? "已到达 " + gate : active.name}
-                </b>
-                <span title={active.desc}>{active.desc}</span>
-              </div>
-              <strong className="t2-margin" data-status={schedule.status}>
-                {badges}
-              </strong>
+      {planned && schedule && active && tab !== "out" && (
+        <footer className="t2-timeline">
+          <div className="t2-commands">
+            <div className="t2-guide">
+              <b>
+                {time(start + (active.start + active.walk_s) * 1000, start)}{" "}
+                <ChevronRight /> {active.name}
+              </b>
+              <span>{active.desc}</span>
             </div>
-            <input
-              className="t2-range"
-              type="range"
-              aria-label="室内预演进度"
-              min="0"
-              max={total}
-              value={Math.floor(at)}
-              onChange={(e) => jump(+e.target.value)}
-              style={{
-                background:
-                  "linear-gradient(to right,#225de2 " +
-                  (100 * at) / total +
-                  "%,#dce3ed 0)",
-              }}
-            />
-            <div className="t2-strip" ref={strip}>
-              {stages.map((s, i) => (
-                <button
-                  key={i}
-                  onClick={() => jump(s.start, s)}
-                  aria-pressed={index === i}
-                >
-                  {s.name.replace(/ · .*/, "")}
+            <strong className="t2-margin" data-status={schedule.status}>
+              {badges}
+            </strong>
+          </div>
+          <div className="t2-strip" ref={strip} aria-label="行程时间线">
+            {leg && (
+              <>
+                <button onClick={() => pickTab("out")}>
+                  <small>{time(Date.parse(leg.departure_at))}</small>出发
                 </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div className="t2-pending">{error || "正在规划路线…"}</div>
-        )}
-      </footer>
+                <button onClick={() => pickTab("out")}>
+                  <small>
+                    {time(
+                      Date.parse(leg.arrival_at),
+                      Date.parse(leg.departure_at),
+                    )}
+                  </small>
+                  抵达机场
+                </button>
+              </>
+            )}
+            <button onClick={() => pick("start-0")}>
+              <small>{time(start)}</small>进入 T2
+            </button>
+            {stages.map((s, i) => (
+              <button
+                key={i}
+                aria-pressed={index === i}
+                onClick={() => jump(s)}
+              >
+                <small>
+                  {time(start + (s.start + s.walk_s) * 1000, start)}
+                </small>
+                {s.name.replace(/ · .*/, "")}
+              </button>
+            ))}
+          </div>
+        </footer>
+      )}
+      {account && passenger && (
+        <AccountDialog
+          passenger={passenger}
+          close={() => openAccount(false)}
+          startNew={() => window.location.assign("/")}
+          setPassenger={(next) => {
+            if (!next) {
+              window.location.replace("/");
+              return;
+            }
+            setPassenger(next);
+            if (passenger.guest) {
+              openAccount(false);
+              loaded(undefined);
+              receive(undefined);
+              again((n) => n + 1);
+            }
+          }}
+        />
+      )}
       {edit && (
         <Ticket
           settings={settings}

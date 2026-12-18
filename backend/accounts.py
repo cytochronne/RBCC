@@ -1,4 +1,4 @@
-"""Local demo passengers. Account records never enter the agent's journey context."""
+"""Passenger sessions and encrypted travel support for GateMate."""
 
 import hashlib
 import os
@@ -55,10 +55,6 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS web_sessions(
         token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL
     )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS trip_owners(
-        id TEXT PRIMARY KEY, owner TEXT NOT NULL, finished INTEGER DEFAULT 0
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS trips_by_passenger ON trip_owners(owner)")
     db.execute("""CREATE TABLE IF NOT EXISTS login_limits(
         scope TEXT PRIMARY KEY, attempts INTEGER NOT NULL, until_s INTEGER NOT NULL
     )""")
@@ -146,32 +142,15 @@ def guest_id():
 def who(db, owner):
     if not owner:
         return None
-    last = db.execute(
-        "SELECT id FROM trip_owners WHERE owner=? ORDER BY rowid DESC LIMIT 1", (owner,)
-    ).fetchone()
     account = db.execute(
         "SELECT user_id,preferences FROM passengers WHERE owner=?", (owner,)
     ).fetchone()
-    trips = db.execute(
-        "SELECT COUNT(*) FROM trip_owners WHERE owner=? AND finished=1", (owner,)
-    ).fetchone()[0]
     prefs = Preferences.model_validate_json(account[1]) if account else Preferences()
     return dict(
         user_id=account[0] if account else None,
         guest=not account,
-        journey_id=last[0] if last else None,
-        completed_trips=trips,
         **prefs.model_dump(),
     )
-
-
-def require_trip(db, request, jid):
-    owner = current(db, request)
-    if not owner:
-        raise HTTPException(401, "Please sign in again.")
-    if not db.execute("SELECT 1 FROM trip_owners WHERE owner=? AND id=?", (owner, jid)).fetchone():
-        raise HTTPException(404, "Trip not found.")
-    return owner
 
 
 def password_hash(password, salt):

@@ -1,26 +1,3 @@
-.t2-entry,
-.t2-mini {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #245093;
-  text-decoration: none;
-  font-size: 14px;
-  gap: 8px;
-  font-weight: 650;
-}
-.t2-entry {
-  margin: 16px auto 0;
-  border-bottom: 1px solid #7990af;
-  padding: 4px 0;
-}
-.t2-mini {
-  white-space: nowrap;
-  background: #f0f4fb;
-  border: 1px solid #dce3ed;
-  border-radius: 10px;
-  padding: 8px 10px;
-}
 .t2-shell {
   --blue: #225de2;
   --ink: #182238;
@@ -109,14 +86,10 @@
   font-size: 13px;
   padding: 2px 6px;
 }
-.t2-airport span,
-.t2-exit {
+.t2-airport span {
   font-weight: 500;
   font-size: 13px;
   color: var(--sub);
-}
-.t2-exit svg {
-  width: 16px;
 }
 .t2-source {
   margin-left: auto;
@@ -149,7 +122,7 @@
 .t2-panel:not([hidden]) {
   display: flex;
   flex-direction: column;
-  width: 350px;
+  width: 378px;
   border-right: 1px solid var(--border);
   min-height: 0;
 }
@@ -166,7 +139,7 @@
   border: none;
   border-radius: 0;
   position: relative;
-  padding: 17px 8px;
+  padding: 17px 4px;
   gap: 6px;
   white-space: nowrap;
 }
@@ -491,8 +464,7 @@
   color: var(--blue);
 }
 .t2-add[aria-pressed="true"],
-.t2-submit,
-.t2-play {
+.t2-submit {
   background: var(--blue);
   border-color: transparent;
   color: white;
@@ -574,26 +546,7 @@
   align-items: center;
   gap: 8px;
 }
-.t2-commands button {
-  height: 36px;
-  width: 36px;
-  border: none;
-  border-radius: 50%;
-  padding: 0;
-}
-.t2-commands .t2-play {
-  height: 42px;
-  width: 42px;
-}
-.t2-commands select {
-  font-size: 13px;
-  padding: 7px;
-  background-color: #f5f7fb;
-}
 .t2-guide {
-  margin-left: 11px;
-  padding-left: 18px;
-  border-left: 1px solid var(--border);
   display: flex;
   align-items: center;
   gap: 15px;
@@ -630,24 +583,6 @@
   color: #a74615;
   background: #fff1e4;
 }
-.t2-range {
-  appearance: none;
-  cursor: pointer;
-  border-radius: 6px;
-  height: 6px;
-  margin: 2px 0;
-  width: 100%;
-  accent-color: var(--blue);
-}
-.t2-range::-webkit-slider-thumb {
-  appearance: none;
-  background: var(--blue);
-  border: 2px solid white;
-  height: 16px;
-  width: 16px;
-  box-shadow: 0 0 0 1px #225de250;
-  border-radius: 50%;
-}
 .t2-strip {
   position: relative;
   display: flex;
@@ -669,12 +604,6 @@
   color: var(--blue);
   background: #eff4ff;
   font-weight: 650;
-}
-.t2-pending {
-  display: grid;
-  place-items: center;
-  height: 97px;
-  color: var(--sub);
 }
 @container (max-width:630px) {
   .t2-credit {
@@ -731,7 +660,7 @@
     font-size: 12px;
   }
   .t2-airport span,
-  .t2-top .t2-exit {
+  .t2-account span {
     display: none;
   }
   .t2-source {
@@ -753,7 +682,7 @@
     justify-content: space-around;
   }
   .t2-tabs button {
-    padding: 11px 8px;
+    padding: 11px 4px;
   }
   .t2-scroll {
     padding: 12px 15px;
@@ -773,21 +702,6 @@
   }
   .t2-commands {
     gap: 2px;
-  }
-  .t2-commands button {
-    width: 29px;
-    height: 30px;
-  }
-  .t2-commands .t2-play {
-    width: 34px;
-    height: 34px;
-  }
-  .t2-commands svg {
-    width: 15px;
-  }
-  .t2-commands select {
-    padding: 4px 1px;
-    font-size: 11px;
   }
   .t2-guide {
     padding: 0;
@@ -819,9 +733,6 @@
   }
   .t2-strip button {
     font-size: 11px;
-  }
-  .t2-pending {
-    height: 71px;
   }
 }
 @media (max-height: 510px) and (orientation: landscape) {
@@ -919,5 +830,153 @@
   .t2-checks {
     font-size: 12px;
     gap: 2px;
+  }
+}
+.t2-account {
+  border: 0;
+  background: transparent;
+  padding: 6px;
+  color: var(--blue);
+  font-size: 13px;
+}
+.t2-new.t2-dialog {
+  padding: 6px 2px;
+  width: 100%;
+  max-height: none;
+}
+.new-trip {
+  margin: 6px 0 22px;
+}
+.new-trip h1 {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+  margin-top: 6px;
+}
+.new-trip small {
+  color: var(--blue);
+  font-weight: 750;
+  letter-spacing: 1.5px;
+  font-size: 11px;
+}
+.t2-new.t2-dialog p {
+  margin: 5px 0 0;
+}
+.t2-new.t2-dialog label {
+  margin: 9px 0;
+}
+.t2-new.t2-dialog .t2-checks label {
+  font-weight: 450;
+  font-size: 12px;
+}
+.t2-new.t2-dialog input:not([type="checkbox"]),
+.t2-new.t2-dialog select {
+  min-width: 0;
+  color: var(--ink);
+  background: #f6f9fe;
+  min-height: 44px;
+}
+.t2-new .t2-submit {
+  min-height: 45px;
+}
+.t2-pass.t2-access-pass {
+  margin-bottom: 18px;
+}
+.t2-access-pass strong {
+  font-size: 17px;
+}
+.t2-access-pass small {
+  display: block;
+  margin-top: 4px;
+  color: #d3e1fa;
+}
+.t2-strip button {
+  flex-direction: column;
+  padding: 7px 12px;
+  gap: 4px;
+}
+.t2-strip button small {
+  font-weight: 700;
+  font-size: 13px;
+}
+.t2-strip button:not(:last-child) {
+  margin-right: 8px;
+}
+@media (max-width: 780px) {
+  .t2-shell[data-planned="false"] .t2-panel:not([hidden]) {
+    height: 60%;
+  }
+  .new-trip {
+    margin: 0 0 8px;
+  }
+  .new-trip h1 {
+    font-size: 21px;
+    margin: 0;
+  }
+  .new-trip small {
+    display: none;
+  }
+  .t2-new.t2-dialog {
+    padding: 0;
+  }
+  .t2-tabs button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .t2-account {
+    padding: 4px;
+  }
+  .t2-top .t2-airport strong {
+    display: none;
+  }
+}
+@media (max-width: 365px) {
+  .t2-tabs svg {
+    display: none;
+  }
+}
+.t2-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+}
+.t2-question input {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px;
+  font-size: 13px;
+}
+.t2-question small,
+.t2-question p {
+  grid-column: 1/-1;
+}
+.t2-question small {
+  font-size: 11px;
+  color: var(--sub);
+}
+.t2-question p {
+  background: #edf4ff;
+  border-radius: 9px;
+  padding: 10px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.t2-question button {
+  font-size: 13px;
+  background: var(--blue);
+  color: #fff;
+}
+@media (max-width: 780px) {
+  .t2-shell[data-planned="false"] .t2-panel:not([hidden]) {
+    height: 63%;
+  }
+  .t2-new.t2-dialog label {
+    margin: 6px 0;
+  }
+  .t2-new.t2-dialog p {
+    font-size: 12px;
+  }
+  .t2-new .t2-submit {
+    margin-top: 6px;
   }
 }

@@ -1,4 +1,4 @@
-"""Amap Web Service transport and the original v5 driving preview."""
+"""Amap Web Service transport for Guangzhou access routes."""
 
 import logging
 import os
@@ -6,7 +6,7 @@ import os
 import httpx
 from fastapi import HTTPException
 
-from .models import Geo, OutdoorLeg
+from .models import Geo
 
 ENDPOINT = "https://restapi.amap.com/v5/direction/driving"
 # Amap reports quota and routing failures in HTTP 200 responses as well.
@@ -28,28 +28,6 @@ def configured():
 
 def coordinate(point):
     return f"{point.lng:.6f},{point.lat:.6f}"
-
-
-def parse(data):
-    if data["status"] != "1":
-        raise HTTPException(502, "Amap rejected the request. Check the Web Service key and quota.")
-    paths = data["route"]["paths"]
-    if not isinstance(paths, list):
-        raise TypeError("Expected a path array.")
-    if not paths:
-        raise HTTPException(422, "No driving route found for these points.")
-    path = paths[0]
-    distance, duration = int(path["distance"]), int(path["cost"]["duration"])
-    points = []
-    for step in path["steps"]:
-        for pair in step["polyline"].split(";"):
-            lng, lat = pair.split(",")
-            p = Geo(lng=float(lng), lat=float(lat))
-            if not points or p != points[-1]:
-                points.append(p)
-    if len(points) < 2 or duration <= 0 or distance <= 0 or duration > 7 * 86400:
-        raise ValueError("Invalid route geometry or duration.")
-    return OutdoorLeg(distance_m=distance, duration_s=duration, polyline=points)
 
 
 def fetch(endpoint: str, params: dict) -> dict:
@@ -83,15 +61,3 @@ def fetch(endpoint: str, params: dict) -> dict:
     if data.get("status") != "1" or code != "10000":
         raise HTTPException(502, "Amap rejected the request. Check the Web Service key and quota.")
     return data
-
-
-def driving(origin: Geo, destination: Geo) -> OutdoorLeg:
-    data = fetch(ENDPOINT, {
-        "origin": coordinate(origin),
-        "destination": coordinate(destination),
-        "show_fields": "cost,polyline",
-    })
-    try:
-        return parse(data)
-    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
-        raise HTTPException(502, "Amap did not return a usable driving route.") from None

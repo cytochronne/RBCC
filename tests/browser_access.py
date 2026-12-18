@@ -1,7 +1,7 @@
 """Optional browser test. Run python tests/browser_access.py after building frontend/dist.
 
-Use the actual passenger API, planning engine and browser bundle. Only the
-outbound Amap HTTP response is substituted. No local key or live service needed.
+Use the actual passenger API, planning engine and browser bundle. Both external
+providers return synthetic responses. No local key or live service needed.
 """
 
 import os
@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,11 +62,20 @@ def upstream(endpoint, *, params, **kwargs):
 
 @contextmanager
 def service():
-    env = {"AMAP_WEB_SERVICE_KEY": KEY, "RBCC_OFFLINE": "0", "RBCC_AGENT_ENABLED": "0"}
+    env = {"AMAP_WEB_SERVICE_KEY": KEY, "RBCC_OFFLINE": "0", "DEEPSEEK_API_KEY": "test-model"}
+    def answer(url, **kwargs):
+        messages = kwargs["json"]["messages"]
+        assert "A152" in messages[0]["content"] and ORIGIN not in str(messages)
+        assert messages[1]["content"] == "我的登机口是哪个？"
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "前往 A152 登机口。"}}]},
+            request=httpx.Request("POST", url),
+        )
     with (
         tempfile.TemporaryDirectory() as folder,
         patch.object(main, "DB", Path(folder) / "browser.sqlite"),
-        patch.dict(os.environ, env),
+        patch.dict(os.environ, env, clear=True),
+        patch.object(amap.httpx, "post", side_effect=answer),
         patch.object(amap.httpx, "get", side_effect=upstream) as calls,
         socket.socket() as sock,
     ):
@@ -79,7 +88,7 @@ def service():
             while thread.is_alive() and not server.started and time.monotonic() < deadline:
                 time.sleep(0.02)
             assert server.started, "Local server failed to start"
-            yield f"http://127.0.0.1:{sock.getsockname()[1]}/t2", calls
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}/", calls
         finally:
             server.should_exit = True
             thread.join(10)
@@ -92,7 +101,7 @@ def check(page, url, calls, mode):
     page.route("https://www.amap.com/**", lambda route: route.fulfill(
         status=200, content_type="text/html", body="<body>map</body>"
     ))
-    page.set_default_timeout(15000)
+    page.set_default_timeout(35000)
     errors, access_requests = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -103,8 +112,11 @@ def check(page, url, calls, mode):
     page.on("request", observe)
     calls.reset_mock()
     page.goto(url)
-    tab = page.get_by_role("button", name="到机场", exact=True)
-    tab.click()
+    page.get_by_role("button", name="2D", exact=True).click()
+    cutoff = datetime.now(access.CHINA).replace(second=0, microsecond=0) + timedelta(hours=3)
+    page.get_by_role("combobox", name="登机口").select_option("A152")
+    page.get_by_label("登机截止").fill(cutoff.strftime("%Y-%m-%dT%H:%M"))
+    page.get_by_role("button", name="下一步 · 前往机场").click()
     panel = page.locator(".t2-access")
     consent = panel.get_by_role("checkbox", name="同意将搜索词和起终点坐标发送至高德地图")
     field = panel.get_by_role("textbox", name="出发地点")
@@ -115,6 +127,9 @@ def check(page, url, calls, mode):
     destination = panel.get_by_role("button", name=target)
     if mode != "driving":
         panel.get_by_role("button", name="公交" if mode == "transit" else "步行").click()
+    if mode == "transit":
+        departure = cutoff - timedelta(hours=2)
+        panel.get_by_label("计划出发时间").fill(departure.strftime("%Y-%m-%dT%H:%M"))
     expect(consent).not_to_be_checked()
     field.fill(ORIGIN)
     field.press("Enter")
@@ -144,6 +159,8 @@ def check(page, url, calls, mode):
         assert response.ok, response.text()
         leg = response.json()
         assert leg["mode"] == mode and leg["provider"] == "amap"
+        if mode == "transit":
+            assert datetime.fromisoformat(leg["departure_at"]) == departure
         arrival = datetime.fromisoformat(leg["arrival_at"])
         expect(panel.locator(".access-estimate")).to_contain_text(arrival.strftime("%H:%M"))
         expect(panel.locator(".access-pair")).to_contain_text(target)
@@ -176,6 +193,7 @@ def check(page, url, calls, mode):
     assert (start - arrival).total_seconds() == 5 * 60, (start, arrival)
     assert trip["origin"] == ("B1" if mode == "transit" else "3F")
     assert trip["gate"] == "A152"
+    assert datetime.fromisoformat(trip["cutoff_at"]) == cutoff
     result = indoor.json()
     assert result["schedule"]["solver"] == "PAJP" and result["stages"]
     assert result["stages"][0]["floor"] == trip["origin"]
@@ -190,6 +208,14 @@ def check(page, url, calls, mode):
     assert updated.value.ok, updated.value.text()
     revised = datetime.fromisoformat(updated.value.request.post_data_json["start_at"])
     assert (revised - arrival).total_seconds() == 9 * 60
+    expect(page.locator(".t2-strip")).to_contain_text("抵达机场")
+    page.get_by_role("button", name="行程助手", exact=True).click()
+    field = page.get_by_label("询问行程")
+    field.fill("我的登机口是哪个？")
+    with page.expect_response("**/api/v2/t2/ask") as answer:
+        field.press("Enter")
+    assert answer.value.ok and ORIGIN not in answer.value.request.post_data
+    expect(page.locator(".t2-question")).to_contain_text("前往 A152 登机口。")
     assert all(r.post_data_json["share_with_amap"] is True for r in access_requests)
     assert all(KEY not in r.url + (r.post_data or "") for r in access_requests)
     assert calls.call_count == len(access_requests) == 5

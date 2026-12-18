@@ -10,16 +10,24 @@ import {
   Navigation2,
   Search,
   TrainFront,
-  WifiOff,
+  Clock3,
   X,
 } from "lucide-react";
+import {
+  china,
+  entrances,
+  mins,
+  time,
+  type Settings,
+  type Result,
+} from "./trip";
 import "./access.css";
 
 type Point = { lng: number; lat: number };
 type Place = { id: string; name: string; address: string; location: Point };
 const modes = {
-  driving: { title: "驾车", Icon: CarFront },
-  transit: { title: "公交", Icon: TrainFront },
+  driving: { title: "打车 / 驾车", Icon: CarFront },
+  transit: { title: "地铁 / 公交", Icon: TrainFront },
   walking: { title: "步行", Icon: Footprints },
 };
 type Mode = keyof typeof modes;
@@ -127,17 +135,33 @@ function amapUrl(leg: AccessLeg, embed = false) {
 
 export function Access({
   ready,
+  settings,
+  result,
+  start,
+  onArrival,
   international,
   leg,
   onChange,
   onContinue,
 }: {
   ready: boolean;
+  settings: Settings;
+  result?: Result;
+  start: number;
+  onArrival: (values: Settings) => void;
   international: boolean;
   leg: AccessLeg | null;
   onChange: (leg: AccessLeg | null) => void;
   onContinue: () => void;
 }) {
+  const [departure, setDeparture] = useState("");
+  const [manual, setManual] = useState(!ready);
+  const [entry, setEntry] = useState(settings.origin);
+  const [arrival, setArrival] = useState(settings.start_at);
+  useEffect(() => {
+    setArrival(settings.start_at);
+    setEntry(settings.origin);
+  }, [settings.start_at, settings.origin]);
   const [mode, setMode] = useState<Mode>(leg?.mode ?? "driving");
   const [consent, setConsent] = useState(false);
   const [query, setQuery] = useState("");
@@ -148,6 +172,10 @@ export function Access({
   const [error, setError] = useState("");
   const current = useRef<AbortController>();
   const metro = mode === "transit";
+  const cutoff = china(settings.cutoff_at);
+  const withinDay = (ms: number) =>
+    Number.isFinite(ms) && Math.abs(ms - cutoff) <= 86400_000;
+  const canApply = withinDay(china(arrival));
 
   function cancel() {
     current.current?.abort();
@@ -160,7 +188,7 @@ export function Access({
     cancel();
     setDestination(null);
     return () => current.current?.abort();
-  }, [international, ready]);
+  }, [international, ready, settings.cutoff_at]);
 
   async function run(
     label: string,
@@ -233,6 +261,7 @@ export function Access({
           origin: origin.location,
           destination: destination.location,
           crs: "GCJ-02",
+          ...(departure ? { departure_at: departure + "+08:00" } : {}),
         },
         signal,
       );
@@ -251,6 +280,14 @@ export function Access({
         !Number.isFinite(Date.parse(route.arrival_at))
       ) {
         throw new Error(errors[502]);
+      }
+      if (
+        !withinDay(Date.parse(route.arrival_at) + settings.transfer * 60000)
+      ) {
+        setError(
+          "预计进楼与登机截止相差超过 24 小时，请核对出发日期或修改登机截止时间。",
+        );
+        return;
       }
       onChange({ ...route, origin, destination });
     });
@@ -297,7 +334,38 @@ export function Access({
             {leg.destination.name}
           </span>
         </div>
-        <button type="button" className="access-go" onClick={onContinue}>
+        <div className="access-linkup">
+          <span>
+            换乘 {settings.transfer} 分钟 · {entrances[settings.origin]}
+            <b>{time(start, Date.parse(leg.departure_at))}</b>
+          </span>
+          <span>
+            预计到达 {settings.gate}
+            <b>
+              {result
+                ? time(
+                    Date.parse(result.schedule.arrival_at),
+                    Date.parse(leg.departure_at),
+                  )
+                : "…"}{" "}
+            </b>
+          </span>
+          {result && (
+            <small data-status={result.schedule.status}>
+              {result.schedule.margin_s < 0
+                ? "预计晚到 " + mins(-result.schedule.margin_s)
+                : "距登机截止还剩 " +
+                  Math.floor(result.schedule.margin_s / 60) +
+                  " 分钟"}
+            </small>
+          )}
+        </div>
+        <button
+          type="button"
+          className="access-go"
+          disabled={!result}
+          onClick={onContinue}
+        >
           查看航站楼路线 <ArrowRight />
         </button>
         <a
@@ -308,7 +376,9 @@ export function Access({
         >
           在高德打开导航 ↗
         </a>
-        <p>高德页面会重新算路。这里使用查询时的预计到达时间。</p>
+        <p>
+          高德打开导航时会重新算路。驾车、步行按查询时的路程耗时估算，未预测未来路况。
+        </p>
         <p>
           请按现场指引前往 T2{" "}
           {leg.mode === "transit" ? "B1 交通中心" : "3F 出发大厅"}
@@ -330,185 +400,264 @@ export function Access({
       </section>
     );
   }
-  if (!ready)
-    return (
-      <section className="t2-access">
-        <h3>
-          <WifiOff /> 高德地图尚未启用
-        </h3>
-        <p>
-          请在项目根目录的 .env 中设置 <code>AMAP_WEB_SERVICE_KEY</code>，确认{" "}
-          <code>RBCC_OFFLINE</code> 未设为 1 后重启后端。
-        </p>
-        <p>也可以在高德单独查路线，回来点「调整」手动填写到达时间。</p>
-        <a
-          href={
-            "https://ditu.amap.com/place/" +
-            (international ? "B0FFJH93X7" : "B0FFJH93X0")
-          }
-          className="access-external"
-          target="_blank"
-          rel="noreferrer"
-        >
-          高德查看 T2 {international ? "国际出发 48 号门" : "国内出发 42 号门"}{" "}
-          ↗
-        </a>
-        <button type="button" className="access-go" onClick={onContinue}>
-          查看航站楼路线 <ArrowRight />
-        </button>
-      </section>
-    );
-
   return (
     <section className="t2-access">
-      <div className="access-modes" role="group" aria-label="到机场的方式">
-        {(Object.keys(modes) as Mode[]).map((m) => {
-          const { title, Icon } = modes[m];
-          return (
+      {ready && (
+        <div className="access-choice">
+          {[false, true].map((m) => (
             <button
               type="button"
-              key={m}
-              aria-pressed={mode === m}
+              key={String(m)}
+              aria-pressed={manual === m}
               onClick={() => {
-                if (m === mode) return;
                 cancel();
-                setMode(m);
-                if (metro !== (m === "transit")) setDestination(null);
+                setManual(m);
+                if (m) {
+                  setConsent(false);
+                  setQuery("");
+                  setDestination(null);
+                  setOrigin(null);
+                }
               }}
             >
-              <Icon />
-              {title}
+              {m ? "自行填写到达时间" : "高德规划"}
             </button>
-          );
-        })}
-      </div>
-      <p>
-        现在出发 · 广州市内至{metro ? "机场北地铁站" : "白云机场 T2 出发层"}
-      </p>
-      <label className="access-consent">
-        <input
-          type="checkbox"
-          checked={consent}
-          onChange={(e) => {
-            setConsent(e.target.checked);
-            if (!e.target.checked) {
-              cancel();
-              setOrigin(null);
-              setDestination(null);
-            }
-          }}
-        />
-        同意将搜索词和起终点坐标发送至高德地图
-      </label>
-      {!origin ? (
+          ))}
+        </div>
+      )}
+      {manual || !ready ? (
         <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (query.trim() && !busy) search(false);
-            }}
-          >
-            <input
-              aria-label="出发地点"
-              autoComplete="off"
-              value={query}
-              maxLength={80}
-              onChange={(e) => {
-                cancel();
-                setQuery(e.target.value);
-              }}
-              placeholder="输入地址或地标"
-            />
-            <button
-              className="access-go"
-              disabled={!query.trim() || !consent || !!busy}
+          <h3>
+            <Clock3 /> {ready ? "从机场开始" : "什么时候到机场？"}
+          </h3>
+          {!ready && (
+            <details className="access-offline">
+              <summary>高德路线查询未启用 · 如何开启</summary>
+              <p>
+                在服务端 .env 配置
+                AMAP_WEB_SERVICE_KEY，关闭离线模式并重启服务。也可以填入自己预计到达室内起点的时间。
+              </p>
+            </details>
+          )}
+          <label>
+            室内起点
+            <select
+              value={entry}
+              onChange={(e) => setEntry(e.target.value as Settings["origin"])}
             >
-              <Search />
-              搜索起点
-            </button>
-          </form>
-          {results.length > 0 && (
-            <PlaceList
-              items={results}
-              choose={(place) => {
-                setOrigin(place);
-                search(true);
-              }}
+              {Object.entries(entrances).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            到达室内起点
+            <input
+              type="datetime-local"
+              required
+              value={arrival}
+              onChange={(e) => setArrival(e.target.value)}
             />
+          </label>
+          <p>请计入从下车点走到室内起点的时间。</p>
+          {!canApply && (
+            <p role="alert">请核对到达日期，与登机截止的间隔需在 24 小时内。</p>
+          )}
+          <button
+            className="access-go"
+            disabled={!canApply}
+            onClick={() =>
+              onArrival({ ...settings, origin: entry, start_at: arrival })
+            }
+          >
+            规划至登机口 <ArrowRight />
+          </button>
+          {entry === "3F" && (
+            <a
+              className="access-external"
+              href={
+                "https://ditu.amap.com/place/" +
+                (international ? "B0FFJH93X7" : "B0FFJH93X0")
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              高德查看 T2{" "}
+              {international ? "国际出发 48 号门" : "国内出发 42 号门"} ↗
+            </a>
           )}
         </>
       ) : (
         <>
-          <div className="access-pair">
-            <span>
-              <CircleDot />
-              {origin.name}
-              <button
-                type="button"
-                aria-label="更换起点"
-                onClick={() => {
+          <div className="access-modes" role="group" aria-label="到机场的方式">
+            {(Object.keys(modes) as Mode[]).map((m) => {
+              const { title, Icon } = modes[m];
+              return (
+                <button
+                  type="button"
+                  key={m}
+                  aria-pressed={mode === m}
+                  onClick={() => {
+                    if (m === mode) return;
+                    cancel();
+                    setMode(m);
+                    if (metro !== (m === "transit")) setDestination(null);
+                  }}
+                >
+                  <Icon />
+                  {title}
+                </button>
+              );
+            })}
+          </div>
+          <p>广州市内至{metro ? "机场北地铁站" : "白云机场 T2 出发层"}</p>
+          <label>
+            计划出发时间（留空为现在）
+            <input
+              type="datetime-local"
+              value={departure}
+              onChange={(e) => {
+                cancel();
+                setDeparture(e.target.value);
+              }}
+            />
+          </label>
+          {departure && (
+            <p>
+              {metro
+                ? "按所选日期和时间查询公交方案，请另行核对班次。"
+                : "按当前路程耗时推算，不含未来堵车或等车时间。"}
+            </p>
+          )}
+          <label className="access-consent">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => {
+                setConsent(e.target.checked);
+                if (!e.target.checked) {
                   cancel();
                   setOrigin(null);
                   setDestination(null);
+                }
+              }}
+            />
+            同意将搜索词和起终点坐标发送至高德地图
+            {metro ? "，并提供出发时间查询公交" : ""}
+          </label>
+          {!origin ? (
+            <>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (query.trim() && !busy) search(false);
                 }}
               >
-                <X />
-              </button>
-            </span>
-            {destination && (
-              <span>
-                <MapPin />
-                {destination.name}
+                <input
+                  aria-label="出发地点"
+                  autoComplete="off"
+                  value={query}
+                  maxLength={80}
+                  onChange={(e) => {
+                    cancel();
+                    setQuery(e.target.value);
+                  }}
+                  placeholder="学校、地址或广州地标"
+                />
                 <button
-                  type="button"
-                  aria-label="更换终点"
-                  onClick={() => {
-                    setDestination(null);
+                  className="access-go"
+                  disabled={!query.trim() || !consent || !!busy}
+                >
+                  <Search />
+                  搜索起点
+                </button>
+              </form>
+              {results.length > 0 && (
+                <PlaceList
+                  items={results}
+                  choose={(place) => {
+                    setOrigin(place);
                     search(true);
                   }}
-                >
-                  <X />
-                </button>
-              </span>
-            )}
-          </div>
-          {destination ? (
-            <button
-              type="button"
-              className="access-go"
-              disabled={!!busy}
-              onClick={plan}
-            >
-              规划到机场路线 <ArrowRight />
-            </button>
-          ) : results.length ? (
-            <>
-              <strong>
-                确认
-                {metro
-                  ? "下车站"
-                  : international
-                    ? "国际及地区出发下车点"
-                    : "国内出发下车点"}
-              </strong>
-              <PlaceList
-                items={results}
-                choose={(place) => {
-                  cancel();
-                  setDestination(place);
-                }}
-              />
+                />
+              )}
             </>
           ) : (
-            !busy && (
-              <button
-                type="button"
-                className="access-go"
-                onClick={() => search(true)}
-              >
-                查找下车点
-              </button>
-            )
+            <>
+              <div className="access-pair">
+                <span>
+                  <CircleDot />
+                  {origin.name}
+                  <button
+                    type="button"
+                    aria-label="更换起点"
+                    onClick={() => {
+                      cancel();
+                      setOrigin(null);
+                      setDestination(null);
+                    }}
+                  >
+                    <X />
+                  </button>
+                </span>
+                {destination && (
+                  <span>
+                    <MapPin />
+                    {destination.name}
+                    <button
+                      type="button"
+                      aria-label="更换终点"
+                      onClick={() => {
+                        setDestination(null);
+                        search(true);
+                      }}
+                    >
+                      <X />
+                    </button>
+                  </span>
+                )}
+              </div>
+              {destination ? (
+                <button
+                  type="button"
+                  className="access-go"
+                  disabled={!!busy}
+                  onClick={plan}
+                >
+                  规划到机场路线 <ArrowRight />
+                </button>
+              ) : results.length ? (
+                <>
+                  <strong>
+                    确认
+                    {metro
+                      ? "下车站"
+                      : international
+                        ? "国际及地区出发下车点"
+                        : "国内出发下车点"}
+                  </strong>
+                  <PlaceList
+                    items={results}
+                    choose={(place) => {
+                      cancel();
+                      setDestination(place);
+                    }}
+                  />
+                </>
+              ) : (
+                !busy && (
+                  <button
+                    type="button"
+                    className="access-go"
+                    onClick={() => search(true)}
+                  >
+                    查找下车点
+                  </button>
+                )
+              )}
+            </>
           )}
         </>
       )}

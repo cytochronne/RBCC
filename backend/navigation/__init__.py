@@ -1,1 +1,1 @@
-"""Stateless door-to-gate routing. No simulator data or passenger coordinates are stored."""
+"""Stateless door-to-gate routing. Passenger coordinates are not stored."""

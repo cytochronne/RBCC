@@ -97,7 +97,7 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
                 sample=stamp(t // slot * slot),
                 wait_s=wait,
                 method="table",
-                source="simulator",
+                source="wait_table",
             )
         service = f["processing_min"] * 60
         if spec.get("includes_bag"):

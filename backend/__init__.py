@@ -11,7 +11,7 @@ def load_local_settings(path: Path):
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_MODEL",
         "AMAP_WEB_SERVICE_KEY",
-        "GATEMATE_TERMINAL_DIR",
+        "RBCC_STAFF_KEY",
         "RBCC_OFFLINE",
         "RBCC_AGENT_ENABLED",
     }

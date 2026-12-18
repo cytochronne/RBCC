@@ -21,12 +21,11 @@ Thumbs.db
 Desktop.ini
 *.log
 
-# Temporary database files and snapshots downloaded from the simulator
+# Temporary database files
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
-AeroSim-*.json
 
-# Local demo sessions and browser checks
+# Local sessions and browser checks
 /.rbcc/
 *.sqlite.keys/

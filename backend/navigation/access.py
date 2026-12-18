@@ -1,17 +1,18 @@
-"""Passenger-initiated Guangzhou searches and departure-now routes, without persistence."""
+"""Passenger-initiated Guangzhou searches and scheduled routes, without persistence."""
 
 import re
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from math import asin, cos, radians, sin, sqrt
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field, field_validator
+from pydantic import AwareDatetime, Field, field_validator
 
 from .. import accounts
 from . import amap
 from .models import Data, Drive, Geo, OutdoorLeg
-from .planner import separation_m
+
 
 PLACES = "https://restapi.amap.com/v5/place/text"
 ENDPOINTS = {
@@ -57,6 +58,16 @@ class Results(Data):
 class Directions(Drive):
     mode: Mode
     destination: Geo
+    departure_at: AwareDatetime | None = None
+
+    @field_validator("departure_at", mode="before")
+    @classmethod
+    def local_departure(cls, value):
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if isinstance(value, datetime) and not 2 <= value.year <= 9998:
+            raise ValueError("Departure outside supported range.")
+        return value
 
 
 class Step(Data):
@@ -193,7 +204,14 @@ def _transit_steps(path):
     return steps
 
 
-def _route(query, path, now):
+def separation_m(a, b):
+    # Guard against routes snapped to a nearby road or the wrong terminal.
+    dlat, dlng = radians(b.lat - a.lat), radians(b.lng - a.lng)
+    h = sin(dlat / 2) ** 2 + cos(radians(a.lat)) * cos(radians(b.lat)) * sin(dlng / 2) ** 2
+    return 12742000 * asin(min(1, sqrt(h)))
+
+
+def _route(query, path, departure):
     if query.mode == "transit":
         steps = _transit_steps(path)
     else:
@@ -217,13 +235,13 @@ def _route(query, path, now):
     ):
         raise ValueError("Route outside requested endpoints.")
     return AccessRoute(
-        mode=query.mode, distance_m=distance, duration_s=duration, departure_at=now,
-        arrival_at=now + timedelta(seconds=duration), steps=steps, polyline=points,
+        mode=query.mode, distance_m=distance, duration_s=duration, departure_at=departure,
+        arrival_at=departure + timedelta(seconds=duration), steps=steps, polyline=points,
     )
 
 
 def _directions(query):
-    now = datetime.now(CHINA).replace(microsecond=0)
+    departure = (query.departure_at or datetime.now(CHINA)).astimezone(CHINA).replace(microsecond=0)
     params = {"origin": amap.coordinate(query.origin), "destination": amap.coordinate(query.destination)}
     if params["origin"] == params["destination"]:
         raise HTTPException(422, "Choose two different points.")
@@ -231,7 +249,7 @@ def _directions(query):
         params["show_fields"] = "cost,polyline"
     elif query.mode == "transit":
         params.update(city="广州市", cityd="广州市", extensions="all",
-                      date=now.strftime("%Y-%m-%d"), time=now.strftime("%H:%M"))
+                      date=departure.strftime("%Y-%m-%d"), time=departure.strftime("%H:%M"))
     data = amap.fetch(ENDPOINTS[query.mode], params)
     route = data.get("route")
     key = "transits" if query.mode == "transit" else "paths"
@@ -242,7 +260,7 @@ def _directions(query):
         raise HTTPException(422, "No route found. Try different points or another travel mode.")
     for path in paths:
         try:
-            return _route(query, path, now)
+            return _route(query, path, departure)
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             continue
     raise HTTPException(502, "No complete route available. Try another travel mode.")

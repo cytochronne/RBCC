@@ -1,48 +1,32 @@
-"""Check the opt-in launch guard without network traffic or stored credentials."""
+"""GateMate has a single Baiyun web application at both supported URLs."""
 
 import unittest
 from unittest.mock import patch
 
-import httpx
+from fastapi.testclient import TestClient
 
-from backend import __main__ as launcher, deepseek
+from backend import __main__ as launcher, main
 
 
-class DeepSeekStartup(unittest.TestCase):
-    def setUp(self):
-        self.enterContext(patch("sys.argv", ["backend", "--require-deepseek", "--no-browser"]))
-        self.ready = self.enterContext(patch.object(launcher, "ready", return_value=False))
-        self.server = self.enterContext(patch.object(launcher, "run_server"))
-        self.config = self.enterContext(patch.object(deepseek, "config"))
-        self.config.return_value = (deepseek.ENDPOINT, "deepseek-flash", "test-only")
-        self.post = self.enterContext(patch.object(httpx, "post"))
+class WebStartup(unittest.TestCase):
+    def test_single_web_app(self):
+        with TestClient(main.app) as client:
+            home = client.get("/")
+            self.assertIn("广州白云 T2", home.text)
+            self.assertEqual(home.text, client.get("/t2").text)
+            self.assertNotIn("base-map", home.text)
+            self.assertIn("/api/v2/t2/plan", client.get("/openapi.json").json()["paths"])
+            for path in ["/demo", "/lab", "/api/map", "/base-map.js", "/api/journeys"]:
+                self.assertEqual(client.get(path).status_code, 404, path)
+            self.assertEqual(client.post("/api/journeys", json={}).status_code, 404)
 
-    def test_requires_real_provider_and_free_port(self):
-        for config in (None, ("https://example.invalid", "other", "other-key")):
-            self.config.return_value = config
-            with self.assertRaises(SystemExit):
-                launcher.main()
-        self.ready.return_value = True
-        with self.assertRaises(SystemExit):
-            launcher.main()
-        self.post.assert_not_called()
-        self.server.assert_not_called()
-
-    def test_no_offline_fallback_on_failure(self):
-        for status in (401, 402, 503, 200):
-            self.post.return_value = httpx.Response(
-                status, request=httpx.Request("POST", deepseek.ENDPOINT), json={}
-            )
-            with self.assertRaises(SystemExit):
-                launcher.main()
-        self.server.assert_not_called()
-
-    def test_launch_after_response(self):
-        self.post.return_value = httpx.Response(
-            200,
-            request=httpx.Request("POST", deepseek.ENDPOINT),
-            json={"choices": [{"message": {"content": "Hello!"}}]},
-        )
-        launcher.main()
-        self.assertEqual(self.post.call_args.args[0], deepseek.ENDPOINT)
-        self.server.assert_called_once_with(8766)
+    def test_launcher_checks_the_running_server(self):
+        from io import BytesIO
+        for endpoints, expected in [
+            (b'{"paths":{"/api/journeys":{}}}', False),
+            (b'{"paths":{"/api/v2/t2/plan":{},"/api/journeys":{}}}', False),
+            (b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{}}}', True),
+            (b'not an API', False),
+        ]:
+            with patch.object(launcher, "urlopen", return_value=BytesIO(endpoints)):
+                self.assertEqual(launcher.ready("http://127.0.0.1:8770/"), expected)

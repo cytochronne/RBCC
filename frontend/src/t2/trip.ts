@@ -1,6 +1,4 @@
 import type { Floor, P, Prefs } from "../indoor/plan";
-import { dist, mix } from "../indoor/terminal";
-
 export type Shop = {
   id: string;
   name: string;
@@ -10,6 +8,7 @@ export type Shop = {
 };
 export type Catalog = {
   amap_ready: boolean;
+  assistant_ready: boolean;
   shops: Shop[];
   directory: string;
   zone_xz: P;
@@ -76,16 +75,15 @@ export const time = (ms: number, base = ms) =>
   local(ms).slice(11);
 export const mins = (s: number) => Math.ceil(s / 60) + " 分钟";
 export function initial(): Settings {
-  const today = local(Date.now()).slice(0, 10);
   return {
-    gate: "A152",
+    gate: "",
     origin: "3F",
     online: false,
-    bag: true,
+    bag: false,
     step_free: false,
     buffer_min: 10,
-    start_at: today + "T10:00",
-    cutoff_at: today + "T11:30",
+    start_at: local(Date.now()),
+    cutoff_at: "",
     transfer: 5,
   };
 }
@@ -99,42 +97,36 @@ export function timed(stages: Stage[]): Timed[] {
   });
 }
 export const point = ([x, z]: P) => [x, 0, z];
-export function traveler(s: Timed, t: number) {
-  const path = s.path_xz;
-  if (t >= s.start + s.walk_s || !s.walk_s) return point(path.at(-1)!);
-  let remain = (s.distance_m * 0.4 * Math.max(0, t - s.start)) / s.walk_s;
-  for (let i = 1; i < path.length; i++) {
-    const length = dist(path[i - 1], path[i]);
-    if (length > 0 && remain < length)
-      return point(mix(path[i - 1], path[i], remain / length));
-    remain -= length;
-  }
-  return point(path.at(-1)!);
+export function tripInput(
+  settings: Settings,
+  start: number,
+  shops: Selection[],
+) {
+  const { gate, origin, online, bag, step_free, cutoff_at, buffer_min } =
+    settings;
+  return {
+    gate,
+    origin,
+    online,
+    bag,
+    step_free,
+    cutoff_at: cutoff_at + "+08:00",
+    start_at: new Date(start).toISOString(),
+    buffer_min,
+    shops,
+  };
 }
-
 export async function fetchTrip(
   settings: Settings,
   start: number,
   shops: Selection[],
   signal: AbortSignal,
 ): Promise<Result> {
-  const { gate, origin, online, bag, step_free, cutoff_at, buffer_min } =
-    settings;
   const res = await fetch("/api/v2/t2/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal,
-    body: JSON.stringify({
-      gate,
-      origin,
-      online,
-      bag,
-      step_free,
-      cutoff_at: cutoff_at + "+08:00",
-      start_at: new Date(start).toISOString(),
-      buffer_min,
-      shops,
-    }),
+    body: JSON.stringify(tripInput(settings, start, shops)),
   });
   if (!res.ok)
     throw Error(

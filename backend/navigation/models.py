@@ -1,6 +1,5 @@
 """V2 wire contracts. Geographic and terminal-local coordinates are deliberately distinct."""
 
-from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -32,40 +31,12 @@ class Drive(Data):
         return value
 
 
-class OutdoorOnly(Drive):
-    kind: Literal["driving"]
-    destination: Geo
-
-
-class Indoor(Data):
-    map_version: Id
-    entry_id: Id
-    gate_id: Id
-    step_free: bool = False
-
-
-class AtTerminal(Indoor):
-    kind: Literal["indoor"]
-
-
-class FromHome(Drive, Indoor):
-    kind: Literal["door_to_gate"]
-
-
 class OutdoorLeg(Data):
     provider: Literal["amap"] = "amap"
     crs: Literal["GCJ-02"] = "GCJ-02"
     distance_m: int
     duration_s: int
     polyline: list[Geo]
-
-
-class Handoff(Data):
-    entry_id: Id
-    node_id: Id
-    floor_id: Id
-    transfer_s: int
-    indoor_start: datetime
 
 
 class Leg(Data):
@@ -88,15 +59,6 @@ class IndoorLeg(Data):
     distance_m: float
     duration_s: int
     segments: list[Leg]
-
-
-class Route(Data):
-    calculated_at: datetime
-    outdoor: OutdoorLeg | None = None
-    handoff: Handoff | None = None
-    indoor: IndoorLeg | None = None
-    movement_end: datetime
-    includes_service_time: Literal[False] = False
 
 
 class Floor(Data):

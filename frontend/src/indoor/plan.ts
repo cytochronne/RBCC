@@ -166,7 +166,7 @@ export function layout(ref: string) {
         "lift",
         54 * side,
         23,
-        "公共区直梯，连接 B1、1F 与 3F。可容纳轮椅和行李车。",
+        "公共区直梯，连接 B1、1F 与 3F。",
         1.5,
         { group: code, label: code + " 直梯" },
       );
@@ -178,7 +178,7 @@ export function layout(ref: string) {
         "escalator",
         21 * side,
         23,
-        "上行扶梯，B1 至 1F，1F 至 3F。轮椅请选择直梯。",
+        "上行扶梯，B1 至 1F，1F 至 3F。",
         0.8,
         { group: es, label: es + " 扶梯" },
       );
@@ -372,7 +372,7 @@ export function layout(ref: string) {
             "，连接 3F 与 " +
             f +
             "。" +
-            (es ? "轮椅不可用。" : "设无台阶入口。"),
+            (es ? "如需无台阶通行，请使用直梯。" : "设无台阶入口。"),
           es ? 0.7 : 1.4,
           { group: code, label: code + " " + (es ? "扶梯" : "直梯") },
         );
@@ -631,7 +631,7 @@ export function layout(ref: string) {
         r + " 候机区",
         "wait",
         ...wait,
-        "在登机口前的候机座席等候广播，留意电子屏与分组通知。预留轮椅及陪护座位。",
+        "在登机口前的候机座席等候广播，留意电子屏与分组通知。",
         10,
         { ref: r },
       );
@@ -799,7 +799,7 @@ export function plan(pref: Prefs) {
     intl ? [] : aisle,
     screening.name + (pref.accessible ? " · 无障碍通道" : ""),
     undefined,
-    pref.accessible ? "请在宽通道入口示意工作人员，按指引完成轮椅与随身物品检查。" : screening.note,
+    pref.accessible ? "请在宽通道入口示意工作人员，按现场指引完成检查。" : screening.note,
   );
   const lifts = intl ? ["L5", "L6"] : ["L3", "L4"];
   if (channel) lifts.reverse();
@@ -827,7 +827,7 @@ export function plan(pref: Prefs) {
       undefined,
       "请在候机区提前联系航司，确认" +
         (bus ? "升降车" : "廊桥坡度和登机窄椅") +
-        "可用。本演示按已安排协助估算。",
+        "可用。请提前向航司确认协助安排。",
     );
   } else add(board);
   return result();
