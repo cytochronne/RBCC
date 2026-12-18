@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from fastapi import Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from deploy.providers import PINGGY, provider
+
 from . import accounts
 
 COOKIE = "__Host-yuntu_access"
@@ -70,7 +72,7 @@ class Settings:
             if (
                 mode != "1"
                 or "RBCC_LAN_INVITE" in os.environ
-                or not re.fullmatch(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com", origin)
+                or not provider(origin)
                 or not re.fullmatch(r"[a-f0-9]{32}", token)
                 or networks != (IPv4Network("127.0.0.1/32"),)
                 or os.getenv("RBCC_CAMPUS_BIND") != "127.0.0.1"
@@ -83,23 +85,17 @@ class Settings:
             # No wildcard, public interface, hostname or forwarded client address.
             address = IPv4Address(os.environ.get("RBCC_CAMPUS_BIND", ""))
             invite = os.environ.get("RBCC_LAN_INVITE", "")
-            campus_range = (
-                os.getenv("RBCC_LAN_NEARBY") == "1"
-                and address in PRIVATE[0]
-                and networks == (IPv4Network((address, 16), strict=False),)
-            )
-            direct = any(
-                address in block and all(
-                    isinstance(net, IPv4Network) and net.prefixlen >= 22 and net.subnet_of(block)
-                    for net in networks
-                )
-                for block in PRIVATE
-            )
             if (
                 origin != f"http://{address}:8771"
                 or not re.fullmatch("[a-z0-9]{8}", invite)
                 or any(os.getenv(k) for k in ("RBCC_TLS_CERT", "RBCC_TLS_KEY"))
-                or not (direct or campus_range)
+                or not any(
+                    address in block and all(
+                        isinstance(net, IPv4Network) and net.prefixlen >= 22 and net.subnet_of(block)
+                        for net in networks
+                    )
+                    for block in PRIVATE
+                )
             ):
                 raise ValueError("Invalid private LAN address or invitation.")
             return cls(origin, networks, code.encode(), "/" + invite)
@@ -131,11 +127,23 @@ class Settings:
             # over HTTPS. Use the edge address for quotas, never for admission.
             if request.headers.getlist("x-forwarded-proto") != ["https"]:
                 return False
-            addresses = request.headers.getlist("cf-connecting-ip")
-            if len(addresses) != 1:
-                return False
+            if PINGGY.fullmatch(self.origin):
+                # The final entry is the peer appended by the reverse proxy.
+                # Never charge by the visitor-supplied leftmost address.
+                chain = request.headers.getlist("x-forwarded-for")
+                if not chain:
+                    return False
+                value = chain[-1].rsplit(",", 1)[-1].strip()
+                match = re.fullmatch(r"(?:\[([0-9a-fA-F:]+)\]|([0-9.]+))(?::[0-9]{1,5})?", value)
+                if match:
+                    value = match[1] or match[2]
+            else:
+                addresses = request.headers.getlist("cf-connecting-ip")
+                if len(addresses) != 1:
+                    return False
+                value = addresses[0]
             try:
-                request.state.relay_peer = str(ip_address(addresses[0]))
+                request.state.relay_peer = str(ip_address(value))
             except ValueError:
                 return False
         return True

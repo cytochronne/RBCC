@@ -177,3 +177,63 @@ class RelayTest(unittest.TestCase):
         ):
             self.fail("URL alone must not show the QR code")
         child.kill.assert_called_once()
+
+    def test_pinggy_https_invitation_preserves_guest_and_checks_origin(self):
+        self.origin = "https://fixture-only.a.pinggy.link"
+        self.values["RBCC_CAMPUS_ORIGIN"] = self.origin
+        self.headers = {"x-forwarded-for": "203.0.113.7:8537", "x-forwarded-proto": "https", "origin": self.origin}
+        path = "/" + self.token
+        self.assertEqual(self.client("192.0.2.7").get(path).status_code, 403)
+        web = self.client()
+        self.assertEqual(web.get(path, headers={"x-forwarded-proto": "http"}).status_code, 403)
+        self.assertEqual(web.get(path, headers={"x-forwarded-for": "unknown"}).status_code, 403)
+        self.assertEqual(web.get(path, headers={"host": "other.a.pinggy.link"}).status_code, 403)
+        self.assertEqual(web.get("/api/v2/t2/catalog").status_code, 401)
+        web.get(path).raise_for_status()
+        guest = web.post("/api/auth/guest", json={})
+        self.assertTrue(guest.json()["guest"])
+        self.assertIn("Secure", guest.headers["set-cookie"])
+        web.headers["x-forwarded-for"] = "10.0.0.5, [2001:db8::1]:3847"
+        self.assertEqual(web.get("/api/account").json(), guest.json())
+        target = self.folder / "pinggy.html"
+        with patch.object(invite, "_qr_svg", return_value="<svg></svg>"):
+            invite.write_invite(target, self.origin + path, lan=True, relay=True)
+        self.assertIn("Pinggy", target.read_text())
+        self.assertNotIn("Cloudflare", target.read_text())
+        for bad in (self.origin + ".example", self.origin + ":443", "https://example.com@x.pinggy.link"):
+            with self.assertRaises(ValueError):
+                invite.write_invite(target, bad + path, lan=True, relay=True)
+
+    def test_pinggy_child_gets_only_loopback_port_and_success_skips_cloudflare(self):
+        origin = "https://fixture-test.a.pinggy-free.link"
+        process = Mock()
+        process.poll.return_value = None
+        process.stdout = io.BytesIO(f"YUNTU_PINGGY {origin}\n".encode())
+        os.environ["OPENAI_API_KEY"] = "never-pass-this"
+        with (
+            patch.object(relay, "connector") as backup,
+            patch.object(relay, "_ensure_pinggy"),
+            patch.object(subprocess, "Popen", return_value=process) as launch,
+            relay.public_link(self.folder, 19461) as (url, child),
+        ):
+            self.assertEqual(url, origin)
+            self.assertIs(child, process)
+            self.assertEqual(launch.call_args.args[0][-1], "19461")
+            self.assertNotIn("never-pass-this", str(launch.call_args))
+            backup.assert_not_called()
+        process.terminate.assert_called_once()
+
+    def test_second_provider_only_on_first_tunnel_failure(self):
+        process = Mock()
+        process.poll.return_value = None
+        process.stdout = io.BytesIO(f"INF | {self.origin} |\nINF Registered tunnel connection\n".encode())
+        with (
+            patch.object(relay, "_ensure_pinggy", side_effect=relay.Unavailable("test failure")),
+            patch.object(relay, "connector", return_value="cloudflared") as fallback,
+            patch.object(subprocess, "Popen", return_value=process),
+            relay.public_link(self.folder, 19461) as (url, child),
+        ):
+            fallback.assert_called_once()
+            self.assertIs(child, process)
+            self.assertEqual(url, self.origin)
+        process.terminate.assert_called_once()

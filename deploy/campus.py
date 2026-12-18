@@ -72,8 +72,7 @@ def load_settings():
     return dotenv_values(CONFIG, encoding="utf-8-sig", interpolate=False)
 
 
-def apply_settings(values: dict, *, mac_lan_invite: str | None = None,
-                   relay_invite: str | None = None, nearby: bool = False):
+def apply_settings(values: dict, *, mac_lan_invite: str | None = None, relay_invite: str | None = None):
     if values.keys() - ALLOWED or any(
         not isinstance(v, str) or any(c in v for c in "\x00\r\n") for v in values.values()
     ):
@@ -84,8 +83,6 @@ def apply_settings(values: dict, *, mac_lan_invite: str | None = None,
         if not values[key].isascii() or not values[key].isdecimal():
             raise ConfigurationError("校园试用额度必须是非负整数。")
     # Neither temporary guest mode can be activated by a dotenv file.
-    if nearby and mac_lan_invite is None:
-        raise ConfigurationError("校内直连仅适用于访客分享。")
     if relay_invite is not None:
         if (mac_lan_invite is not None or {"RBCC_TLS_CERT", "RBCC_TLS_KEY"} & values.keys()
                 or not re.fullmatch(r"[a-f0-9]{32}", relay_invite)):
@@ -98,8 +95,6 @@ def apply_settings(values: dict, *, mac_lan_invite: str | None = None,
             raise ConfigurationError("本机分享临时链接无效或混用了 HTTPS 配置。")
         values = {**values, "RBCC_LAN": "1", "RBCC_LAN_INVITE": mac_lan_invite,
                   "RBCC_TICKET_DAILY_LIMIT": "0"}
-        if nearby:
-            values["RBCC_LAN_NEARBY"] = "1"
     # A developer shell may contain custom endpoints, an employee key or
     # provider credentials. Never combine those with the campus credentials.
     for name in list(os.environ):
@@ -179,12 +174,12 @@ def check_bind(address: str, port: int = 0):
     return bind
 
 
-def preflight(values=None, *, mac_lan_invite: str | None = None, nearby: bool = False):
+def preflight(values=None, *, mac_lan_invite: str | None = None):
     if values is None:
         if mac_lan_invite is not None:
             raise ConfigurationError(".env.campus 仅支持 HTTPS。")
         values = load_settings()
-    origin = apply_settings(values, mac_lan_invite=mac_lan_invite, nearby=nearby)
+    origin = apply_settings(values, mac_lan_invite=mac_lan_invite)
     bind = check_bind(os.getenv("RBCC_CAMPUS_BIND", ""), LAN_PORT if mac_lan_invite is not None else 0)
     if mac_lan_invite is not None:
         os.environ["RBCC_DB"] = filepath("RBCC_DB", ".rbcc/lan.sqlite")

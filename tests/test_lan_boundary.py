@@ -83,22 +83,6 @@ class LanBoundary(unittest.TestCase):
         self.assertEqual(self.web.get(self.catalog).status_code, 401)
         self.join()
 
-    def test_nearby_accepts_only_own_private_campus_prefix_and_still_requires_invite(self):
-        os.environ["RBCC_CAMPUS_NETWORKS"] = "10.4.0.0/16"
-        with self.assertRaises(ValueError):
-            main.create_app()
-        os.environ["RBCC_LAN_NEARBY"] = "1"
-        self.app = main.create_app()
-        self.web = self.client("10.4.168.56")
-        self.assertEqual(self.web.get(self.catalog).status_code, 401)
-        self.join()
-        self.assertEqual(self.web.get(self.catalog).status_code, 200)
-        self.assertEqual(self.client("10.5.168.56").get(self.entry).status_code, 403)
-        for invalid in ("10.0.0.0/8", "10.5.0.0/16", "10.4.0.0/16,10.5.0.0/16", "0.0.0.0/0"):
-            os.environ["RBCC_CAMPUS_NETWORKS"] = invalid
-            with self.assertRaises(ValueError):
-                main.create_app()
-
     def test_direct_network_origin_and_replay(self):
         outside = self.client("10.4.164.1")
         self.assertEqual(outside.get(self.entry, headers={"X-Forwarded-For": "10.4.161.4"}).status_code, 403)

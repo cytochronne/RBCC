@@ -10,12 +10,15 @@ from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from string import Template
 
+from .providers import provider
+
 _PRIVATE = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
 def _check_url(url: str, lan: bool, relay: bool = False) -> None:
     if relay:
-        if not lan or not re.fullmatch(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com/[0-9a-f]{32}", url):
+        origin, _, token = url.rpartition("/")
+        if not lan or not provider(origin) or not re.fullmatch(r"[0-9a-f]{32}", token):
             raise ValueError("请使用本次生成的跨网分享网址。")
         return
     if lan:
@@ -71,7 +74,7 @@ def _page(url: str, lan: bool, relay: bool = False) -> str:
             first_title="分享期间",
             first_text="保持 Mac 唤醒、终端打开。按 Ctrl+C 结束分享。",
             second_title="仅供演示",
-            second_text="通过 Cloudflare 转发。请使用虚构资料。",
+            second_text=f"通过 {provider(url.rsplit('/', 1)[0])} 转发。请使用虚构资料。",
             qr=_qr_svg(url),
             url=html.escape(url, quote=True),
         )
@@ -85,8 +88,7 @@ def _page(url: str, lan: bool, relay: bool = False) -> str:
         first_title="分享期间" if lan else "iPhone",
         first_text="保持 Mac 唤醒、终端打开。在终端按 Ctrl+C 结束分享。" if lan else "Safari 分享 → 添加到主屏幕",
         second_title="连不上？" if lan else "安卓",
-        second_text="若校园网隔离设备，同一 Wi-Fi 也可能无法访问。可让 Mac 连手机热点，再双击 Yuntu.command。"
-        if lan else "Chrome 菜单 → 安装云途",
+        second_text="若校园网隔离设备，即使连上同一 Wi-Fi 也可能无法访问。" if lan else "Chrome 菜单 → 安装云途",
         qr=_qr_svg(url),
         url=html.escape(url, quote=True),
     )

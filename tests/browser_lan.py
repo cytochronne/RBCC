@@ -21,9 +21,11 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-RELAY = os.getenv("RBCC_TEST_RELAY") == "1"
+RELAY = os.getenv("RBCC_TEST_RELAY") in ("1", "pinggy")
 HOST = "127.0.0.1" if RELAY else "10.4.161.18"
-ORIGIN = "https://yuntu-test-only.trycloudflare.com" if RELAY else f"http://{HOST}:8771"
+PINGGY = RELAY and os.getenv("RBCC_TEST_RELAY") == "pinggy"
+PUBLIC = "https://fixture.a.pinggy.link" if PINGGY else "https://yuntu-test-only.trycloudflare.com"
+ORIGIN = PUBLIC if RELAY else f"http://{HOST}:8771"
 INVITE = secrets.token_hex(16) if RELAY else "dk6c92fk"
 ENTRY = f"{ORIGIN}/{INVITE}"
 MODEL = "https://model.invalid/v1/chat/completions"
@@ -54,7 +56,8 @@ def check(page, client, code, key):
         target = request.url
         if RELAY:
             target = target.replace("https://", "http://", 1)
-            headers.update({"cf-connecting-ip": "203.0.113.9", "x-forwarded-proto": "https"})
+            headers["x-forwarded-proto"] = "https"
+            headers["x-forwarded-for" if PINGGY else "cf-connecting-ip"] = "203.0.113.9"
         reply = client.request(request.method, target, headers=headers, content=body)
         for secret in (code, key):
             if (secret in request.url or secret in str(headers) or secret.encode() in body
@@ -138,7 +141,7 @@ def check(page, client, code, key):
 
         button("设置出行偏好").click()
         profile = page.get_by_role("dialog", name="出行偏好", exact=True)
-        expect(profile).to_contain_text("Cloudflare" if RELAY else "未加密连接")
+        expect(profile).to_contain_text("第三方转发" if RELAY else "未加密连接")
         profile.get_by_role("spinbutton", name="年龄（岁）").fill("73")
         button("需要轮椅").click()
         capture("preferences")

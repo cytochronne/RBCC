@@ -18,15 +18,13 @@ python3 -m venv .venv
 
 ## Mac 跨网扫码演示
 
-学校 Wi-Fi 下手机打不开 Mac 时，更新到本分支，双击 **Yuntu-Share.command**。或在项目目录运行以下命令。
+更新到本分支，双击 **Yuntu-Share.command**，等 Mac 弹出二维码后用手机相机扫码。手机可用流量或 Wi-Fi，无需固定 IP、注册或安装证书。也可从项目目录运行。
 
 ```bash
 ./Yuntu-Share.command
 ```
 
-Mac 弹出「临时公网分享」时，手机用流量或 Wi-Fi 扫码。如果连接 Cloudflare 失败，启动器会提示失败阶段，切换为「局域网演示」。此时手机需与 Mac 连同一个允许设备互访的 Wi-Fi。演示结束按 **Control + C**。公网链接能使用 Mac 上的 AI 额度，请只发给参与演示的人。使用虚构信息。详见[跨网分享](doc/campus.md)。
-
-**赶着录屏时**，直接运行 `./Yuntu.command --nearby`，不用等待 Cloudflare。该模式支持同一 10.x 校园网内分在不同小网段的设备。如果学校隔离设备，可以让 Mac 连接手机个人热点，再双击 `Yuntu.command`，用手机扫描新的二维码。
+这个入口只用内网穿透。首次自动准备 Pinggy 工具。若连接失败，会再尝试 Cloudflare。两者都失败时显示原因并停止。完整链接持有人能使用 Mac 上的 AI 额度，请只发给参与演示的人并使用虚构资料。按 **Control + C** 结束。详见[跨网分享](doc/campus.md)。
 
 ## Mac 校园网扫码试用
 

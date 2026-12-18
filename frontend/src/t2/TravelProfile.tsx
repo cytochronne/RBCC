@@ -193,7 +193,7 @@ export function TravelProfile({
                   <Info />
                   <span>
                     {window.location.protocol === "https:"
-                      ? "跨网演示经 Cloudflare 转发，请勿填写真实年龄或健康信息。"
+                      ? "跨网演示由第三方转发，请勿填写真实年龄或健康信息。"
                       : "校内演示使用未加密连接，请勿填写真实年龄或健康信息。"}
                   </span>
                 </>

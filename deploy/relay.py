@@ -1,4 +1,4 @@
-"""An explicitly requested Quick Tunnel for one temporary Mac demo.
+"""HTTPS tunnels for an explicitly requested temporary Mac demo.
 
 The child process gets a loopback origin and no provider credentials. It forwards
 web traffic, including the invite URL, for the duration of this demo.
@@ -11,17 +11,20 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from importlib import metadata
 from pathlib import Path
 
 import uvicorn
 
 from . import campus
 from .campus import ConfigurationError
+from .providers import PINGGY
 
 LOOPBACK = "127.0.0.1"
 VERSION = "2026.12.2"
@@ -37,28 +40,28 @@ class Unavailable(ConfigurationError):
     """The connector failed before any public invitation was shown."""
 
 
-def _reason(line):
+def _reason(line, service="Cloudflare"):
     # Do not echo raw child output (URLs, credentials, local paths, IPs).
     text = line.lower()
     status = re.search(r"(?:status(?: code)?[ :]+|http/\S+ )([45]\d{2})\b", text)
     if status:
         code = status[1]
         if code == "429":
-            return "Cloudflare 暂时限制了申请次数（HTTP 429）。"
-        return f"Cloudflare 未能提供临时网址（HTTP {code}）。"
+            return f"{service} 暂时限制了申请次数（HTTP 429）。"
+        return f"{service} 未能提供临时网址（HTTP {code}）。"
     if "flag provided but not defined" in text or "incorrect usage" in text:
         return "当前 cloudflared 版本不支持启动参数。"
     if "x509:" in text or "certificate verify failed" in text:
-        return "Mac 无法验证 Cloudflare 的服务证书。"
+        return f"Mac 无法验证 {service} 的服务证书。"
     if "failed to fetch features" in text or "icmp proxy" in text:
         return None  # Non-fatal startup notices.
     if any(t in text for t in ("no such host", "srv record", "failed to resolve", "lookup ", "dns resolution")):
-        return "当前网络无法解析 Cloudflare 的地址。"
+        return f"当前网络无法解析 {service} 的地址。"
     if any(t in text for t in ("connection refused", "connection reset", "network is unreachable",
                                 "no route to host", "connection denied")):
-        return "与 Cloudflare 的网络连接被拒绝或中断。"
+        return f"与 {service} 的网络连接被拒绝或中断。"
     if "timeout" in text or "timed out" in text or "deadline exceeded" in text:
-        return "连接 Cloudflare 超时。"
+        return f"连接 {service} 超时。"
     return None
 
 
@@ -111,24 +114,48 @@ def connector(folder: Path) -> Path:
     return target
 
 
+def _ensure_pinggy(tmp):
+    try:
+        if metadata.version("pinggy") == "0.4.0":
+            return
+    except metadata.PackageNotFoundError:
+        pass
+    print("首次启动，正在准备 Pinggy 跨网工具…", flush=True)
+    try:
+        subprocess.run([
+            sys.executable, "-I", "-m", "pip", "install", "--disable-pip-version-check",
+            "--no-deps", "--only-binary=:all:", "--require-hashes", "--timeout", "10",
+            "--retries", "1", "-r", str(Path(__file__).with_name("requirements-share.txt")),
+        ], check=True, cwd=tmp, env=_environment(tmp), timeout=50, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        raise Unavailable("Pinggy 工具安装失败。") from None
+
+
 @contextmanager
 def tunnel(binary, port, timeout=28):
-    """Wait for registration, not just the early URL announcement. Always reap the child."""
+    """A missing binary selects the Pinggy SDK in its own key-free child process."""
+    pinggy = binary is None
+    service = "Pinggy" if pinggy else "Cloudflare"
     with tempfile.TemporaryDirectory() as tmp:
         pidfile = Path(tmp) / "connected.pid"
-        config = Path(tmp) / "config.yml"
-        config.write_text("{}\n")
-        args = [
-            str(binary), "tunnel", "--config", str(config), "--no-autoupdate",
-            "--protocol", "auto", "--retries", "1", "--pidfile", str(pidfile),
-            "--no-chunked-encoding", "--grace-period", "2s",
-            "--metrics", LOOPBACK + ":0", "--url", f"http://{LOOPBACK}:{port}",
-        ]
+        if pinggy:
+            _ensure_pinggy(tmp)
+            args = [sys.executable, "-I", "-B", str(Path(__file__).with_name("pinggy_client.py")), str(port)]
+        else:
+            config = Path(tmp) / "config.yml"
+            config.write_text("{}\n")
+            args = [
+                str(binary), "tunnel", "--config", str(config), "--no-autoupdate",
+                "--protocol", "auto", "--retries", "1", "--pidfile", str(pidfile),
+                "--no-chunked-encoding", "--grace-period", "2s",
+                "--metrics", LOOPBACK + ":0", "--url", f"http://{LOOPBACK}:{port}",
+            ]
         try:
             child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=_environment(tmp), cwd=tmp)
         except OSError:
-            raise Unavailable("Mac 未能运行 cloudflared。") from None
+            raise Unavailable(f"Mac 未能运行 {service}。") from None
         registered = threading.Event()
         origin = reason = None
 
@@ -137,7 +164,18 @@ def tunnel(binary, port, timeout=28):
             # Do not log URLs or pass through diagnostics that may contain private data.
             for raw in child.stdout:
                 line = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
-                reason = _reason(line) or reason
+                reason = _reason(line, service) or reason
+                if pinggy:
+                    if line.startswith("YUNTU_PINGGY "):
+                        address = line.removeprefix("YUNTU_PINGGY ").strip()
+                        if PINGGY.fullmatch(address):
+                            origin = address
+                            registered.set()
+                        else:
+                            reason = "Pinggy 返回的网址未通过校验。"
+                    elif "YUNTU_NO_HTTPS" in line:
+                        reason = "Pinggy 未提供 HTTPS 网址。"
+                    continue
                 if origin is None and (match := URL.search(line)):
                     origin = match[0]
                 if "Registered tunnel connection" in line:
@@ -176,14 +214,29 @@ def tunnel(binary, port, timeout=28):
             child.stdout.close()
 
 
+@contextmanager
+def public_link(folder, port):
+    # Only establishment failures may try the other tunnel. Never fall back to
+    # binding a LAN interface, or treat an app exception as a provider error.
+    with ExitStack() as stack:
+        print("正在连接 Pinggy…", flush=True)
+        try:
+            connection = stack.enter_context(tunnel(None, port, timeout=20))
+        except Unavailable as first:
+            print(f"Pinggy 未连接。{first} 正在尝试 Cloudflare…", flush=True)
+            try:
+                connection = stack.enter_context(tunnel(connector(folder), port))
+            except Unavailable as second:
+                raise ConfigurationError(f"Cloudflare 未连接。{second} 两条隧道均未建立。") from None
+        yield connection
+
+
 def run(folder, settings, ready):
-    binary = connector(folder)
-    print("正在连接 Cloudflare，请稍候…", flush=True)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         # Keep this exact socket reserved until the connector exits.
         sock.bind((LOOPBACK, 0))
         port = sock.getsockname()[1]
-        with tunnel(binary, port) as (origin, child):
+        with public_link(folder, port) as (origin, child):
             invite = secrets.token_hex(16)
             campus.apply_settings({
                 **settings,
