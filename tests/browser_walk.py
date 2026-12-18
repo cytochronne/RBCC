@@ -67,7 +67,7 @@ def start_guidance(page):
     assert response.ok, response.status
     body = response.request.post_data_json
     assert (body["floor"], body["stage"], body["gate"]) == (3, 0, "B253")
-    assert (body["x"], body["y"]) == (-49, 146), "Tour did not restore the spawn point"
+    assert (body["x"], body["y"]) == (-49, 161.9), "Tour did not restore the spawn point"
     result = response.json()
     assert result["version"] == "T2Walk-358ee06"
     assert result["schedule"]["solver"] == "PAJP" and result["distance_m"] > 0
@@ -148,6 +148,7 @@ def check(page, url):
         key("e")
 
     expect(loc).to_contain_text("3F · 出发大厅")
+    expect(page.locator("#stage-title")).to_contain_text("44 号门")
     expect(page.locator("#step")).to_contain_text("GM 201")
     expect(page.locator("#radar")).to_be_visible()
     capture("spawn")
@@ -156,11 +157,11 @@ def check(page, url):
     key("h")
     expect(hud).to_be_visible()
     night = page.locator("#night")
-    expect(night).to_have_text("雨夜")
-    night.click()
     expect(night).to_have_text("日间")
     night.click()
     expect(night).to_have_text("雨夜")
+    night.click()
+    expect(night).to_have_text("日间")
     check_tour(page)
 
     start_guidance(page)
@@ -208,8 +209,31 @@ def check(page, url):
     expect(panel).to_contain_text("拿铁")
     expect(panel).to_contain_text("橙色行李箱")
     panel.locator(".close").click()
+    # Exercise the actual animated transitions, including a manual skip.
+    go(3, "餐饮层电梯")
+    interact("乘梯")
+    act("体验模拟扶梯")
+    skip = page.locator("#ride-skip")
+    expect(skip).to_be_visible()
+    expect(skip).to_be_hidden(timeout=30000)
+    expect(loc).to_contain_text("4F")
+    expect(page.locator("#receipt")).to_contain_text("模拟扶梯")
+    go(4, "下行至出发厅")
+    interact("乘梯")
+    act("乘梯至 3F")
+    expect(skip).to_be_visible()
+    key("Escape")
+    expect(loc).to_contain_text("3F")
+    go(2, "自动步道")
+    interact("乘坐")
+    act("踏上自动步道")
+    expect(skip).to_be_visible()
+    expect(skip).to_be_hidden(timeout=60000)
+    expect(page.locator("#receipt")).to_contain_text("74 米")
     go(3, "45 号门")
     expect(page.locator("#focus")).to_contain_text("入口")
+    night.click()
+    expect(night).to_have_text("雨夜")
     capture("rain")
     assert not errors, errors
 

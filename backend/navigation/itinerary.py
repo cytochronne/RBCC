@@ -30,6 +30,10 @@ class ShopStop(Data):
     node: Id
     duration_min: int = Field(ge=1, le=180)
     required: bool = False
+    # A shop on the public side belongs between two controls. A dedicated
+    # service pose must not become a shortcut through an unselected visit.
+    before_checkpoint: Id | None = None
+    visit_only: bool = False
     opens: str = Field(default="00:00", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     closes: str = Field(default="24:00", pattern=r"^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$")
     open: bool = True
@@ -232,11 +236,20 @@ def solve_itinerary(
         # Keep windows on activities, not on facilities. Two stores may share
         # the same corridor waypoint but have independent operating hours.
         windows[key] = _windows(stop, start_s, deadline)
-        activities.append(_activity(
-            key, "shopping", stop.node, previous, minutes=stop.duration_min,
-            required=stop.required,
-        ))
+        index = len(gate.checkpoints)
+        if stop.before_checkpoint is not None:
+            if stop.before_checkpoint not in gate.checkpoints:
+                raise HTTPException(422, "Unknown checkpoint for shop.")
+            index = gate.checkpoints.index(stop.before_checkpoint)
+        activity = _activity(
+            key, "shopping", stop.node, f"checkpoint_{index - 1}" if index else None,
+            minutes=stop.duration_min, required=stop.required,
+        )
+        if index < len(gate.checkpoints):
+            activity["before"] = [f"checkpoint_{index}"]
+        activities.append(activity)
 
+    controlled.update(stop.node for stop in stops if stop.visit_only)
     stations = {a["facility_id"]: {"type": a["type"]} for a in activities}
     facilities = {
         node: dict(name=node, opens=0, closes=horizon + 1, has_queue=False, processing_min=0)

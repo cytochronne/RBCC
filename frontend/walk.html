@@ -6,66 +6,70 @@ dialog{width:min(480px,94vw);padding:28px;color:white;max-height:91vh;overflow:a
 #cinema{display:none;position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,#020c1d4a,transparent 17%,transparent 69%,#05101fbb);color:white}#chapter{position:absolute;bottom:8%;left:5%;font-weight:550;font-size:clamp(21px,3vw,36px);letter-spacing:.07em}#chapter:before{display:block;content:'G A T E M A T E      /      C A N    T 2';color:#ffe7a4;font:600 12px/2.8 -apple-system,sans-serif;white-space:pre}#timeline{position:absolute;bottom:0;height:3px;background:var(--y)}#end{pointer-events:auto;position:absolute;right:22px;top:20px;background:#01122577}
 @media(max-width:460px){.tools button{padding:7px 8px}.tools{gap:3px}}
 
-#route-plan{display:flex;gap:12px;align-items:center;position:absolute;left:30px;bottom:85px;font-size:14px;font-weight:600;border-radius:12px;background:#0a1b30de;padding:11px 15px}
-#route-plan svg,#route-plan kbd,.plan-summary strong{color:var(--y)}
-#route-plan kbd{margin:0}
-#target:not(:empty){pointer-events:auto;cursor:pointer;white-space:nowrap;background:#091a30d9;border:1px solid #e2eaff3b;padding:5px 14px;border-radius:13px;top:max(78px,10%);max-width:96vw;text-align:center}
-#target b{vertical-align:middle}
-#plan-form label{font-size:13px;color:#c9d6e6;display:grid;gap:6px;min-width:0}
-#plan-form .plan-settings{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px;margin:14px 0 12px}
-#plan-form select,#walk-time{min-width:0;width:100%;font:inherit;font-size:14px;letter-spacing:0;background:#1e324b;border:1px solid #486079;color:white;border-radius:8px;padding:9px 7px;height:40px}
-#plan-form label.coffee{display:flex;align-items:center;gap:6px;font-size:14px}
-#walk-coffee{accent-color:var(--y);width:17px;height:17px;margin:0}
-#plan-result{margin:18px 0 14px;font-size:13px;color:var(--y)}
-.plan-summary,#plan-result li,.plan-links{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
-.plan-summary{padding-bottom:10px;color:#a7e7cf;border-bottom:1px solid #f2f8ff33}
-.plan-summary strong{font-size:16px}.plan-summary.tight{color:var(--y)}.plan-summary.late{color:#ffaca6}
-#plan-result ol{list-style:none;padding:0;margin:12px 0}
-#plan-result li{color:white;padding:6px 0 6px 19px;position:relative}
-#plan-result li:before{content:"";position:absolute;left:2px;top:12px;width:6px;height:6px;border-radius:50%;background:var(--y)}
-#plan-result li:after{content:"";position:absolute;left:4px;top:20px;height:calc(100% - 10px);border-left:1px solid #ffd97469}
-#plan-result li:last-child:after{display:none}
-#plan-result li span:last-child{font-variant-numeric:tabular-nums;color:#c5d5e8}
-#plan-form p{font-size:12px;margin:10px 0;line-height:1.6;color:#a7bbd0}
-#plan-form button:disabled{opacity:.55;cursor:wait}.plan-links{margin-top:18px;font-size:13px}.plan-links a{color:#cde2fb;text-decoration:none}
-@media(max-width:1100px){#route-plan{bottom:106px}}
-@media(pointer:coarse),(max-width:750px){
- #route-plan{left:12px;bottom:127px;font-size:12px;padding:8px 10px;gap:6px}#route-plan kbd{display:none}
- #target:not(:empty){display:block;top:92px;font-size:12px;white-space:normal;width:max-content;max-width:92vw}
- #notice{top:32%;width:max-content;max-width:94vw}#plan-form .plan-settings{grid-template-columns:1fr 1fr}
- #plan-form .plan-settings label:first-child{grid-column:1/-1}
-}
-@media(max-height:510px){#target:not(:empty){top:84px}#route-plan{bottom:104px}#notice{top:40%}}
 </style>
+<link rel="stylesheet" href="/assets/walk.css">
 <canvas id="view"></canvas>
 <div class="hud">
 <div class="brand"><div class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M11 9 2 14v2l9-2.3V19l-3 2v1.5l4-1 4 1V21l-3-2v-5.3l9 2.3v-2l-9-5V4c0-3-2-3-2 0z" transform="rotate(38 12 12)"/></svg></div><div><strong id="loc">白云机场 T2</strong><small>GATEMATE　/　CAN · TERMINAL 2</small></div></div>
-<div class="tools"><button id="tour"><b>▷</b> 漫游</button><button id="night">雨夜</button><button id="help">操作</button><button id="ticket">登机牌</button><button id="open"><kbd>M</kbd> 楼层地图</button></div>
-<button id="route-plan" aria-label="路线规划"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M8 18h9a3 3 0 0 0 0-6H7a3 3 0 0 1 0-6h9"/></svg><span id="route-name">路线规划</span><kbd>G</kbd></button>
+<div class="tools"><button id="tour"><b>▷</b> 漫游</button><button id="night">日间</button><button id="help">操作</button><button id="ticket">登机牌</button><button id="open"><kbd>M</kbd> 楼层地图</button></div>
+<section id="trip-dock" aria-label="行走控制">
+ <div class="dock-info">
+   <div><small id="step">GM 201</small><b id="stage-title">44 号门 · 出发</b></div>
+   <button id="route-plan" aria-label="路线规划" title="选择入口、登机口和途经店铺">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M8 18h9a3 3 0 0 0 0-6H7a3 3 0 0 1 0-6h9"/></svg>
+    <span id="route-name">路线规划</span>
+   </button>
+ </div>
+ <div class="dock-controls">
+  <button id="autowalk" title="沿路线自动行走，空格键启停" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M5 3 17 10 5 17Z"/></svg><span>自动行走</span></button>
+  <div id="travel-speed" role="group" aria-label="行走倍速">
+   <button data-rate="1" aria-pressed="true">1×</button><button data-rate="2">2×</button>
+   <button data-rate="4">4×</button><button data-rate="8">8×</button><button data-rate="16">16×</button>
+  </div>
+ </div>
+ <div id="trip-clock"></div>
+</section>
+<div id="receipt" role="status" hidden></div>
 <div id="target" title="点击对准路线" role="button"></div><div id="scope"></div><button id="focus"></button><div id="notice"></div>
-<div id="legend"><div id="step"></div>空间复原原型　·　模拟航班</div>
-<div id="tips"><span><kbd>W A S D</kbd> 行走</span><span>拖动环视</span><span><kbd>Shift</kbd> 快走</span><span><kbd>E</kbd> 互动</span><span><kbd>H</kbd> 隐藏界面</span></div>
+<div id="tips"><span><kbd>WASD</kbd> 行走</span><span><kbd>Space</kbd> 自动</span><span><kbd>G</kbd> 指引</span><span><kbd>E</kbd> 互动</span><span><kbd>H</kbd> 隐藏</span></div>
 <canvas width="304" height="304" id="radar"></canvas>
 <div class="pad"><i></i><button data-k="KeyW">▲</button><i></i><button data-k="KeyA">◀</button><button data-k="KeyS">▼</button><button data-k="KeyD">▶</button></div>
 </div>
 <div id="cinema"><div id="chapter"></div><div id="timeline"></div><button id="end">退出漫游　×</button></div><dialog id="panel"><button class="close">×</button><small>CAN　 /　GATEMATE　　 DEMO</small><div id="content"></div></dialog>
-<dialog id="picker"><button class="close">×</button><small>TERMINAL 2　 /　EXPLORE</small><h2>选择楼层与落点</h2><div id="mapbox"><div><canvas id="map" width="760" height="680"></canvas><p>点击平面图中的可行走区域即可前往。金色箭头标出当前位置，浅蓝点是可交互设施。</p></div><div><div class="line" id="levels"></div><div id="places" class="list"></div><div id="gates"></div><p id="mnote"></p></div></div></dialog>
+<dialog id="picker" aria-label="楼层地图"></dialog>
 <div id="loading"><div><b>GATE<span style="color:white">MATE</span></b><small id="progress">广州白云国际机场 T2　·　正在加载漫游场景</small></div></div>
 
 <template id="plan-template">
-<h2>航站楼路线</h2>
-<small id="walk-from"></small>
+<h2>出发路线</h2>
 <form id="plan-form">
-  <div class="plan-settings">
+ <div class="plan-body">
+  <div class="plan-edit">
+   <div class="plan-settings">
+    <label>从哪里出发<select id="walk-entry"></select></label>
     <label>登机口<select id="walk-gate"></select></label>
-    <label>距截止（分）<input type="number" id="walk-time" required min="0" max="1440" step="1"></label>
-    <label>估算步速<select id="walk-speed"><option value="0.8">慢行</option><option value="1.2">正常</option><option value="1.6">快走</option></select></label>
+    <label>距登机截止（分）<input type="number" id="walk-time" required min="0" max="1440" step="1"></label>
+    <label>步行速度<select id="walk-speed"><option value="0.8">慢行 · 0.8 m/s</option><option value="1.2">正常 · 1.2 m/s</option><option value="1.6">快走 · 1.6 m/s</option></select></label>
+   </div>
+   <div class="visit-row"><strong>途经店铺</strong><span id="visit-count"></span></div>
+   <div id="stop-categories"></div>
+   <div class="add-stop"><select id="walk-stop" aria-label="选择途经店铺"></select><button type="button" id="plus-stop">＋ 添加</button></div>
+   <div id="visit-list"></div>
+   <div class="plan-more">
+    <label><input type="checkbox" id="walk-coffee">顺路喝咖啡 · 5 分钟</label>
+    <label><input type="checkbox" id="use-belts">优先省时，允许自动步道</label>
+   </div>
   </div>
-  <label class="coffee"><input type="checkbox" id="walk-coffee">时间充裕时，去云间咖啡停留 5 分钟</label>
-  <div id="plan-result" role="status">正在计算路线…</div>
-  <p>按当前站位试算，预留 10 分钟。值机、核验、乘梯耗时为示例。模型未实测，仅供预演。</p>
-  <div class="list"><button type="submit" id="begin-guide" class="primary" disabled>开始指引</button><button type="button" id="end-guide">结束指引</button></div>
+  <div class="plan-preview">
+   <small id="walk-from"></small>
+   <div id="plan-result" role="status">正在计算路线…</div>
+   <p>按时间安排途经点，预留 10 分钟登机。店名、服务时间与路线均为模拟。</p>
+  </div>
+ </div>
+ <div class="plan-footer">
+  <div class="plan-links"><a href="/t2/plan">高德接驳 ↗</a><a href="/">工作台 ↗</a></div>
+  <button type="button" id="end-guide">结束指引</button>
+  <button type="submit" id="begin-guide" class="primary" disabled>开始指引</button>
+ </div>
 </form>
-<div class="plan-links"><a href="/t2/plan">高德接驳与全程规划 ↗</a><a href="/">返回工作台 ↗</a></div>
 </template>
 <script type="module" src="/assets/walk.js"></script></html>

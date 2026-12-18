@@ -17,6 +17,7 @@ from pydantic import Field
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
 from .walk_asset import COMMIT, SHA256
+from .walk_belts import BeltRouter
 
 router = APIRouter(prefix="/api/v2/walk", tags=["Baiyun T2"])
 WALK_SHA256 = "ef8db7e7d93329ad1faf5c72937867aab9fc16f973dc1afc4670cb3652c37a29"
@@ -32,13 +33,17 @@ class WalkRequest(Data):
     gate: Id = "B253"
     stage: int = Field(default=0, ge=0, le=2)
     minutes_left: int = Field(default=90, ge=0, le=1440)
+    seconds_left: int | None = Field(default=None, ge=0, le=86400)
     buffer_min: int = Field(default=10, ge=0, le=120)
     speed: float = Field(default=1.2, ge=0.5, le=2)
     coffee: bool = False
+    stops: list[Id] = Field(default_factory=list, max_length=4)
+    walkways: bool = False
 
 
 class Step(Data):
-    kind: Literal["check", "sec", "lift", "gate", "shop"]
+    kind: Literal["check", "sec", "lift", "gate", "shop", "walkway"]
+    poi_id: Id | None = None
     name: str
     floor: int
     path_xy: list[XY]
@@ -48,6 +53,7 @@ class Step(Data):
     distance_m: float
     duration_s: int
     service_s: int = 0
+    ride_m: float = 0
 
 
 class WalkPlan(Data):
@@ -95,16 +101,62 @@ class Terminal:
             "maps": data["maps"],
             "obstacles": {k: boxes + [public[k]] for k, boxes in data["obstacles"].items()},
         })
-        self.gates = {s["n"]: s for s in data["spots"] if s["t"] == "gate"}
-        self.cafes = [s for s in data["spots"] if s.get("store") == "coffee"]
+        # A public 4F restaurant is served by the dining lift. The other 4F
+        # landings are beyond security, even when the model allows free roam.
+        # WalkMesh expands each box by the same 25 cm as the viewer.
+        limits = {
+            "3": [[0, -545.25, 2000, 1000, 0], [784.25, 0, 1000, 2000, 0]],
+            "4": [[0, -531.75, 2000, 1000, 0], [750.25, 0, 1000, 2000, 0]],
+        }
+        self.landside = WalkMesh({
+            "maps": {k: data["maps"][k] for k in limits},
+            "obstacles": {k: data["obstacles"][k] + limits[k] for k in limits},
+        })
+        self.belts = BeltRouter(data["spots"])
+        self.spots = {f"p{i}": dict(s, id=f"p{i}") for i, s in enumerate(data["spots"])}
+        self.shops = json.loads(Path(__file__).with_name("walk_pois.json").read_bytes())
+        if self.shops.keys() != {k for k, s in self.spots.items() if s["t"] == "shop"}:
+            raise HTTPException(503, "商店目录与模型版本不匹配。")
+        self.gates = {s["n"]: s for s in self.spots.values() if s["t"] == "gate"}
         self.lifts = defaultdict(list)
-        endpoints = [s for s in data["spots"] if s["t"] == "lift"]
+        endpoints = [s for s in self.spots.values() if s["t"] == "lift"]
         for s in endpoints:
             if not any(t["f"] == s["to"] and t["to"] == s["f"] and
                        (t["n"], t["x"], t["y"]) == (s["n"], s["x"], s["y"])
                        for t in endpoints):
                 raise HTTPException(503, "电梯上下层落点不匹配。")
             self.lifts[s["f"]].append(s)
+
+    def selections(self, req, gate):
+        """Resolve only model-backed poses, products and dwell times."""
+        if len(set(req.stops)) != len(req.stops):
+            raise HTTPException(422, "同一家店只能加入一次。")
+        public, airside = {}, {}
+        for key in req.stops:
+            info = self.shops.get(key)
+            if not info:
+                raise HTTPException(422, "找不到所选店铺，请重新选择。")
+            if info["zone"] == "public":
+                if req.stage == 2:
+                    raise HTTPException(422, f"已过安检，无法返回公共区的{info['name']}。")
+                public[key] = key
+            elif info["zone"] == "airside":
+                airside[key] = key
+            else:
+                raise HTTPException(422, f"{info['name']}在到达区，无法加入出发行程。")
+        if req.coffee:
+            # Keep the legacy request and schedule id, with the actual pose
+            # exposed on the step. Remote gates use their departure level.
+            level = gate["f"] if gate["f"] != 1 else (3 if req.gate.startswith("A") else 2)
+            cafes = [self.spots[k] for k, info in self.shops.items()
+                     if info["zone"] == "airside" and info["category"] == "coffee"
+                     and self.spots[k]["f"] == level]
+            cafe = min(cafes, key=lambda s: dist(approach(s), approach(gate)))
+            if cafe["id"] not in airside:
+                if len(req.stops) == 4:
+                    raise HTTPException(422, "每次最多添加四个停留点，含咖啡。")
+                airside[cafe["id"]] = "coffee"
+        return public, airside
 
 
 @lru_cache(maxsize=1)
@@ -119,9 +171,11 @@ class Graph:
     Each leg has its own transfer nodes so that it cannot bypass an activity.
     """
 
-    def __init__(self, model):
+    def __init__(self, model, *, speed=1.2, walkways=False):
         self.model = model
         self.mesh = model.mesh
+        self.speed = speed
+        self.walkways = walkways
         self.nodes = {}
         self.edges = []
         self.actions = {}
@@ -143,6 +197,11 @@ class Graph:
             extra_s=delay or int(not metres),
         ))
 
+    def walk(self, src, dst, path):
+        self.edge(src, dst, path, self.actions[dst].get("delay", 0))
+        if self.walkways and self.mesh is self.model.airside:
+            self.model.belts.connect(self, src, dst, path, self.speed)
+
     def connect(self, start, end):
         # Search by lift changes, then let PAJP compare the feasible walks and
         # elevator choices. 1F has three separate components, not a single hall.
@@ -154,7 +213,7 @@ class Graph:
             for src in frontier:
                 floor, here = self.pose(src)
                 if floor == goal_floor and (path := self.mesh.path(floor, here, goal)):
-                    self.edge(src, end, path, self.actions[end].get("delay", 0))
+                    self.walk(src, end, path)
                     found = True
             if found:
                 return
@@ -173,29 +232,48 @@ class Graph:
                         dst = lift["to"]
                         key = f"lift{len(self.nodes)}"
                         self.add(key, floor, xy, kind="lift", name=name, yaw=lift["a"],
-                                 exit_xy=xy, to_floor=dst)
+                                 exit_xy=xy, to_floor=dst, poi_id=lift["id"])
                         out = self.add(key + "out", dst, xy)
                         self.edge(key, out, delay=45, kind="elevator")
                         next_level[name] = (key, out)
-                    self.edge(src, next_level[name][0], path)
+                    self.walk(src, next_level[name][0], path)
             used.update(next_level)
             frontier = [out for _, out in next_level.values()]
         raise HTTPException(422, "当前位置与目标没有连通步道。请用楼层地图选择可达落点。")
 
+    def connect_visits(self, start, end, selected, before=None):
+        """Allow PAJP to compare all valid visit orders and optional subsets."""
+        stops = []
+        for key, visit_id in selected.items():
+            spot = self.model.spots[key]
+            info = self.model.shops[key]
+            self.add(key, spot["f"], approach(spot), kind="shop", name=info["name"],
+                     yaw=spot["a"], poi_id=key)
+            stops.append(ShopStop(
+                id=visit_id, node=key, name=info["name"], duration_min=info["minutes"],
+                before_checkpoint=before, visit_only=True,
+            ))
+        for src in (start, *selected):
+            for dst in (*selected, end):
+                if src != dst:
+                    self.connect(src, dst)
+        return stops
+
     def steps(self, legs, schedule):
+        dwell = {visit.node: visit.duration_s for visit in schedule.visits}
         for leg in legs.segments:
             action = self.actions[leg.dst]
             if not action:  # Exit pose after security or an elevator ride.
                 continue
             params = action.copy()
             check = params.pop("delay", 0)
-            service = check
+            service = params.pop("service_s", check)
             if action["kind"] == "sec":
                 service = 360
             elif action["kind"] == "lift":
                 service = 45
             elif action["kind"] == "shop":
-                service = schedule.dwell_s
+                service = dwell[leg.dst]
             yield Step(
                 **params, floor=int(leg.from_floor[1:]),
                 path_xy=[(x, y) for x, _, y in leg.points_m],
@@ -213,13 +291,19 @@ def plan(req: WalkRequest) -> WalkPlan:
         raise HTTPException(422, "该登机口不在当前模型中。")
     if not model.mesh.valid(req.floor, (req.x, req.y)):
         raise HTTPException(422, "当前位置不可行走，请起身或在楼层地图重新定位。")
-    g = Graph(model)
+    public, airside = model.selections(req, spot)
+    g = Graph(model, speed=req.speed, walkways=req.walkways)
     pos = g.add("start", req.floor, (req.x, req.y))
     entry = Entry(id="origin", name="当前位置", node=pos, transfer_s=0)
     checkpoints = []
+    stops = []
+    if req.stage < 2:
+        g.mesh = model.landside
+        if not g.mesh.valid(*g.pose(pos)):
+            raise HTTPException(422, "请先在 3F 出发入口或 4F 公共餐饮层开始办理出发手续。")
     if req.stage == 0:
         check = g.add("check", 3, (-35.65, 131.95), kind="check", name="H 岛自助值机",
-                      yaw=0, delay=120)
+                      yaw=0, delay=120, poi_id="p667")
         g.connect(pos, check)
         checkpoints.append(check)
         pos = check
@@ -228,8 +312,9 @@ def plan(req: WalkRequest) -> WalkPlan:
         x = 139 if intl else -111
         exit_xy = (x, -49)
         sec = g.add("screen", 3, (x, -40.2 if intl else -40.3), kind="sec",
-                    name="国际联检" if intl else "国内安检", yaw=0, exit_xy=exit_xy)
-        g.connect(pos, sec)
+                    name="国际联检" if intl else "国内安检", yaw=0, exit_xy=exit_xy,
+                    poi_id="p925" if intl else "p914")
+        stops.extend(g.connect_visits(pos, sec, public, before=sec))
         checkpoints.append(sec)
         pos = g.add("cleared", 3, exit_xy)
         # This is the viewer's E confirmation, never a straight walking line.
@@ -237,30 +322,20 @@ def plan(req: WalkRequest) -> WalkPlan:
     g.mesh = model.airside
     if not g.mesh.valid(*g.pose(pos)):
         raise HTTPException(422, "当前在公共区。请用登机牌回到安检后区域，再开启指引。")
-    dest = g.add("gate", spot["f"], approach(spot), kind="gate", name=req.gate, yaw=spot["a"])
-    g.connect(pos, dest)
+    dest = g.add("gate", spot["f"], approach(spot), kind="gate", name=req.gate,
+                 yaw=spot["a"], poi_id=spot["id"])
+    stops.extend(g.connect_visits(pos, dest, airside))
     gate = RemainingGate(id=req.gate, name=req.gate, node=dest, checkpoints=checkpoints)
-    stops = []
-    if req.coffee:
-        # Use an existing airside shop near the pier. 1F remote gates use the
-        # corresponding departure level, never a fictional shop in baggage claim.
-        level = spot["f"] if spot["f"] != 1 else (3 if req.gate.startswith("A") else 2)
-        cafes = [s for s in model.cafes if s["f"] == level and
-                 (s["y"] < -50 or abs(s["x"]) > 300)]
-        cafe = min(cafes, key=lambda s: dist(approach(s), approach(spot)))
-        shop = g.add("coffee", level, approach(cafe), kind="shop", name=cafe["n"], yaw=cafe["a"])
-        g.connect(pos, shop)
-        g.connect(shop, dest)
-        stops.append(ShopStop(id="coffee", name=cafe["n"], node=shop, duration_min=5))
     pack = Manifest(
         schema_version=1, airport="CAN", terminal="T2", source="training", frame="glTF-m-Y-up",
         floors=[Floor(id=f"F{k}", name=f"{k}F", model_sha256=SHA256) for k in range(1, 5)],
         nodes=g.nodes, edges=g.edges, entries=[entry], gates=[gate],
     )
     start = datetime.now(UTC).replace(microsecond=0)
+    remaining = req.seconds_left if req.seconds_left is not None else req.minutes_left * 60
     leg, schedule = solve_itinerary(
         pack, VERSION, entry, gate, True, req.speed, start=start,
-        cutoff=start + timedelta(minutes=req.minutes_left), buffer_min=req.buffer_min, stops=stops,
+        cutoff=start + timedelta(seconds=remaining), buffer_min=req.buffer_min, stops=stops,
     )
     return WalkPlan(gate=req.gate, steps=list(g.steps(leg, schedule)), schedule=schedule,
                     distance_m=leg.distance_m)

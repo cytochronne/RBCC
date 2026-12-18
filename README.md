@@ -13,7 +13,9 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 .venv/bin/python -m backend --port 8770 --t2
 ```
 
-[进入 3F H 岛出发大厅](http://127.0.0.1:8770/t2)。直接使用 [model_T2 的 Blender 导出](https://github.com/panzersaikou/model_T2/tree/358ee06e2b3035b556f1b6c06b95993e8915f1aa)，保留雨夜、漫游和设施交互。模型目录与 RBCC 同级时可离线加载。也可在加载页选择原始 GLB 或独立 HTML。按 **G** 开始 PAJP 指引，按 **R** 对准金线，按 **E** 互动，按 **T** 看七段自动漫游。[模型适配、API 与离线启动说明](doc/t2-walk.md)。
+[打开 T2 的 44 号门](http://127.0.0.1:8770/t2)，或[从 45 号门出发，逛腕表店、吃面、坐自动步道到 B238](http://127.0.0.1:8770/t2?entry=45&gate=B238&stops=p895,p940&minutes=180)。按 **M** 查看楼层和选择商店，按 **空格** 自动走到下一站，按 **E** 互动。左下角可选 1× 到 16×。按 **G** 开关 PAJP 指引，**R** 对准金线，**T** 看七段漫游。
+
+使用 [model_T2 的 Blender 导出](https://github.com/panzersaikou/model_T2/tree/358ee06e2b3035b556f1b6c06b95993e8915f1aa)。模型目录与 RBCC 同级时可离线加载，也可在加载页选择原始 GLB 或独立 HTML。商店、时间、价格、换层效果均为模拟。[模型适配、API 与离线启动说明](doc/t2-walk.md)。
 
 [高德接驳与全程规划](http://127.0.0.1:8770/t2/plan) 仍提供原有 2D 和 3D 总览、机票时间、免税店与晚到试算。两份模型的平面坐标不同，从总览进入漫游时只传递登机口编号。[全程规划说明](doc/baiyun-t2.md)。
 
