@@ -79,7 +79,7 @@ def service():
             while thread.is_alive() and not server.started and time.monotonic() < deadline:
                 time.sleep(0.02)
             assert server.started, "Local server failed to start"
-            yield f"http://127.0.0.1:{sock.getsockname()[1]}/t2", calls
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}/t2/plan", calls
         finally:
             server.should_exit = True
             thread.join(10)

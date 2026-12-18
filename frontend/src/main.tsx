@@ -1808,7 +1808,7 @@ function App(session: SessionProps) {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  window.location.pathname === "/t2" ? <T2App/> : <SessionGate>
+  window.location.pathname === "/t2/plan" ? <T2App/> : <SessionGate>
     {(session) => <App key={session.passenger.journey_id} {...session} />}
   </SessionGate>,
 );

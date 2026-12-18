@@ -49,18 +49,18 @@ def verify_deepseek():
     print("DeepSeek responded successfully.", flush=True)
 
 
-def ready(url):
+def ready(url, *, walk=False):
     try:
         with urlopen(url + "openapi.json", timeout=0.5) as response:
-            return b'"/api/journeys"' in response.read()
+            return (b'"/api/v2/walk/plan"' if walk else b'"/api/journeys"') in response.read()
     except OSError:
         return False
 
 
-def open_when_ready(url):
+def open_when_ready(url, target):
     for _ in range(50):
         if ready(url):
-            webbrowser.open(url)
+            webbrowser.open(target)
             return
         time.sleep(0.2)
 
@@ -80,21 +80,25 @@ def run_server(port):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--port", type=int, default=8766)
+    cli.add_argument("--t2", action="store_true", help="Open the Blender T2 walkthrough")
     cli.add_argument("--no-browser", action="store_true")
     cli.add_argument("--require-deepseek", action="store_true")
     args = cli.parse_args()
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"RBCC demo   {url}", flush=True)
+    target = url + "t2" if args.t2 else url
+    print(f"GateMate T2   {target}" if args.t2 else f"RBCC demo   {url}", flush=True)
     if ready(url):
         if args.require_deepseek:
             raise SystemExit(f"Port {args.port} already has a demo. Close it before restarting.")
+        if args.t2 and not ready(url, walk=True):
+            raise SystemExit(f"端口 {args.port} 仍在运行旧版。请先按 Ctrl+C 关闭旧服务，或换一个端口。")
         if not args.no_browser:
-            webbrowser.open(url)
+            webbrowser.open(target)
         return
     if args.require_deepseek:
         verify_deepseek()
     if not args.no_browser:
-        threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
+        threading.Thread(target=open_when_ready, args=(url, target), daemon=True).start()
     run_server(args.port)
 
 

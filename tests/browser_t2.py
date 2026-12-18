@@ -36,7 +36,7 @@ def check(page, width):
     steps = page.locator(".t2-stages")
     guide = page.locator(".t2-guide")
     with page.expect_response("**/api/auth/guest") as guest:
-        initial = plan(lambda: page.goto(base + "/t2"))
+        initial = plan(lambda: page.goto(base + "/t2/plan"))
     assert guest.value.ok
     expect(button("3F")).to_have_attribute("aria-pressed", "true")
     expect(canvas).to_be_visible()

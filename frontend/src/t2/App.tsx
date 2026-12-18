@@ -402,8 +402,8 @@ export function T2App() {
           <MessageCircle />
           <span>行程助手</span>
         </button>
-        <a href="/" className="t2-exit">
-          <ArrowLeft /> 工作台
+        <a href={`/t2?gate=${encodeURIComponent(gate)}`} className="t2-exit">
+          <ArrowLeft /> 进入漫游
         </a>
       </header>
       <div className="t2-body">

@@ -19,7 +19,7 @@ from .airport import ROOT, AIRPORT, LIFT_ID
 from . import accounts, rehearsal
 from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
-from .navigation import access, api as navigation, t2
+from .navigation import access, api as navigation, t2, walk, walk_asset
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
@@ -45,6 +45,8 @@ app.include_router(accounts.routes(connect))
 app.include_router(navigation.routes(connect))
 app.include_router(access.routes(connect))
 app.include_router(t2.routes(connect))
+app.include_router(walk_asset.router)
+app.include_router(walk.router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -56,7 +58,9 @@ async def invalid_data(request, exc):
 @app.middleware("http")
 async def private_responses(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith("/api/") and not (
+        request.url.path == "/api/v2/walk/model.glb" and "etag" in response.headers
+    ):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -243,6 +247,11 @@ app.mount("/demo", StaticFiles(directory=ROOT / "demo"), name="demo_media")
 
 
 @app.get("/t2")
+def walk_viewer():
+    return FileResponse(WEB / "walk.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/t2/plan")
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})

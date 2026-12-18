@@ -46,3 +46,16 @@ class DeepSeekStartup(unittest.TestCase):
         launcher.main()
         self.assertEqual(self.post.call_args.args[0], deepseek.ENDPOINT)
         self.server.assert_called_once_with(8766)
+
+
+class T2Startup(unittest.TestCase):
+    @patch("sys.argv", ["backend", "--t2", "--port", "8770"])
+    @patch.object(launcher.webbrowser, "open")
+    @patch.object(launcher, "ready")
+    def test_walk_opens_the_model_or_identifies_a_stale_server(self, ready, browser):
+        ready.side_effect = (True, False, True, True)
+        with self.assertRaisesRegex(SystemExit, "旧版"):
+            launcher.main()
+        browser.assert_not_called()
+        launcher.main()
+        browser.assert_called_once_with("http://127.0.0.1:8770/t2")

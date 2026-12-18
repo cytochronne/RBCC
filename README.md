@@ -4,9 +4,18 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 [![Yuntu · From the metro to the gate](demo/Yuntu-EN.jpg)](demo/Yuntu-EN.mp4)
 
-## 白云 T2 行程规划
+## 白云 T2 · 第一人称漫游与寻路
 
-启动后直接打开 [白云 T2 新版](http://127.0.0.1:8770/t2) 或点击原工作台的 **Baiyun T2**。在 **到机场** 核对高德路线，在 **调整** 输入机票时间，再选择免税店或用 **行程助手** 试算晚到。原 T2 模型支持 2D 和 3D，室内动线、队列与商店位置仍为预演数据。详见[启动方法、数据来源、API 与回归测试](doc/baiyun-t2.md)。
+在仓库根目录运行以下命令。首次使用时可先执行 `python3 -m venv .venv`。
+
+```sh
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m backend --port 8770 --t2
+```
+
+[进入 3F H 岛出发大厅](http://127.0.0.1:8770/t2)。直接使用 [model_T2 的 Blender 导出](https://github.com/panzersaikou/model_T2/tree/358ee06e2b3035b556f1b6c06b95993e8915f1aa)，保留雨夜、漫游和设施交互。模型目录与 RBCC 同级时可离线加载。也可在加载页选择原始 GLB 或独立 HTML。按 **G** 开始 PAJP 指引，按 **R** 对准金线，按 **E** 互动，按 **T** 看七段自动漫游。[模型适配、API 与离线启动说明](doc/t2-walk.md)。
+
+[高德接驳与全程规划](http://127.0.0.1:8770/t2/plan) 仍提供原有 2D 和 3D 总览、机票时间、免税店与晚到试算。两份模型的平面坐标不同，从总览进入漫游时只传递登机口编号。[全程规划说明](doc/baiyun-t2.md)。
 
 ## GateMate · 全程导航开发分支
 
