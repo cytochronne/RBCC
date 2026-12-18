@@ -1,5 +1,6 @@
 import {
   departureIslands,
+  gateIslands,
   type Floor,
   type P,
   type Prefs,
@@ -40,12 +41,18 @@ export type Settings = {
   buffer_min: number;
   start_at: string;
   cutoff_at: string;
+  cutoff_estimate_min?: number;
   transfer: number;
 };
 export const availableIslands = (s: Settings) => {
   if (!s.gate || (s.gate.startsWith("B") && s.online && !s.bag)) return [];
   return departureIslands(s.gate.startsWith("A"));
 };
+export function assignedIsland(s: Settings) {
+  const banks = availableIslands(s);
+  if (!banks.length) return "";
+  return s.island && banks.includes(s.island) ? s.island : gateIslands[s.gate];
+}
 export type Stage = {
   kind: string;
   name: string;
@@ -118,6 +125,7 @@ export function tripInput(
 ) {
   const { gate, origin, online, bag, step_free, cutoff_at, buffer_min } =
     settings;
+  const island = assignedIsland(settings);
   return {
     gate,
     origin,
@@ -125,10 +133,7 @@ export function tripInput(
     bag,
     step_free,
     ...(settings.stairs && !step_free && { stairs: true }),
-    ...(settings.island &&
-      availableIslands(settings).includes(settings.island) && {
-        island: settings.island,
-      }),
+    ...(island && { island }),
     cutoff_at: cutoff_at + "+08:00",
     start_at: new Date(start).toISOString(),
     buffer_min,

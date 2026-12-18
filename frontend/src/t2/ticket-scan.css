@@ -105,6 +105,14 @@
 .ticket-caution {
   color: #96440b;
 }
+.ticket-estimate {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: #835011;
+  margin-top: 4px;
+}
 @media (prefers-reduced-motion: no-preference) {
   .ticket-spinner {
     animation: ticket-spin 1s linear infinite;

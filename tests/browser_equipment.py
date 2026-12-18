@@ -94,6 +94,7 @@ def check(page, url, width):
         changes = {s["kind"] for s in stages if s["next_floor"]}
         assert changes == ({"lift"} if pickup else {"escalator"})
         counter = next(s["name"] for s in stages if s["kind"] == "checkin")
+        assert counter.startswith("C"), counter  # B251 keeps its island after equipment changes.
         assert ("低位" in counter) == (pickup and kind == "wheelchair"), counter
         data = response.json()
         station_id = response.request.post_data_json["station_id"]
@@ -130,7 +131,9 @@ def check(page, url, width):
         button("自行填写到达时间").click()
     page.get_by_role("combobox", name="室内起点").select_option("3F")
     page.get_by_label("到达室内起点").fill("2027-03-13T14:40")
-    submit("plan", button("规划至登机口"))
+    stages = submit("plan", button("规划至登机口")).json()["stages"]
+    screening = next(s["name"] for s in stages if s["kind"] == "security")
+    return_point = "安检前 " + screening.removeprefix("国内安检 ").split()[0]
 
     advice, start = ask("最近的行李车", "trolley")
     expect(preview).to_contain_text("42 号门")
@@ -159,15 +162,15 @@ def check(page, url, width):
     expect(page.locator(".equipment-panel [role=alert]")).to_contain_text("安检前")
     expect(page.locator('.t2-strip button[aria-pressed="true"]')).to_contain_text("安检")
     expect(button("3F")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".equipment-panel .equipment-option")).to_contain_text("安检前 D1")
+    expect(page.locator(".equipment-panel .equipment-option")).to_contain_text(return_point)
     capture("security")
     button("关闭设备服务").click()
 
     button("查找机场设施").click()
     dialog = page.get_by_role("dialog", name="查找机场设施")
-    dialog.get_by_label("搜索设施或编号").fill("安检前 D1")
+    dialog.get_by_label("搜索设施或编号").fill(return_point)
     dialog.locator(".poi-list button").filter(has_text="行李车").click()
-    expect(preview).to_contain_text("安检前 D1")
+    expect(preview).to_contain_text(return_point)
     returned, stock = confirm("return", "trolley", 0)
     assert returned != initial and stock[initial] == 2
 

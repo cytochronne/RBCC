@@ -204,6 +204,39 @@ class T2Test(unittest.TestCase):
                         self.assertNotIn("checkin", kinds)
                         self.assertEqual("bag" in kinds, bag)
 
+    def test_gate_groups_drive_the_default_checkin_island(self):
+        graph = self.client.get(BASE + "graph").raise_for_status().json()
+        # A combined stand such as B255,B256 is one routing destination.
+        gates = {key.split("/")[0] for key in graph["piers"]}
+        expected = {}
+        for area, islands in (("A", "KLMNPQ"), ("B", "CDEFGHJ")):
+            group = sorted(
+                (g for g in gates if g.startswith(area)),
+                key=lambda g: int(g.split(",")[0][1:]),
+            )
+            for index, gate in enumerate(group):
+                expected[gate] = islands[index * len(islands) // len(group)]
+        self.assertEqual(graph["gate_islands"], expected)
+        self.assertEqual(expected["B268"], "G")
+        for gate, island in expected.items():
+            with self.subTest(gate=gate, island=island):
+                stages = self.plan(gate=gate)["stages"]
+                desk = next(s for s in stages if s["kind"] == "checkin")
+                self.assertTrue(desk["name"].startswith(island), desk["name"])
+
+    def test_gate_assignment_respects_overrides_and_baggage(self):
+        def desks(gate="B268", **options):
+            stages = self.plan(gate=gate, **options)["stages"]
+            return [(s["kind"], s["name"][0]) for s in stages if s["kind"] in ("checkin", "bag")]
+
+        self.assertEqual(desks(bag=False), [("checkin", "G")])
+        self.assertEqual(desks(island="H", step_free=True), [("checkin", "H")])
+        self.assertEqual(desks(online=True, bag=False), [])
+        self.assertEqual(desks(online=True, bag=True), [("bag", "G")])
+        self.assertEqual(desks(online=True, bag=True, island="C"), [("bag", "C")])
+        # Online international passengers still visit the desk for document checks.
+        self.assertEqual(desks("A60", online=True, bag=False), [("checkin", "K")])
+
     def test_all_islands_route_through_the_requested_area(self):
         for gate, islands in [("B251", "CDEFGHJ"), ("A152", "KLMNPQ")]:
             counters = set()

@@ -47,6 +47,7 @@ import { FloorMap } from "./FloorMap";
 import { Ticket, Shops } from "./Ticket";
 import {
   availableIslands,
+  assignedIsland,
   type Result,
   type Catalog,
   type Selection,
@@ -184,6 +185,7 @@ export function T2App() {
     transfer,
     buffer_min,
   } = settings;
+  const island = assignedIsland(settings);
   const intl = gate.startsWith("A"),
     out = tab === "out" && !!leg;
   const start =
@@ -663,7 +665,16 @@ export function T2App() {
                           settings.flight_number + " · "}
                         {gate} · {intl ? "国际" : "国内"}出发
                       </strong>
-                      <small>{cutoff_at.replace("T", " ")} 截止登机</small>
+                      <small>
+                        {cutoff_at.replace("T", " ")} 截止登机
+                        {settings.cutoff_estimate_min && "（估算）"}
+                      </small>
+                      {island && (
+                        <small>
+                          {online && !intl ? "托运" : "值机"} · {island} 岛
+                          {!settings.island && "（演示分配）"}
+                        </small>
+                      )}
                     </div>
                     <button
                       onClick={() =>
@@ -749,7 +760,9 @@ export function T2App() {
                             local(start).slice(0, 10)
                               ? ""
                               : cutoff_at.slice(5, 10) + " "}
-                            登机截止
+                            {settings.cutoff_estimate_min
+                              ? "截止（估算）"
+                              : "登机截止"}
                           </span>
                           <strong>{cutoff_at.slice(11)}</strong>
                         </div>
@@ -757,6 +770,7 @@ export function T2App() {
                       <div className="t2-ticketnote">
                         {settings.flight_number &&
                           settings.flight_number + " · "}
+                        {island && island + " 岛 · "}
                         {online ? "已线上值机" : "需值机"} ·{" "}
                         {bag ? "有托运" : "无托运"} · 提前 {buffer_min} 分钟
                       </div>

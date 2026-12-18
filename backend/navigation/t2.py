@@ -141,8 +141,11 @@ def corridor(q, *, lifts_only=False):
         key = f"{q.gate[0]}/{q.origin}/0/{int(q.bag)}/{int(q.online)}/trolley"
     elif q.stairs and not q.step_free:
         key += "/stairs"
-    if q.island:
-        key += "/" + q.island
+    island = q.island
+    if not island and (not q.online or q.bag or q.gate.startswith("A")):
+        island = data["gate_islands"].get(q.gate)
+    if island:
+        key += "/" + island
     prefix = data["procedures"].get(key)
     if not prefix:
         # The exported combinations only include islands in the correct area

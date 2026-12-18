@@ -16,6 +16,7 @@ const {
   defaults,
   gates,
   departureIslands,
+  gateIslands,
   plan,
   layout,
   doorXs,
@@ -92,7 +93,7 @@ for (const area of ["A", "B"]) {
       for (const bag of [false, true])
         for (const online of [false, true]) {
           const needsDesk = !online || bag || area === "A";
-          for (const counter of needsDesk ? ["auto", ...banks] : ["auto"]) {
+          for (const counter of needsDesk ? banks : ["auto"]) {
             const prefs = {
               ...defaults,
               gate: first.ref,
@@ -138,6 +139,7 @@ if (
 )
   throw Error("Equipment stations must have unique IDs");
 const data = {
+  gate_islands: gateIslands,
   floor_outlines: Object.fromEntries(
     floors.map((f) => [f, floorOutline(f).map((pt) => pt.map(round))]),
   ),

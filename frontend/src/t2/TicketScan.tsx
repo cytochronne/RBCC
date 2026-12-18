@@ -36,7 +36,10 @@ async function asJpeg(file: File): Promise<Blob | null> {
   }
 }
 
-type TripFields = Pick<Settings, "gate" | "cutoff_at" | "flight_number">;
+type TripFields = Pick<
+  Settings,
+  "gate" | "cutoff_at" | "flight_number" | "island" | "cutoff_estimate_min"
+>;
 type Result = {
   status: "review" | "incompatible" | "ambiguous";
   fields: Record<
@@ -54,6 +57,8 @@ type Result = {
   >;
   gate_ref: string | null;
   cutoff_at: string | null;
+  cutoff_source: "printed" | "estimated" | null;
+  cutoff_estimate_min: number | null;
   warnings: string[];
 };
 
@@ -161,13 +166,25 @@ export function TicketScan({
       const scan: Result = data;
       show(scan);
       if (scan.status === "review") {
-        const { gate, cutoff_at, flight_number } = draft;
-        remember({ gate, cutoff_at, flight_number });
+        const { gate, cutoff_at, flight_number, island, cutoff_estimate_min } =
+          draft;
+        remember({
+          gate,
+          cutoff_at,
+          flight_number,
+          island,
+          cutoff_estimate_min,
+        });
         // Never reuse the previous flight's gate or deadline for a partial scan.
         update({
           flight_number: scan.fields.flight_number || "",
           gate: scan.gate_ref || "",
+          island: "",
           cutoff_at: scan.cutoff_at || "",
+          cutoff_estimate_min:
+            scan.cutoff_source === "estimated"
+              ? (scan.cutoff_estimate_min ?? undefined)
+              : undefined,
         });
       } else {
         remember(undefined);

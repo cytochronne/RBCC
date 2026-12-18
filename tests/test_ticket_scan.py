@@ -119,6 +119,8 @@ class TicketUpload(unittest.TestCase):
         self.assertEqual(result["fields"], FIELDS)
         self.assertEqual(result["gate_ref"], "B255,B256")
         self.assertEqual(result["cutoff_at"], "2026-12-19T12:50")
+        self.assertEqual(result["cutoff_source"], "printed")
+        self.assertIsNone(result["cutoff_estimate_min"])
         for private in (PNG, base64.b64encode(PNG), b"CZ3101", b"private.png"):
             self.assertNotIn(private, main.DB.read_bytes())
         self.client.post(
@@ -160,9 +162,52 @@ class TicketUpload(unittest.TestCase):
         self.upload(429)
         self.assertEqual(self.post.await_count, 10)
 
+    def test_missing_cutoff_estimates_from_departure_without_changing_ticket_fields(self):
+        self.post.return_value = answer(
+            flight_number="GM8306", destination="PKX", gate="B268", seat="18A",
+            boarding_time="14:20", departure_time="15:00", cutoff_time=None,
+        )
+        ticket = self.upload()
+        self.assertIsNone(ticket["fields"]["cutoff_time"])
+        self.assertEqual(ticket["cutoff_at"], "2026-12-19T14:45")
+        self.assertEqual(ticket["cutoff_source"], "estimated")
+        self.assertEqual(ticket["cutoff_estimate_min"], 15)
+        self.assertFalse(ticket["warnings"])
+        route = self.client.post(
+            "/api/v2/t2/plan",
+            json={
+                "gate": ticket["gate_ref"], "origin": "3F", "bag": False,
+                "start_at": "2026-12-19T12:00:00+08:00", "buffer_min": 10,
+                "cutoff_at": ticket["cutoff_at"] + "+08:00",
+            },
+        ).raise_for_status().json()
+        desk = next(s for s in route["stages"] if s["kind"] == "checkin")
+        self.assertTrue(desk["name"].startswith("G"))
+        self.assertEqual(route["schedule"]["margin_s"] + route["schedule"]["elapsed_s"], 165 * 60)
+
+    def test_cutoff_respects_printed_times_and_midnight(self):
+        for printed, boarding, departure, expected in [
+            ("14:35", "14:20", "15:00", "2027-01-01T14:35"),
+            ("14:35", None, None, "2027-01-01T14:35"),
+            (None, None, "15:00", "2027-01-01T14:45"),
+            (None, "23:30", "00:10", "2026-12-31T23:55"),
+            ("23:50", "23:30", "00:10", "2026-12-31T23:50"),
+            ("00:15", "23:50", "00:30", "2027-01-01T00:15"),
+        ]:
+            with self.subTest(expected=expected):
+                self.post.return_value = answer(
+                    flight_date="2027-01-01", boarding_time=boarding,
+                    departure_time=departure, cutoff_time=printed,
+                )
+                result = self.upload()
+                self.assertEqual(result["cutoff_at"], expected)
+                self.assertEqual(result["cutoff_source"], "printed" if printed else "estimated")
+
     def test_incomplete_date_or_conflicting_clocks_require_manual_cutoff(self):
         for changes in [
-            {"cutoff_time": None},
+            {"cutoff_time": None, "departure_time": None},
+            {"cutoff_time": None, "departure_time": "12:40"},
+            {"cutoff_time": None, "flight_date": "12-19"},
             {"flight_date": None},
             {"flight_date": "2026-02-30"},
             {"flight_date": "12-19"},
@@ -175,6 +220,8 @@ class TicketUpload(unittest.TestCase):
                 result = self.upload()
                 self.assertEqual(result["gate_ref"], "B269,270")
                 self.assertIsNone(result["cutoff_at"])
+                self.assertIsNone(result["cutoff_source"])
+                self.assertIsNone(result["cutoff_estimate_min"])
                 self.assertTrue(result["warnings"])
 
     def test_incompatible_multiple_and_unknown_flights(self):
@@ -184,6 +231,10 @@ class TicketUpload(unittest.TestCase):
             self.assertEqual(result["status"], "incompatible")
             self.assertIsNone(result["gate_ref"])
             self.assertIsNone(result["cutoff_at"])
+        self.post.return_value = answer(terminal="T3", cutoff_time=None)
+        rejected = self.upload()
+        self.assertIsNone(rejected["cutoff_at"])
+        self.assertIsNone(rejected["cutoff_source"])
         self.post.return_value = answer("ambiguous")
         result = self.upload()
         self.assertEqual(result["status"], "ambiguous")

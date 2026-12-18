@@ -135,6 +135,16 @@ export const splitXs = [10, 42, 75, 107];
 export const lanes = [22, 57, 92, 124];
 export const departureIslands = (international: boolean) =>
   international ? islands.slice(7) : islands.slice(0, 7);
+// Demo assignment: keep adjacent gate numbers together, including shared stands.
+// The graph exporter publishes this same lookup to the server.
+export const gateIslands: Record<string, string> = {};
+for (const area of ["A", "B"]) {
+  const stands = gates.filter((gate) => gate.ref.startsWith(area));
+  const banks = departureIslands(area === "A");
+  stands.forEach(({ ref }, i) => {
+    gateIslands[ref] = banks[Math.floor((i * banks.length) / stands.length)];
+  });
+}
 export const departureDoor = (international: boolean) =>
   international ? 48 : 42;
 export const publicAisle = { B2: 63, B1: 63, "1F": 63, "3F": 70 };
@@ -1148,9 +1158,8 @@ export function plan(pref: Prefs) {
         p.kind === (bagOnly ? "bag" : "checkin"),
     )
     .sort((a, b) => b.z - a.z || a.minutes - b.minutes);
-  // This is a training assignment. An island selected from the boarding
-  // information overrides the H / N default. Use its low desk on step-free trips.
-  const bank = banks.includes(pref.counter) ? pref.counter : intl ? "N" : "H";
+  // A manual choice overrides the demo assignment, including for low desks.
+  const bank = banks.includes(pref.counter) ? pref.counter : gateIslands[pref.gate];
   const counter =
     counters.find((p) => p.id === pref.counter) ??
     counters.find(

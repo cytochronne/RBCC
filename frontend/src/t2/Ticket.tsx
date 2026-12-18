@@ -16,6 +16,7 @@ import {
   type Selection,
   type Result,
   availableIslands,
+  assignedIsland,
   china,
   entrances,
   time,
@@ -50,6 +51,7 @@ export function Ticket({
   const banks = availableIslands(draft);
   const island =
     draft.island && banks.includes(draft.island) ? draft.island : "";
+  const assigned = assignedIsland(draft);
   const useStairs = !locked && !draft.step_free && !!draft.stairs;
   const willReset =
     leg && leg.mode !== "transit" && draft.gate[0] !== settings.gate[0];
@@ -126,7 +128,7 @@ export function Ticket({
             required
             disabled={scanning}
             value={draft.gate}
-            onChange={(e) => update({ gate: e.target.value })}
+            onChange={(e) => update({ gate: e.target.value, island: "" })}
           >
             <option value="" disabled>
               选择 T2 登机口
@@ -204,9 +206,21 @@ export function Ticket({
           required
           type="datetime-local"
           disabled={scanning}
+          aria-label="登机截止"
           value={draft.cutoff_at}
-          onChange={(e) => update({ cutoff_at: e.target.value })}
+          onChange={(e) =>
+            update({
+              cutoff_at: e.target.value,
+              cutoff_estimate_min: undefined,
+            })
+          }
         />
+        {draft.cutoff_estimate_min && (
+          <small className="ticket-estimate" role="status">
+            按起飞前 {draft.cutoff_estimate_min}{" "}
+            分钟估算，可修改。请以航司通知为准。
+          </small>
+        )}
       </label>
       <label>
         提前到登机口（分钟）
@@ -250,7 +264,11 @@ export function Ticket({
         <summary>
           值机岛与换层方式{" "}
           <span>
-            {island ? island + " 岛" : banks.length ? "自动选岛" : ""}
+            {island
+              ? island + " 岛"
+              : assigned
+                ? "演示分配 · " + assigned + " 岛"
+                : ""}
             {useStairs && " · 楼梯"}
           </span>
         </summary>
@@ -262,7 +280,9 @@ export function Ticket({
               value={island}
               onChange={(e) => update({ island: e.target.value })}
             >
-              <option value="">按出发区自动选择</option>
+              <option value="">
+                按登机口自动分配{!island && " · " + assigned + " 岛"}
+              </option>
               {banks.map((bank) => (
                 <option key={bank} value={bank}>
                   {bank} 岛 · 01–24

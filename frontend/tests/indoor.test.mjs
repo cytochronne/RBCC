@@ -11,6 +11,7 @@ const {
   plan,
   defaults,
   gates,
+  gateIslands,
   lookup,
   floors,
   lanes,
@@ -25,11 +26,20 @@ assert.equal(gates.length, 68);
 assert.equal(lookup("B256").ref, "B255,B256");
 assert.equal(lookup("B270").ref, "B269,270");
 assert.equal(lookup("B211"), undefined);
+assert.equal(Object.keys(gateIslands).length, gates.length);
+assert.equal(gateIslands.B268, "G");
+assert.equal(gateIslands[lookup("B270").ref], "G");
+assert.equal(gateIslands.A60, "K");
+assert.equal(gateIslands.A173, "Q");
+assert.equal(gateIslands.B171, "C");
+assert.equal(gateIslands.B279, "J");
 let checked = 0;
 function check(p) {
   const r = plan(p),
     ss = r.steps;
   assert.equal(r.error, "");
+  if (p.counter === "auto" && r.hasCounter)
+    assert.equal(r.counter.group, gateIslands[p.gate]);
   assert.equal(ss.at(-1).poi.ref, p.gate);
   assert.equal(ss.at(-1).poi.kind, "board");
   const pos = (k) => ss.findIndex((s) => s.poi.kind === k);
