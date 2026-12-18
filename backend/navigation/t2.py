@@ -349,15 +349,16 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
 
 
 def routes(connect):
-    from . import agent, knowledge, priority, proposals
+    from . import agent, knowledge, priority, proposals, trip_intent
 
     api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
 
     @api.get("/catalog")
     def catalog() -> Catalog:
         return Catalog(
-            amap_ready=amap.configured(), assistant_ready=bool(deepseek.config()),
-            vision_ready=bool(vision.api_key()),
+            amap_ready=amap.configured(),
+            assistant_ready=usage.enabled("chat") and bool(deepseek.config()),
+            vision_ready=usage.enabled("ticket") and bool(vision.api_key()),
             map_version=version(), shops=SHOPS, zone_xz=ZONE,
         )
 
@@ -392,6 +393,16 @@ def routes(connect):
             profile_wheelchair=profile_wheelchair,
             **route_options,
         )
+
+    @api.post("/intent", response_model_exclude_unset=True)
+    def preflight(request: Request, query: trip_intent.Draft) -> trip_intent.Suggestion:
+        with closing(connect()) as db:
+            owner = accounts.current(db, request)
+            if not owner:
+                raise HTTPException(401, "请刷新页面，重新进入行程。")
+            if query.ai:
+                accounts.limit(db, request, "t2-assistant")
+        return trip_intent.suggest(query, usage.Budget(connect, owner, request))
 
     @api.post("/plan")
     def itinerary(request: Request, query: Trip) -> Result:

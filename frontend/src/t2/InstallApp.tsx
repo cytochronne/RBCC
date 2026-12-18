@@ -19,7 +19,8 @@ function InstallSteps() {
           在 Safari 中打开此页，点按 <Share aria-hidden /> <b>分享</b>。
         </li>
         <li>
-          选择<b>添加到主屏幕</b>，再点按<b>添加</b>。
+          选择<b>添加到主屏幕</b>。若出现「作为网页 App 打开」，保持开启，再点按
+          <b>添加</b>。
         </li>
       </ol>
     );

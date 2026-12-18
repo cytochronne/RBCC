@@ -68,7 +68,7 @@ class CampusBoundary(unittest.TestCase):
             self.assertEqual(page.headers["cache-control"], "no-store")
         for url in ("/api/account", "/api/v2/t2/graph", "/assets/main.js"):
             self.assertEqual(self.web.get(url).status_code, 401)
-        for url in ("/api/auth/guest", "/api/v2/t2/ask", "/api/v2/t2/ticket/scan"):
+        for url in ("/api/auth/guest", "/api/v2/t2/ask", "/api/v2/t2/intent", "/api/v2/t2/ticket/scan"):
             self.assertEqual(self.web.post(url).status_code, 401)
         self.login()
         self.assertIn("data-campus", self.web.get("/").text)
@@ -79,6 +79,7 @@ class CampusBoundary(unittest.TestCase):
             "/sw.js",
             "/assets/main.js",
             "/api/account",
+            "/api/v2/t2/catalog",
         ):
             reply = self.web.get(url)
             self.assertEqual(reply.status_code, 200)
@@ -91,6 +92,27 @@ class CampusBoundary(unittest.TestCase):
         self.assertEqual(logout.status_code, 200)
         self.assertNotIn(campus.COOKIE, self.web.cookies)
         self.assertEqual(self.web.get("/api/account").status_code, 401)
+
+    def test_disabled_campus_features_and_request_limits(self):
+        self.login()
+        self.web.post("/api/auth/guest").raise_for_status()
+        path = "/api/v2/t2/intent"
+        draft = {"message": "想吃午饭", "ai": True}
+        with patch("backend.navigation.trip_intent.httpx.post") as upstream:
+            with patch.dict(os.environ, RBCC_CHAT_USER_DAILY_LIMIT="0"):
+                catalog = self.web.get("/api/v2/t2/catalog").json()
+                self.assertFalse(catalog["assistant_ready"])
+                self.assertTrue(catalog["vision_ready"])
+                reply = self.web.post(path, json=draft)
+                self.assertEqual(reply.json()["source"], "local")
+                self.assertNotIn(self.key, reply.text)
+            with patch.dict(os.environ, RBCC_TICKET_DAILY_LIMIT="0"):
+                catalog = self.web.get("/api/v2/t2/catalog").json()
+                self.assertTrue(catalog["assistant_ready"])
+                self.assertFalse(catalog["vision_ready"])
+            for headers in ({"origin": "null"}, {"host": "other.example.test"}):
+                self.assertEqual(self.web.post(path, json=draft, headers=headers).status_code, 403)
+            upstream.assert_not_called()
 
     def test_tls_origin_and_peer(self):
         for other in [

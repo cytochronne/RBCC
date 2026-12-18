@@ -8,6 +8,7 @@ import {
   Check,
   Plus,
 } from "lucide-react";
+import { useTripIntent } from "./TripIntent";
 import { TripInterests } from "./TripInterests";
 import { TicketScan } from "./TicketScan";
 import { gates } from "../indoor/plan";
@@ -85,17 +86,32 @@ export function Ticket({
     !!draft.gate &&
     Number.isFinite(horizon) &&
     (setup || Math.abs(horizon) <= 86400_000);
-  const form = (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (valid)
-          submit(
-            { ...draft, island, stairs: useStairs },
-            draft.gate.startsWith("B") ? [] : visits,
-          );
-      }}
-    >
+  const intent = useTripIntent(
+    catalog,
+    draft.gate,
+    { stops: draft.stops ?? [], shops: visits },
+    scanning,
+    ({ stops, shops }) => {
+      update({ stops });
+      changeVisits(shops);
+    },
+  );
+  async function proceed(trial = false) {
+    if (!setup) {
+      submit(
+        { ...draft, island, stairs: useStairs },
+        draft.gate.startsWith("B") ? [] : visits,
+      );
+      return;
+    }
+    const resolved = await intent.resolve();
+    if (!resolved) return;
+    const next = { ...draft, stops: resolved.stops, island, stairs: useStairs };
+    if (trial) example?.(next, resolved.shops);
+    else submit(next, draft.gate.startsWith("B") ? [] : resolved.shops);
+  }
+  const contents = (
+    <>
       {setup ? (
         <div className="new-trip">
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
@@ -110,7 +126,7 @@ export function Ticket({
                   className="trip-example"
                   type="button"
                   title={`用本地示例体验中山大学到 ${visits.length ? "A145" : "B268"} 的行程`}
-                  onClick={() => example(draft, visits)}
+                  onClick={() => void proceed(true)}
                 >
                   试跑全程 <ArrowRight />
                 </button>
@@ -137,16 +153,20 @@ export function Ticket({
         </>
       )}
       {profileEntry}
-      <TripInterests
-        catalog={catalog}
-        gate={draft.gate}
-        stops={draft.stops ?? []}
-        shops={visits}
-        onChange={(stops, selections) => {
-          update({ stops });
-          changeVisits(selections);
-        }}
-      />
+      {setup ? (
+        intent.section
+      ) : (
+        <TripInterests
+          catalog={catalog}
+          gate={draft.gate}
+          stops={draft.stops ?? []}
+          shops={visits}
+          onChange={(stops, selections) => {
+            update({ stops });
+            changeVisits(selections);
+          }}
+        />
+      )}
       <TicketScan
         ready={visionReady}
         busy={scanning}
@@ -382,6 +402,22 @@ export function Ticket({
       <button type="submit" className="t2-submit" disabled={!valid}>
         {setup ? "下一步 · 前往机场" : "更新行程"} <ArrowRight />
       </button>
+    </>
+  );
+  const form = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) void proceed();
+      }}
+    >
+      {setup ? (
+        <fieldset className="trip-fields" disabled={intent.busy}>
+          {contents}
+        </fieldset>
+      ) : (
+        contents
+      )}
     </form>
   );
   if (setup) return <section className="t2-dialog t2-new">{form}</section>;

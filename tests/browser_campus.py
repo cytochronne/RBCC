@@ -6,6 +6,7 @@ standalone display mode. This does not install a PWA or change system trust.
 
 import base64
 import hashlib
+import json
 import os
 import secrets
 import shutil
@@ -19,6 +20,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import uvicorn
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -83,14 +85,17 @@ def check_cache(page, origin):
     )
 
 
-def check(page, origin, code, platform):
+def check(page, origin, code, platform, key, upstream):
     page.set_default_timeout(45000)
     context = page.context
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
 
     def local_only(route):
-        if route.request.url.startswith(origin + "/"):
+        req = route.request
+        if key in req.url or key in str(req.headers) or key in (req.post_data or ""):
+            errors.append("Model credential in a browser request")
+        if req.url.startswith(origin + "/"):
             route.continue_()
         else:
             errors.append("Unexpected external request")
@@ -143,10 +148,46 @@ def check(page, origin, code, platform):
         expect(dialog).to_contain_text("安装应用")
     capture("install")
     button("关闭安装说明").click()
+    # The model can classify a phrase unknown to the local parser. It is
+    # stubbed on the server only. The browser can only reach its own origin.
+    cloud = platform == "android"
+    phrase = "打包杯冰摇特调" if cloud else "买杯咖啡"
+    needs = page.get_by_role("region", name="行程需求")
+    field = needs.get_by_role("textbox")
+    if cloud:
+        ai = needs.get_by_role("checkbox", name="AI")
+        ai.uncheck()
+        field.fill("加个午饭")
+        with page.expect_response(origin + "/api/v2/t2/intent") as local:
+            button("发送需求").click()
+        assert local.value.json()["source"] == "local"
+        expect(button("移除用餐")).to_be_visible()
+        button("清空需求").click()
+        ai.check()
+    upstream.assert_not_called()
+    field.fill(phrase)
+    with page.expect_response(origin + "/api/v2/t2/intent") as intent:
+        button("发送需求").click()
+    data = intent.value.json()
+    assert data["source"] == ("ai" if cloud else "local"), data
+    assert key not in intent.value.text() and key not in page.content()
+    assert "no-store" in intent.value.headers["cache-control"]
+    assert data["stops"] == [{"kind": "cafe", "minutes": 10}]
+    expect(button("移除咖啡")).to_be_visible()
+    capture("intent")
+    if cloud:
+        upstream.assert_called_once()
+        call = upstream.call_args
+        assert call.kwargs["headers"]["Authorization"] == "Bearer " + key
+        assert call.kwargs["json"]["messages"][-1]["content"] == phrase
+    else:
+        upstream.assert_not_called()
     with page.expect_response(origin + "/api/v2/t2/plan") as plan:
         button("试跑全程").click()
     assert plan.value.ok and "no-store" in plan.value.headers["cache-control"]
     stages = plan.value.json()["stages"]
+    assert any(s["kind"] == "cafe" and s["service_s"] == 600 for s in stages)
+    assert key not in plan.value.text() and phrase not in plan.value.request.post_data
     assert stages[-1]["kind"] == "gate" and any(s["kind"] == "security" for s in stages)
     expect(button("开始 Live")).to_be_visible()
     check_cache(page, origin)
@@ -213,7 +254,18 @@ if __name__ == "__main__":
                     has_touch=True, is_mobile=True, device_scale_factor=2, reduced_motion="reduce",
                 )
                 try:
-                    check(context.new_page(), origin, code, platform)
+                    key = "sk-synthetic-" + secrets.token_urlsafe(18)
+                    with patch.dict(os.environ, {
+                        "OPENAI_API_KEY": key, "RBCC_AGENT_ENABLED": "1",
+                        "RBCC_OFFLINE": "0" if platform == "android" else "1",
+                        "RBCC_LLM_URL": "https://not-used.invalid", "RBCC_LLM_KEY": "",
+                    }), patch("backend.navigation.trip_intent.httpx.post") as upstream:
+                        extraction = {"mentions": [{"phrase": "冰摇特调", "target": "cafe"}]}
+                        upstream.return_value = httpx.Response(
+                            200, request=httpx.Request("POST", "https://model.invalid/"),
+                            json={"choices": [{"message": {"content": json.dumps(extraction)}}]},
+                        )
+                        check(context.new_page(), origin, code, platform, key, upstream)
                     print(f"Passed campus PWA in Chromium ({platform} emulation)", flush=True)
                 finally:
                     context.close()

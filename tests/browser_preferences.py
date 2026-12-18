@@ -1,4 +1,4 @@
-"""Offline browser checks for private travel preferences and ticket stop choices."""
+"""Offline browser checks for private preferences and free-text trip requests."""
 
 import os
 import re
@@ -22,8 +22,9 @@ def check_route(result, speed):
 
 def check(page, url, width):
     page.set_default_timeout(30000)
-    errors, writes = [], []
+    errors, writes, requests = [], [], []
     profile = url + "/api/account/travel-profile"
+    intent = url + "/api/v2/t2/intent"
     plan = url + "/api/v2/t2/plan"
     page.on("pageerror", lambda exc: errors.append(str(exc)))
 
@@ -35,12 +36,22 @@ def check(page, url, width):
             return
         if req.method == "POST" and req.url == profile:
             writes.append(req)
+        if req.method == "POST" and req.url == intent:
+            requests.append(req.post_data_json)
         route.continue_()
 
     page.route("**/*", offline)
 
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
+
+    message = page.get_by_role("textbox", name="告诉行程助手你的需求", exact=True)
+    needs = page.get_by_role("region", name="行程需求", exact=True)
+    gate_field = page.get_by_role("combobox", name="登机口", exact=True)
+    next_step = "下一步 · 前往机场"
+    coffee = "我想喝咖啡，停留10分钟"
+    shopping = "我想去免税店逛15分钟"
+    both = "我想先喝杯咖啡，停留10分钟，再去免税店逛15分钟"
 
     def capture(name):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -56,6 +67,8 @@ def check(page, url, width):
             button("展开行程").click()
         expect(button("设置出行偏好")).to_be_visible()
         expect(button("试跑全程")).to_be_enabled()
+        expect(message).to_be_visible()
+        expect(message).to_have_value("")
 
     def submit(endpoint, name):
         with page.expect_response(endpoint) as event:
@@ -64,16 +77,49 @@ def check(page, url, width):
         assert reply.request.method == "POST" and reply.ok, reply.text()
         return reply
 
-    def itinerary(name, gate, speed):
+    def check_request(count, text, gate="", stops=(), shops=()):
+        assert len(requests) == count + 1, "A single request must only be parsed once"
+        data = requests[-1]
+        # Never forward an age, mobility setting, flight number or time to this endpoint.
+        assert set(data) == {"message", "gate", "ai", "stops", "shops"}
+        assert data["message"] == text and data["gate"] == gate and data["ai"] is False
+        assert [(s["kind"], s["minutes"]) for s in data["stops"]] == list(stops)
+        assert [s["minutes"] for s in data["shops"]] == list(shops)
+
+    def send(text, *, trigger="发送需求", **context):
+        count = len(requests)
+        message.fill(text)
+        reply = submit(intent, trigger)
+        check_request(count, text, **context)
+        data = reply.json()
+        assert data["source"] == "local"
+        return data
+
+    def itinerary(name, gate, speed, pending=None):
+        count = len(requests)
+        if pending:
+            message.fill(pending)
         reply = submit(plan, name)
+        if pending:
+            check_request(count, pending)
+        else:
+            assert len(requests) == count, "An empty message must not trigger another intent"
         trip = reply.request.post_data_json
         assert trip["gate"] == gate and trip["origin"] == "3F"
-        for key in ("age", "age_group", "wheelchair", "walk_mps", "support", "travel_profile"):
+        for key in ("age", "age_group", "wheelchair", "walk_mps", "support", "travel_profile", "message"):
             assert f'"{key}"' not in reply.request.post_data, f"Private field in plan: {key}"
         result = reply.json()
         check_route(result, speed)
         expect(button("开始 Live")).to_be_enabled()
         return trip, result
+
+    def manual_plan(gate):
+        button("自行填写到达时间").click()
+        page.get_by_role("combobox", name="室内起点").select_option("3F")
+        page.get_by_label("到达室内起点").fill("2027-03-13T14:00")
+        trip, route = itinerary("规划至登机口", gate, 0.8)
+        assisted(route)
+        return trip, route
 
     def assisted(result):
         assert result["step_free"]
@@ -82,6 +128,9 @@ def check(page, url, width):
 
     # No profile is required. An untouched ticket keeps the familiar direct demo.
     home()
+    for old in ("喝咖啡", "用餐", "逛免税店"):
+        expect(button(old)).to_have_count(0)
+    expect(button("发送需求")).to_be_disabled()
     capture("home")
     button("设置出行偏好").click()
     dialog = page.get_by_role("dialog", name="出行偏好", exact=True)
@@ -91,7 +140,7 @@ def check(page, url, width):
     button("跳过").click()
     expect(dialog).not_to_be_visible()
     original, direct = itinerary("试跑全程", "B268", 68 / 60)
-    assert not writes and not original.get("stops") and not original.get("shops")
+    assert not requests and not writes and not original.get("stops") and not original.get("shops")
     assert not direct["step_free"]
 
     home()
@@ -112,21 +161,29 @@ def check(page, url, width):
     expect(ticket).not_to_contain_text("轮椅")
     expect(ticket).not_to_contain_text(re.compile(r"(?<!\d)73(?!\d)"))
 
-    # Duty-free shopping can be requested before a gate is known.
-    for name in ("喝咖啡", "用餐", "逛免税店"):
-        button(name).click()
-        expect(button(name)).to_have_attribute("aria-pressed", "true")
-    page.get_by_role("combobox", name="喝咖啡停留时间").select_option("15")
-    page.get_by_role("combobox", name="登机口", exact=True).select_option("A145")
+    # A second message updates the coffee instead of adding a duplicate,
+    # preserves duty-free shopping and does not include the private ticket.
+    first = send(both)
+    assert first["stops"][0]["kind"] == "cafe" and first["shops"]
+    expect(needs).to_contain_text("咖啡")
+    expect(needs).to_contain_text("免税")
+    expect(message).to_have_value("")
+    page.get_by_label("航班号（选填）").fill("CZ3101")
+    gate_field.select_option("A145")
     page.get_by_label("登机截止", exact=True).fill("2027-03-13T17:30")
+    updated = send("咖啡改成15分钟，再去用餐20分钟", gate="A145", stops=[("cafe", 10)], shops=[15])
+    assert updated["shops"] == first["shops"]
+    expect(needs).to_contain_text("咖啡")
+    expect(needs).to_contain_text("餐")
+    expect(message).to_have_value("")
     capture("ticket")
-    button("下一步 · 前往机场").click()
-    button("自行填写到达时间").click()
-    page.get_by_role("combobox", name="室内起点").select_option("3F")
-    page.get_by_label("到达室内起点").fill("2027-03-13T14:00")
-    international, route = itinerary("规划至登机口", "A145", 0.8)
-    assisted(route)
-    assert international["shops"] and {"food", "cafe"} <= {s["kind"] for s in international["stops"]}
+    button(next_step).click()
+    international, route = manual_plan("A145")
+    assert len(requests) == 2
+    assert international["shops"] == first["shops"]
+    assert sorted((s["kind"], s["minutes"]) for s in international["stops"]) == [
+        ("cafe", 15), ("food", 20),
+    ]
     stages = route["stages"]
     assert any(s["kind"] == "cafe" and s["service_s"] == 900 for s in stages)
     assert any(s["kind"] == "food" and s["floor"] == "4F" for s in stages)
@@ -135,11 +192,24 @@ def check(page, url, width):
     assert any(v["node"] == "duty" for v in route["schedule"]["visits"])
     capture("international")
 
-    # The same guest's private preferences survive a reload. A coffee request
-    # alone keeps the domestic sample and never adds duty-free shopping.
+    # Selecting a domestic gate drops shopping immediately. Next also consumes
+    # a pending edit before switching to the airport access screen.
     home()
-    button("喝咖啡").click()
-    domestic, route = itinerary("试跑全程", "B268", 0.8)
+    send(both)
+    expect(needs).to_contain_text("免税")
+    gate_field.select_option("B268")
+    page.get_by_label("登机截止", exact=True).fill("2027-03-13T17:30")
+    send("咖啡改成5分钟", trigger=next_step, gate="B268", stops=[("cafe", 10)])
+    domestic, route = manual_plan("B268")
+    assert not domestic["shops"] and not any(s["kind"] == "shop" for s in route["stages"])
+    assert any(s["kind"] == "cafe" and s["service_s"] == 300 for s in route["stages"])
+
+    # Clear the entire draft, then try the sample with an unsent coffee request.
+    home()
+    send(shopping)
+    button("清空需求").click()
+    expect(message).to_have_value("")
+    domestic, route = itinerary("试跑全程", "B268", 0.8, coffee)
     assisted(route)
     assert not domestic["shops"] and not any(s["kind"] == "shop" for s in route["stages"])
     assert any(s["kind"] == "cafe" for s in route["stages"])
@@ -151,16 +221,14 @@ def check(page, url, width):
 
     # Choosing duty-free shopping without a ticket selects an international demo.
     home()
-    button("逛免税店").click()
-    sample, route = itinerary("试跑全程", "A145", 0.8)
+    sample, route = itinerary("试跑全程", "A145", 0.8, shopping)
     assert sample["shops"] and any(s["kind"] == "shop" for s in route["stages"])
 
     # The earlier departure in the international sample leaves room for
     # all three default visits, including accessible dining on another floor.
     home()
-    for name in ("用餐", "喝咖啡", "逛免税店"):
-        button(name).click()
-    _, combined = itinerary("试跑全程", "A145", 0.8)
+    text = "我想先喝咖啡10分钟，然后用餐20分钟，最后逛免税店15分钟"
+    _, combined = itinerary("试跑全程", "A145", 0.8, text)
     assisted(combined)
     assert combined["schedule"]["status"] == "ok"
     assert len(combined["schedule"]["visits"]) == 3
@@ -176,8 +244,7 @@ def check(page, url, width):
     estimate = submit(profile, "保存偏好").request.post_data_json
     assert estimate == {"walk_mps": None, "wheelchair": False} and len(writes) == 2
     expect(dialog).not_to_be_visible()
-    button("喝咖啡").click()
-    _, route = itinerary("试跑全程", "B268", 54 / 60)
+    _, route = itinerary("试跑全程", "B268", 54 / 60, coffee)
     assert not route["step_free"]
     assert any(s["kind"] == "cafe" for s in route["stages"])
     # The same private settings are reachable after planning. Clearing from
@@ -197,9 +264,7 @@ def check(page, url, width):
 
     # Overlong optional stops can be dropped without editing the flight.
     home()
-    button("用餐").click()
-    page.get_by_role("combobox", name="用餐停留时间").select_option("120")
-    _, late = itinerary("试跑全程", "B268", 68 / 60)
+    _, late = itinerary("试跑全程", "B268", 68 / 60, "我想用餐，停留120分钟")
     assert late["schedule"]["status"] == "late"
     capture("late")
     trip, short = itinerary("取消餐饮和免税停留", "B268", 68 / 60)

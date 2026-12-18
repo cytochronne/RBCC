@@ -60,6 +60,16 @@ def _limits(kind):
     return values
 
 
+def enabled(kind: Literal["chat", "ticket"]) -> bool:
+    """Advertise only enabled features. Dispatch still has to reserve each call."""
+    if os.getenv("RBCC_CAMPUS") != "1":
+        return True
+    try:
+        return all(_limits(kind))
+    except (Blocked, ValueError):
+        return False
+
+
 def reserve(kind: Literal["chat", "ticket"], budget: Budget | None):
     """A short writer transaction. No connection survives the return to the caller."""
     if os.getenv("RBCC_CAMPUS") != "1":
