@@ -83,17 +83,23 @@ class Settings:
             # No wildcard, public interface, hostname or forwarded client address.
             address = IPv4Address(os.environ.get("RBCC_CAMPUS_BIND", ""))
             invite = os.environ.get("RBCC_LAN_INVITE", "")
+            campus_range = (
+                os.getenv("RBCC_LAN_NEARBY") == "1"
+                and address in PRIVATE[0]
+                and networks == (IPv4Network((address, 16), strict=False),)
+            )
+            direct = any(
+                address in block and all(
+                    isinstance(net, IPv4Network) and net.prefixlen >= 22 and net.subnet_of(block)
+                    for net in networks
+                )
+                for block in PRIVATE
+            )
             if (
                 origin != f"http://{address}:8771"
                 or not re.fullmatch("[a-z0-9]{8}", invite)
                 or any(os.getenv(k) for k in ("RBCC_TLS_CERT", "RBCC_TLS_KEY"))
-                or not any(
-                    address in block and all(
-                        isinstance(net, IPv4Network) and net.prefixlen >= 22 and net.subnet_of(block)
-                        for net in networks
-                    )
-                    for block in PRIVATE
-                )
+                or not (direct or campus_range)
             ):
                 raise ValueError("Invalid private LAN address or invitation.")
             return cls(origin, networks, code.encode(), "/" + invite)

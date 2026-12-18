@@ -85,7 +85,8 @@ def _page(url: str, lan: bool, relay: bool = False) -> str:
         first_title="分享期间" if lan else "iPhone",
         first_text="保持 Mac 唤醒、终端打开。在终端按 Ctrl+C 结束分享。" if lan else "Safari 分享 → 添加到主屏幕",
         second_title="连不上？" if lan else "安卓",
-        second_text="若校园网隔离设备，即使连上同一 Wi-Fi 也可能无法访问。" if lan else "Chrome 菜单 → 安装云途",
+        second_text="若校园网隔离设备，同一 Wi-Fi 也可能无法访问。可让 Mac 连手机热点，再双击 Yuntu.command。"
+        if lan else "Chrome 菜单 → 安装云途",
         qr=_qr_svg(url),
         url=html.escape(url, quote=True),
     )

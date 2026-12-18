@@ -24,7 +24,9 @@ python3 -m venv .venv
 ./Yuntu-Share.command
 ```
 
-Mac 自动准备 Cloudflare 临时隧道并弹出二维码。手机用流量或 Wi-Fi 扫码，演示结束按 **Control + C**。完整链接能从公网访问，会使用 Mac 上的 AI 额度，请只发给参与演示的人。使用虚构信息。详见[跨网分享](doc/campus.md)。
+Mac 弹出「临时公网分享」时，手机用流量或 Wi-Fi 扫码。如果连接 Cloudflare 失败，启动器会提示失败阶段，切换为「局域网演示」。此时手机需与 Mac 连同一个允许设备互访的 Wi-Fi。演示结束按 **Control + C**。公网链接能使用 Mac 上的 AI 额度，请只发给参与演示的人。使用虚构信息。详见[跨网分享](doc/campus.md)。
+
+**赶着录屏时**，直接运行 `./Yuntu.command --nearby`，不用等待 Cloudflare。该模式支持同一 10.x 校园网内分在不同小网段的设备。如果学校隔离设备，可以让 Mac 连接手机个人热点，再双击 `Yuntu.command`，用手机扫描新的二维码。
 
 ## Mac 校园网扫码试用
 

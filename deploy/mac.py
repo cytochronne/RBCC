@@ -77,9 +77,13 @@ def network() -> tuple[str, IPv4Interface]:
     return device, interface
 
 
-def scope(interface: IPv4Interface, phones: list[str]) -> str:
+def scope(interface: IPv4Interface, phones: list[str], *, nearby=False) -> str:
     subnet = interface.network
     if not phones:
+        # Private 10.x campus networks can put classmates on separate subnets.
+        # Never expand a home network or a phone hotspot.
+        if nearby and interface.ip in PRIVATE[0]:
+            return str(IPv4Network((interface.ip, 16), strict=False))
         return str(IPv4Network((interface.ip, max(22, subnet.prefixlen)), strict=False))
     result = []
     for phone in dict.fromkeys(phones):
@@ -89,8 +93,8 @@ def scope(interface: IPv4Interface, phones: list[str]) -> str:
             raise ConfigurationError("--phone 只接受单个手机 IPv4 地址，可重复指定。") from None
         # On large campuses, two devices on the same WLAN can be on different
         # subnets. Allow an explicitly named peer, never the entire wider range.
-        nearby = IPv4Network((interface.ip, 16), strict=False)
-        if (ip not in subnet and ip not in nearby) or ip in (
+        local_range = IPv4Network((interface.ip, 16), strict=False)
+        if (ip not in subnet and ip not in local_range) or ip in (
             interface.ip,
             subnet.network_address,
             subnet.broadcast_address,
@@ -287,7 +291,6 @@ def _share():
     _prepare_store()
     db = PILOT / "share.sqlite"
     _private(db)
-    settings["RBCC_DB"] = str(db)
 
     def ready(url):
         show_limits()
@@ -295,12 +298,19 @@ def _share():
         show_url(url)
         print("手机可使用 Wi-Fi 或流量。保持 Mac 唤醒，按 Control + C 停止分享。", flush=True)
 
-    relay.run(PILOT, settings, ready)
+    try:
+        relay.run(PILOT, {**settings, "RBCC_DB": str(db)}, ready)
+    except relay.Unavailable as exc:
+        print(f"跨网分享未连接。{exc}", flush=True)
+        print("切换到校内直连。请让手机连接与 Mac 相同的 Wi-Fi，使用接下来显示的二维码。", flush=True)
+        return settings
+    return None
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--share", action="store_true", help="通过 Cloudflare 临时分享给其他网络的手机")
+    parser.add_argument("--nearby", action="store_true", help="直接使用内网分享，支持同一 10.x 校园网的不同子网")
     parser.add_argument("--domain", help="已解析到本机的校内分享域名，如 yuntu.example.edu")
     parser.add_argument("--cert", metavar="PATH", help="对应的完整 PEM 证书链文件")
     parser.add_argument("--key", metavar="PATH", help="对应的私钥文件，仅本人可读")
@@ -317,15 +327,19 @@ def main(argv=None):
         return 1
     previous = os.umask(0o077)
     try:
+        fallback_settings = None
+        if (args.share or args.nearby) and (args.phone or args.domain or args.cert or args.key
+                                           or (args.share and args.nearby)):
+            raise ConfigurationError("请单独使用 --share 或 --nearby。")
         if args.share:
-            if args.phone or args.domain or args.cert or args.key:
-                raise ConfigurationError("跨网分享请单独使用 --share。")
-            _share()
-            return 0
+            fallback_settings = _share()
+            if fallback_settings is None:
+                return 0
         domain = _domain(args)
         device, interface = network()
         address = interface.ip
-        clients = scope(interface, args.phone)
+        nearby = args.nearby or fallback_settings is not None
+        clients = scope(interface, args.phone, nearby=nearby)
         lan = domain is None
         port = campus.LAN_PORT if lan else HTTPS_PORT
         campus.check_bind(str(address), port)
@@ -343,7 +357,7 @@ def main(argv=None):
             settings.update(RBCC_TLS_CERT=str(cert), RBCC_TLS_KEY=str(key))
             url = origin = f"https://{domain}:{port}"
             invite = None
-        settings.update(model_settings())
+        settings.update(fallback_settings if fallback_settings is not None else model_settings())
         _prepare_store()
         db = PILOT / ("lan.sqlite" if lan else "pilot.sqlite")
         _private(db)
@@ -357,7 +371,7 @@ def main(argv=None):
                 "RBCC_CAMPUS_CODE": code,
                 "RBCC_DB": str(db),
             },
-            mac_lan_invite=invite,
+            mac_lan_invite=invite, nearby=nearby,
         )
         show_limits()
         show_invite(url, lan=lan)
@@ -365,6 +379,8 @@ def main(argv=None):
         if lan:
             print("HTTP 未加密。请只用虚构信息，勿输入个人信息或密码。")
             print("在同一校网扫码访问。重新启动后请分享新链接。")
+            if nearby:
+                print("校网无法互访时，让 Mac 连手机热点，再双击 Yuntu.command。")
         else:
             print("手机需连接同一校网并已信任签发机构。若浏览器出现证书警告，请停止访问并核对 DNS 和证书。")
             print(f"本次访客口令  {code}\n请单独告知试用者。")

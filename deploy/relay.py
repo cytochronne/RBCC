@@ -31,7 +31,35 @@ CHECKSUM = {
     "amd64": "9baf2bba0c2d8e7cf4e78e7a452cd69a045d4c02d4b46e2267d2bb8e5230bbe7",
 }
 URL = re.compile(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com(?=\s|[|\"/]|$)")
-CONNECT_ERROR = "未连上 Cloudflare。可让 Mac 换个网络，再双击 Yuntu-Share.command。"
+
+
+class Unavailable(ConfigurationError):
+    """The connector failed before any public invitation was shown."""
+
+
+def _reason(line):
+    # Do not echo raw child output (URLs, credentials, local paths, IPs).
+    text = line.lower()
+    status = re.search(r"(?:status(?: code)?[ :]+|http/\S+ )([45]\d{2})\b", text)
+    if status:
+        code = status[1]
+        if code == "429":
+            return "Cloudflare 暂时限制了申请次数（HTTP 429）。"
+        return f"Cloudflare 未能提供临时网址（HTTP {code}）。"
+    if "flag provided but not defined" in text or "incorrect usage" in text:
+        return "当前 cloudflared 版本不支持启动参数。"
+    if "x509:" in text or "certificate verify failed" in text:
+        return "Mac 无法验证 Cloudflare 的服务证书。"
+    if "failed to fetch features" in text or "icmp proxy" in text:
+        return None  # Non-fatal startup notices.
+    if any(t in text for t in ("no such host", "srv record", "failed to resolve", "lookup ", "dns resolution")):
+        return "当前网络无法解析 Cloudflare 的地址。"
+    if any(t in text for t in ("connection refused", "connection reset", "network is unreachable",
+                                "no route to host", "connection denied")):
+        return "与 Cloudflare 的网络连接被拒绝或中断。"
+    if "timeout" in text or "timed out" in text or "deadline exceeded" in text:
+        return "连接 Cloudflare 超时。"
+    return None
 
 
 def _environment(home):
@@ -50,7 +78,7 @@ def connector(folder: Path) -> Path:
         return Path(existing)
     arch = {"arm64": "arm64", "x86_64": "amd64"}.get(platform.machine())
     if not arch:
-        raise ConfigurationError("未能识别 Mac 芯片，请先安装 cloudflared。")
+        raise Unavailable("未能识别 Mac 芯片，请先安装 cloudflared。")
     target = folder / f"cloudflared-{VERSION}-{arch}"
     if target.is_file() and not target.is_symlink() and _verify(target, arch):
         return target
@@ -77,33 +105,39 @@ def connector(folder: Path) -> Path:
             binary.chmod(0o700)
             binary.replace(target)
     except (KeyError, ValueError, OSError, EOFError, tarfile.TarError, subprocess.SubprocessError):
-        raise ConfigurationError(
+        raise Unavailable(
             "跨网工具下载或校验失败。请换网络重试，或安装 cloudflared 后重新启动。"
         ) from None
     return target
 
 
 @contextmanager
-def tunnel(binary, port, timeout=45):
+def tunnel(binary, port, timeout=28):
     """Wait for registration, not just the early URL announcement. Always reap the child."""
     with tempfile.TemporaryDirectory() as tmp:
+        pidfile = Path(tmp) / "connected.pid"
         config = Path(tmp) / "config.yml"
         config.write_text("{}\n")
         args = [
             str(binary), "tunnel", "--config", str(config), "--no-autoupdate",
-            "--protocol", "http2", "--no-chunked-encoding", "--grace-period", "2s",
+            "--protocol", "auto", "--retries", "1", "--pidfile", str(pidfile),
+            "--no-chunked-encoding", "--grace-period", "2s",
             "--metrics", LOOPBACK + ":0", "--url", f"http://{LOOPBACK}:{port}",
         ]
-        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, env=_environment(tmp), cwd=tmp)
+        try:
+            child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, env=_environment(tmp), cwd=tmp)
+        except OSError:
+            raise Unavailable("Mac 未能运行 cloudflared。") from None
         registered = threading.Event()
-        origin = None
+        origin = reason = None
 
         def read_status():
-            nonlocal origin
+            nonlocal origin, reason
             # Do not log URLs or pass through diagnostics that may contain private data.
             for raw in child.stdout:
-                line = raw.decode(errors="replace")
+                line = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
+                reason = _reason(line) or reason
                 if origin is None and (match := URL.search(line)):
                     origin = match[0]
                 if "Registered tunnel connection" in line:
@@ -114,11 +148,22 @@ def tunnel(binary, port, timeout=45):
         try:
             deadline = time.monotonic() + timeout
             while child.poll() is None and time.monotonic() < deadline:
+                # cloudflared writes this private file only after connecting.
+                # Also recognize registration logs from older Homebrew releases.
+                if not registered.is_set() and pidfile.is_file() and pidfile.read_text().strip() == str(child.pid):
+                    registered.set()
                 if origin and registered.is_set():
                     yield origin, child
                     return
                 time.sleep(0.1)
-            raise ConfigurationError(CONNECT_ERROR)
+            status = child.poll()
+            if status is not None:
+                reader.join(timeout=1)
+            if registered.is_set() and not origin:
+                raise Unavailable("Cloudflare 已连接，但未返回可用的临时网址。")
+            stage = "已获取临时网址，隧道未连通" if origin else "还未取得临时网址"
+            detail = reason or ("连接超时。" if status is None else f"连接程序退出（{status}）。")
+            raise Unavailable(f"{stage}。{detail}")
         finally:
             if child.poll() is None:
                 child.terminate()

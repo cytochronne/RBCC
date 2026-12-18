@@ -16,7 +16,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from deploy import campus, mac
+from deploy import campus, mac, relay
 
 
 class TTY(io.StringIO):
@@ -209,6 +209,45 @@ class MacTest(unittest.TestCase):
             self.assertEqual(run.call_args.args[1]["OPENAI_API_KEY"], "model-secret")
             self.assertEqual(run.call_args.args[1]["RBCC_DB"], str(self.store / "share.sqlite"))
             self.probe.bind.assert_not_called()
+
+    def test_unavailable_tunnel_falls_back_to_campus_link_without_second_key_prompt(self):
+        self.password.return_value = "temporary-secret"
+        with patch.object(relay, "run", side_effect=relay.Unavailable("网络连接超时。")):
+            code, output, qr = self.launch("--share")
+        self.assertEqual(code, 0, output)
+        self.assertIn("网络连接超时", output)
+        self.assertIn("切换到校内直连", output)
+        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.0.0/16")
+        self.assertEqual(os.environ["RBCC_CAMPUS_BIND"], "10.4.161.18")
+        self.assertEqual(os.environ["RBCC_LAN_NEARBY"], "1")
+        self.assertEqual(os.environ["RBCC_DB"], str(self.store / "lan.sqlite"))
+        self.assertNotIn("RBCC_RELAY_INVITE", os.environ)
+        self.password.assert_called_once()
+        self.assertEqual(os.environ["OPENAI_API_KEY"], "temporary-secret")
+        self.assertNotIn("temporary-secret", output)
+        qr.add_data.assert_called_once_with("http://10.4.161.18:8771/" + os.environ["RBCC_LAN_INVITE"])
+        self.serve.assert_called_once()
+        self.assertEqual(self.serve.call_args.kwargs["host"], "10.4.161.18")
+
+    def test_nearby_does_not_open_public_tunnel_or_expand_personal_hotspot(self):
+        self.configure("RBCC_OFFLINE=1\n")
+        with patch.object(relay, "run") as run:
+            self.assertEqual(self.launch("--nearby")[0], 0)
+            self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.0.0/16")
+            self.assertEqual(self.launch("--nearby", "--phone", "10.4.168.56")[0], 1)
+            self.assertEqual(self.launch("--nearby", "--share")[0], 1)
+            self.assertEqual(self.launch()[0], 0)
+            self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.160.0/22")
+            self.assertNotIn("RBCC_LAN_NEARBY", os.environ)
+            run.assert_not_called()
+        self.assertEqual(mac.scope(IPv4Interface("172.20.10.2/28"), [], nearby=True), "172.20.10.0/28")
+        self.assertEqual(mac.scope(IPv4Interface("192.168.2.5/24"), [], nearby=True), "192.168.2.0/24")
+
+    def test_cancelling_share_or_failing_app_config_never_starts_lan(self):
+        for error, status in [(KeyboardInterrupt, 0), (campus.ConfigurationError("配置错误"), 1)]:
+            with patch.object(relay, "run", side_effect=error):
+                self.assertEqual(self.launch("--share")[0], status)
+                self.serve.assert_not_called()
 
     def test_port_conflict_stops_before_any_prompt_or_invitation(self):
         self.probe.bind.side_effect = OSError("secret")

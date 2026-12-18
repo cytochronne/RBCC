@@ -125,6 +125,46 @@ class RelayTest(unittest.TestCase):
         child.terminate.assert_called_once()
         child.wait.assert_called_once()
 
+    def test_connection_signal_works_without_exact_log_line(self):
+        child = Mock(pid=43219)
+        child.poll.return_value = None
+        child.stdout = io.BytesIO(f"INF | {self.origin} |\n".encode())
+
+        def launch(args, **_kwargs):
+            self.assertEqual(args[args.index("--protocol") + 1], "auto")
+            file = Path(args[args.index("--pidfile") + 1])
+            file.write_text(str(child.pid))
+            return child
+
+        with (
+            patch.object(subprocess, "Popen", side_effect=launch),
+            relay.tunnel("cloudflared", 18482, timeout=1) as (origin, process),
+        ):
+            self.assertEqual(origin, self.origin)
+            self.assertIs(process, child)
+        child.terminate.assert_called_once()
+
+    def test_early_failures_explain_stage_without_leaking_logs(self):
+        for log, expected in [
+            ("quick tunnel provisioning failed with status 429", "HTTP 429"),
+            ("error: lookup api.trycloudflare.com: no such host", "无法解析"),
+            ("x509: certificate signed by unknown authority", "证书"),
+            (f"INF | {self.origin} |\nERR failed to dial QUIC: i/o timeout", "已获取临时网址"),
+            ("flag provided but not defined", "启动参数"),
+            ("unknown error", "退出（2）"),
+        ]:
+            child = Mock()
+            child.poll.return_value = 2
+            child.stdout = io.BytesIO((log + " sensitive-value\n").encode())
+            with (
+                patch.object(subprocess, "Popen", return_value=child),
+                self.assertRaisesRegex(relay.Unavailable, expected) as caught,
+                relay.tunnel("cloudflared", 18482, timeout=1),
+            ):
+                self.fail("must not serve a failed tunnel")
+            self.assertNotIn("sensitive-value", str(caught.exception))
+            self.assertNotIn(self.origin, str(caught.exception))
+
     def test_no_invite_if_registration_fails_and_kill_stuck_connector(self):
         child = Mock()
         child.poll.return_value = None
