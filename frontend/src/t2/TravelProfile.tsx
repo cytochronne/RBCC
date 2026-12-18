@@ -3,11 +3,12 @@ import {
   Check,
   ChevronRight,
   Footprints,
+  Info,
   LockKeyhole,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { request } from "../model";
+import { lan, request } from "../model";
 import "./travel-profile.css";
 
 export function ProfileEntry({
@@ -32,7 +33,7 @@ export function ProfileEntry({
         <SlidersHorizontal />
       </span>
       <span>
-        <strong>出行偏好</strong>
+        <strong>{lan ? "模拟旅客 · 出行偏好" : "出行偏好"}</strong>
         <small>{configured ? "已应用偏好" : "选填"} · 自动估算步速</small>
       </span>
       <b>
@@ -85,7 +86,7 @@ export function TravelProfile({
     } catch {
       warn(
         (clearing ? "清除失败。" : "保存失败。") +
-          "请检查网络或登录状态后重试。",
+          (lan ? "请检查网络后重试。" : "请检查网络或登录状态后重试。"),
       );
     } finally {
       setBusy(false);
@@ -109,9 +110,11 @@ export function TravelProfile({
           <h2 id="travel-title">出行偏好</h2>
           {!clearing && (
             <p>
-              {configured
-                ? "原设置已隐藏，未填写的项目保持不变。"
-                : "两项均可选填，跳过也能规划行程。"}
+              {lan
+                ? "请为模拟旅客填写虚构信息。"
+                : configured
+                  ? "原设置已隐藏，未填写的项目保持不变。"
+                  : "两项均可选填，跳过也能规划行程。"}
             </p>
           )}
         </div>
@@ -135,7 +138,11 @@ export function TravelProfile({
         {clearing ? (
           <div className="travel-clear-note" role="alert">
             <strong>确定清除出行偏好？</strong>
-            <p>将清除年龄和轮椅需求，保留其他个人资料与本次停留安排。</p>
+            <p>
+              {lan
+                ? "将清除模拟旅客的年龄和轮椅需求，保留本次停留安排。"
+                : "将清除年龄和轮椅需求，保留其他个人资料与本次停留安排。"}
+            </p>
           </div>
         ) : (
           <fieldset disabled={busy} className="travel-fields">
@@ -181,13 +188,24 @@ export function TravelProfile({
               </p>
             </fieldset>
             <p className="travel-notice">
-              <LockKeyhole />
-              <span>
-                {guest
-                  ? "访客偏好仅在本次会话内有效，切换账号后不保留。"
-                  : "偏好会保存至当前账号，下次登录继续使用。"}
-                这两项资料由服务端加密保存，不发送给 AI。请使用演示数据。
-              </span>
+              {lan ? (
+                <>
+                  <Info />
+                  <span>
+                    校内演示使用未加密连接，请勿填写真实年龄或健康信息。
+                  </span>
+                </>
+              ) : (
+                <>
+                  <LockKeyhole />
+                  <span>
+                    {guest
+                      ? "访客偏好仅在本次会话内有效，切换账号后不保留。"
+                      : "偏好会保存至当前账号，下次登录继续使用。"}
+                    这两项资料由服务端加密保存，不发送给 AI。请使用演示数据。
+                  </span>
+                </>
+              )}
             </p>
           </fieldset>
         )}

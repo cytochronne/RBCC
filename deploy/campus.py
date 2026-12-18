@@ -1,7 +1,8 @@
-"""Run one direct HTTPS server on an approved campus interface."""
+"""Serve managed campus HTTPS or the Mac launcher’s temporary private HTTP link."""
 
 import argparse
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -16,6 +17,7 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / ".env.campus"
+LAN_PORT = 8771
 LIMITS = {
     f"RBCC_{service}_{limit}"
     for service in ("CHAT", "TICKET")
@@ -70,7 +72,7 @@ def load_settings():
     return dotenv_values(CONFIG, encoding="utf-8-sig", interpolate=False)
 
 
-def apply_settings(values: dict):
+def apply_settings(values: dict, *, mac_lan_invite: str | None = None):
     if values.keys() - ALLOWED or any(
         not isinstance(v, str) or any(c in v for c in "\x00\r\n") for v in values.values()
     ):
@@ -80,6 +82,14 @@ def apply_settings(values: dict):
     for key in LIMITS & values.keys():
         if not values[key].isascii() or not values[key].isdecimal():
             raise ConfigurationError("校园试用额度必须是非负整数。")
+    # Only the Mac launcher may opt into cleartext, with a fresh invitation
+    # supplied in memory. The dotenv allowlist has no LAN switch.
+    if mac_lan_invite is not None:
+        if (not re.fullmatch(r"[a-z0-9]{8}", mac_lan_invite)
+                or {"RBCC_TLS_CERT", "RBCC_TLS_KEY"} & values.keys()):
+            raise ConfigurationError("本机分享临时链接无效或混用了 HTTPS 配置。")
+        values = {**values, "RBCC_LAN": "1", "RBCC_LAN_INVITE": mac_lan_invite,
+                  "RBCC_TICKET_DAILY_LIMIT": "0"}
     # A developer shell may contain custom endpoints, an employee key or
     # provider credentials. Never combine those with the campus credentials.
     for name in list(os.environ):
@@ -92,11 +102,14 @@ def apply_settings(values: dict):
     try:
         settings = Settings.from_env()
     except ValueError:
+        if mac_lan_invite is not None:
+            raise ConfigurationError("请核对本机分享地址和访问网段。") from None
         raise ConfigurationError("请核对 HTTPS 地址、校园 CIDR 列表和独立的校内访问口令。") from None
     if os.environ["RBCC_OFFLINE"] == "0" and not os.getenv("OPENAI_API_KEY"):
         if not os.getenv("DEEPSEEK_API_KEY"):
             raise ConfigurationError("在线模式需要模型密钥。完全离线请明确设置 RBCC_OFFLINE=1。")
-        print("未配置 OPENAI_API_KEY，机票图片识别不可用。")
+        if mac_lan_invite is None:
+            print("未配置 OPENAI_API_KEY，机票图片识别不可用。")
     return urlsplit(settings.origin)
 
 
@@ -136,18 +149,34 @@ def filepath(name, default=""):
     return str(location)
 
 
-def preflight(values=None):
-    origin = apply_settings(load_settings() if values is None else values)
+def check_bind(address: str, port: int = 0):
     try:
-        bind = ip_address(os.getenv("RBCC_CAMPUS_BIND", ""))
+        bind = ip_address(address)
         addr = getattr(bind, "ipv4_mapped", None) or bind
         if (addr.is_unspecified or addr.is_multicast or "%" in str(bind)
                 or (addr.version == 4 and addr.is_reserved)):
             raise ValueError
         with socket.socket(socket.AF_INET if bind.version == 4 else socket.AF_INET6) as probe:
-            probe.bind((str(bind), 0))
+            if port:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind((str(bind), port))
     except (ValueError, OSError):
+        if port:
+            raise ConfigurationError(f"本机校网地址或端口 {port} 不可用。请检查网络并先停止已有的云途服务。") from None
         raise ConfigurationError("RBCC_CAMPUS_BIND 必须是本机的一个具体校网 IP。") from None
+    return bind
+
+
+def preflight(values=None, *, mac_lan_invite: str | None = None):
+    if values is None:
+        if mac_lan_invite is not None:
+            raise ConfigurationError(".env.campus 仅支持 HTTPS。")
+        values = load_settings()
+    origin = apply_settings(values, mac_lan_invite=mac_lan_invite)
+    bind = check_bind(os.getenv("RBCC_CAMPUS_BIND", ""), LAN_PORT if mac_lan_invite is not None else 0)
+    if mac_lan_invite is not None:
+        os.environ["RBCC_DB"] = filepath("RBCC_DB", ".rbcc/lan.sqlite")
+        return {"host": str(bind), "port": LAN_PORT, "log_level": "warning"}
     try:
         address = ip_address(origin.hostname)
     except ValueError:

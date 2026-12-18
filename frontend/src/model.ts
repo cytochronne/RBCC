@@ -1,6 +1,9 @@
 export const campus =
   typeof document !== "undefined" &&
   document.documentElement.hasAttribute("data-campus");
+export const lan =
+  typeof document !== "undefined" &&
+  document.documentElement.hasAttribute("data-lan");
 
 export class ApiError extends Error {
   constructor(

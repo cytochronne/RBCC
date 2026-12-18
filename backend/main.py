@@ -37,16 +37,20 @@ def create_app():
     mode = os.getenv("RBCC_CAMPUS", "0")
     if mode not in ("0", "1"):
         raise ValueError("RBCC_CAMPUS must be 0 or 1.")
+    if mode != "1" and os.getenv("RBCC_LAN", "0") != "0":
+        raise ValueError("LAN sharing requires the campus launcher.")
     settings = campus.Settings.from_env() if mode == "1" else None
+    lan = bool(settings and settings.lan)
     app = FastAPI(
         title="Yuntu 云途 | Baiyun T2",
         version=WEB_VERSION,
         openapi_url=None if settings else "/openapi.json",
     )
-    app.include_router(accounts.routes(connect, staff_enabled=settings is None))
-    app.include_router(access.routes(connect))
-    app.include_router(t2.routes(connect))
-    app.include_router(tickets.routes(connect))
+    app.include_router(accounts.routes(connect, staff_enabled=settings is None, lan=lan))
+    if not lan:
+        app.include_router(access.routes(connect))
+        app.include_router(tickets.routes(connect))
+    app.include_router(t2.routes(connect, lan=lan))
     app.include_router(equipment.routes(connect))
     app.add_exception_handler(RequestValidationError, invalid_data)
 
@@ -66,18 +70,24 @@ def create_app():
         headers = {"Cache-Control": "no-store"}
         if settings:
             html = (WEB / "index.html").read_text(encoding="utf-8")
-            return HTMLResponse(html.replace("<html ", "<html data-campus "), headers=headers)
+            marker = "data-campus data-lan" if lan else "data-campus"
+            if lan:
+                html = html.replace('<link rel="manifest" href="/manifest.webmanifest" />', "")
+            return HTMLResponse(html.replace("<html ", f"<html {marker} "), headers=headers)
         return FileResponse(WEB / "index.html", headers=headers)
 
-    @app.get("/manifest.webmanifest", include_in_schema=False)
-    def manifest():
-        return FileResponse(PUBLIC / "manifest.webmanifest", media_type="application/manifest+json",
-                            headers={"Cache-Control": "no-cache"})
+    if lan:
+        app.add_api_route(settings.invite_path, index, methods=["GET"], include_in_schema=False)
+    else:
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        def manifest():
+            return FileResponse(PUBLIC / "manifest.webmanifest", media_type="application/manifest+json",
+                                headers={"Cache-Control": "no-cache"})
 
-    @app.get("/sw.js", include_in_schema=False)
-    def worker():
-        return FileResponse(PUBLIC / "sw.js", media_type="application/javascript",
-                            headers={"Cache-Control": "no-cache"})
+        @app.get("/sw.js", include_in_schema=False)
+        def worker():
+            return FileResponse(PUBLIC / "sw.js", media_type="application/javascript",
+                                headers={"Cache-Control": "no-cache"})
 
     app.mount("/app", StaticFiles(directory=PUBLIC / "app", check_dir=False), name="app")
     app.mount("/assets", StaticFiles(directory=WEB / "dist", check_dir=False), name="assets")

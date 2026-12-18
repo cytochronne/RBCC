@@ -1,5 +1,5 @@
 #!/bin/bash
-# Finder and Terminal both start this script from the project directory.
+# Double-click for a temporary LAN link. Explicit --domain/--cert/--key retain HTTPS.
 set -eu
 umask 077
 
@@ -13,7 +13,8 @@ fail() {
 
 [ "$(uname -s)" = Darwin ] || fail '请在 Mac 上运行 Yuntu.command。'
 SSH_CONNECTION="${SSH_CONNECTION:-}"
-[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$SSH_CONNECTION" ] || fail '请使用 Mac 本机终端。'
+[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$SSH_CONNECTION${SSH_CLIENT:-}${SSH_TTY:-}" ] ||
+    fail '请使用 Mac 本机终端。'
 # Keep relative --cert and --key arguments relative to the caller's directory.
 caller="$PWD"
 cd "$(dirname "$0")" || fail '无法进入项目目录。'
@@ -45,4 +46,4 @@ raise SystemExit(version("qrcode") != "8.2")' 2>/dev/null; then
         -r deploy/requirements-mac.txt 2>/dev/null ||
         printf '%s\n' '二维码组件暂时无法安装，可在手机上手动输入终端显示的网址。'
 fi
-YUNTU_LAUNCH_DIR="$caller" "$python" -m deploy.mac "$@" || fail '云途未能启动，请检查上方提示。'
+YUNTU_LAUNCH_DIR="$caller" "$python" -B -m deploy.mac "$@" || fail '云途未能启动，请检查上方提示。'

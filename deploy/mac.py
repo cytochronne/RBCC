@@ -1,4 +1,4 @@
-"""在本机启动云途校园试用。每次启动前都要在 Mac 终端核对访问范围。"""
+"""在 Mac 上启动云途。默认生成同一私网可用的临时 HTTP 链接。"""
 
 import argparse
 import getpass
@@ -11,23 +11,23 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from itertools import pairwise
 from pathlib import Path
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import serialization
 from dotenv import dotenv_values
 
-from . import campus, pilot_tls
+from . import campus
 from .campus import ConfigurationError
 
 PILOT = Path.home() / "Library" / "Application Support" / "Yuntu" / "Pilot"
 ENV_FILE = campus.ROOT / ".env"
 IS_MAC = sys.platform == "darwin"
-PORT = 8443
+HTTPS_PORT = 8443
+INVITE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"
 PRIVATE = tuple(IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 MODEL_SETTINGS = campus.LIMITS | {
     "OPENAI_API_KEY",
@@ -41,7 +41,7 @@ MODEL_SETTINGS = campus.LIMITS | {
 
 
 def _run(*args):
-    # Never pass provider credentials or the access code on to Finder.
+    # Never pass provider credentials or the access code to system commands.
     return subprocess.run(
         args,
         capture_output=True,
@@ -80,7 +80,7 @@ def network() -> tuple[str, IPv4Interface]:
 def scope(interface: IPv4Interface, phones: list[str]) -> str:
     subnet = interface.network
     if not phones:
-        return str(IPv4Network((interface.ip, max(24, subnet.prefixlen)), strict=False))
+        return str(IPv4Network((interface.ip, max(22, subnet.prefixlen)), strict=False))
     result = []
     for phone in dict.fromkeys(phones):
         try:
@@ -139,7 +139,7 @@ def model_settings() -> dict[str, str]:
     if values["RBCC_OFFLINE"] == "1":
         values.pop("OPENAI_API_KEY", None)
         values.pop("DEEPSEEK_API_KEY", None)
-        print("离线模式。可使用本地行程问答，图片识别与在线模型已关闭。")
+        print("离线模式，可使用本地行程问答。")
     return values
 
 
@@ -152,7 +152,7 @@ def show_limits():
         provider = "DeepSeek" if chat[0] == deepseek.ENDPOINT else "OpenAI"
         limit = os.getenv("RBCC_CHAT_DAILY_LIMIT", str(usage.DEFAULTS["chat"][0]))
         print(f"在线问答  {provider}  全站每天最多调用 {limit} 次")
-    if vision.api_key():
+    if not os.getenv("RBCC_LAN") and vision.api_key():
         limit = os.getenv("RBCC_TICKET_DAILY_LIMIT", str(usage.DEFAULTS["ticket"][0]))
         print(f"机票识别  OpenAI  全站每天最多调用 {limit} 次")
 
@@ -198,7 +198,7 @@ def _domain(args) -> str | None:
 
 def _check_dns(host, address):
     try:
-        answers = socket.getaddrinfo(host, PORT, type=socket.SOCK_STREAM)
+        answers = socket.getaddrinfo(host, HTTPS_PORT, type=socket.SOCK_STREAM)
     except OSError:
         raise ConfigurationError("校网 DNS 无法解析该域名，请核对校方提供的域名和网络。") from None
     if {item[4][0] for item in answers} != {str(address)}:
@@ -247,93 +247,7 @@ def _verify_trust(host: str, cert: Path):
         ) from None
 
 
-def _valid(paths, address, now):
-    cert, key, root = paths
-    try:
-        leaf = x509.load_pem_x509_certificate(cert.read_bytes())
-        ca = x509.load_der_x509_certificate(root.read_bytes())
-        ca.verify_directly_issued_by(ca)
-        leaf.verify_directly_issued_by(ca)
-        for item in (ca, leaf):
-            start, end = item.not_valid_before_utc, item.not_valid_after_utc
-            if not start <= now < end or end - start > timedelta(days=7):
-                return False
-        label = ca.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
-        if not re.fullmatch(re.escape(pilot_tls.ROOT_PREFIX) + r"[0-9A-F]{8}", label):
-            return False
-        if ca.extensions.get_extension_for_class(
-            x509.BasicConstraints
-        ).value != x509.BasicConstraints(True, 0):
-            return False
-        if ca.extensions.get_extension_for_class(x509.NameConstraints).value.permitted_subtrees != [
-            x509.IPAddress(IPv4Network((address, 32)))
-        ]:
-            return False
-        if list(leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value) != [
-            x509.IPAddress(address)
-        ]:
-            return False
-        campus.check_tls(str(address), str(cert), str(key))
-        return True
-    except (
-        OSError,
-        ValueError,
-        IndexError,
-        InvalidSignature,
-        UnsupportedAlgorithm,
-        x509.ExtensionNotFound,
-    ):
-        return False
-
-
-def certificates(address: IPv4Address) -> tuple[Path, Path, Path]:
-    private = PILOT / "TLS"
-    share = PILOT / "Share"
-    _prepare_store()
-    _private(private, directory=True)
-    _private(share, directory=True)
-    paths = (
-        private / pilot_tls.CERT_FILE,
-        private / pilot_tls.KEY_FILE,
-        private / pilot_tls.ROOT_FILE,
-    )
-    public = share / pilot_tls.ROOT_FILE
-    for path in (*paths, public):
-        _private(path)
-    if not _valid(paths, address, datetime.now(UTC)):
-        with tempfile.TemporaryDirectory(dir=private) as staging:
-            issued = pilot_tls.issue(Path(staging), address)
-            for src, dest in zip(issued, paths, strict=True):
-                src.replace(dest)
-        print("已生成新证书。若手机信任过旧的云途根证书，请先移除旧证书。")
-    cert, key, root = paths
-    # Only the DER public certificate ever enters the folder revealed in Finder.
-    with tempfile.TemporaryDirectory(dir=share) as staging:
-        export = Path(staging) / public.name
-        export.write_bytes(root.read_bytes())
-        export.replace(public)
-    return cert, key, public
-
-
-def show_certificate(public: Path):
-    ca = x509.load_der_x509_certificate(public.read_bytes())
-    name = ca.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
-    print(f"\n只向自己的测试手机传送 {public.name}，不要共享其他文件。")
-    print(f"证书名称  {name}")
-    print("SHA-256  " + ca.fingerprint(hashes.SHA256()).hex(":").upper())
-    print("用隔空投送或数据线传送，核对名称和指纹后再手动安装。证书最多有效 7 天。")
-    print("iPhone 需在设置 → 通用 → 关于本机 → 证书信任设置中开启信任。")
-    print(
-        "结束后删除此证书。iPhone 在通用 → VPN 与设备管理中移除描述文件，安卓在安全设置中移除用户证书。"
-    )
-    try:
-        _run("/usr/bin/open", "-R", str(public))
-    except (OSError, subprocess.SubprocessError):
-        print(f"请在 Finder 中手动定位 {public}")
-
-
 def show_url(url: str):
-    print(f"\n手机访问  {url}")
     try:
         import qrcode
 
@@ -342,19 +256,21 @@ def show_url(url: str):
         qr.print_ascii(tty=True)
     except (ImportError, AttributeError, ValueError, OSError, RuntimeError):
         print("二维码组件不可用，请手动输入网址。")
+    # Keep the full URL visible on short Terminal windows below the QR code.
+    print(f"\n打开或分享下方完整网址\n\n  \033[1;36m{url}\033[0m\n")
 
 
-def show_invite(origin: str, *, self_test: bool):
+def show_invite(url: str, *, lan: bool):
     try:
         from .invite import write_invite
 
         path = PILOT / "Yuntu-Install.html"
         _private(path)
-        write_invite(path, origin, self_test=self_test)
+        write_invite(path, url, lan=lan)
         _run("/usr/bin/open", str(path))
     except (ImportError, ConfigurationError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-        # The installation guide is optional. Terminal access remains usable.
-        print("未能自动显示本机安装指引，请使用下方网址或二维码。")
+        # The guide is optional. Terminal access remains usable.
+        print("未能自动显示本机扫码页，请使用下方网址或二维码。")
 
 
 def main(argv=None):
@@ -379,26 +295,28 @@ def main(argv=None):
         device, interface = network()
         address = interface.ip
         clients = scope(interface, args.phone)
-        origin = f"https://{domain or address}:{PORT}"
-        mode = "域名分享" if domain else "本机自测"
-        print(f"云途校园试用 · {mode}  {device}  {interface}\n访问地址  {origin}\n允许访问  {clients}")
-        print("仅在获准的校园网使用。联网功能可能消耗本机模型额度。")
-        if input("核对地址与范围，输入 YES 启动，直接回车取消  ").strip() != "YES":
-            print("已取消，未启动服务。")
-            return 0
-        if domain:
+        lan = domain is None
+        port = campus.LAN_PORT if lan else HTTPS_PORT
+        campus.check_bind(str(address), port)
+        print(f"云途 · 校园分享  {device}  {address}\n允许访问  {clients}")
+        print("仅在获准的校园网使用。")
+        settings = {}
+        if lan:
+            origin = f"http://{address}:{port}"
+            invite = "".join(secrets.choice(INVITE_CHARS) for _ in range(8))
+            url = f"{origin}/{invite}"
+        else:
             _check_dns(domain, address)
             cert, key = _trusted_pair(args.cert, args.key)
             _verify_trust(domain, cert)
-        settings = model_settings()
-        if domain:
-            _prepare_store()
-            public = None
-        else:
-            cert, key, public = certificates(address)
-        db = PILOT / "pilot.sqlite"
+            settings.update(RBCC_TLS_CERT=str(cert), RBCC_TLS_KEY=str(key))
+            url = origin = f"https://{domain}:{port}"
+            invite = None
+        settings.update(model_settings())
+        _prepare_store()
+        db = PILOT / ("lan.sqlite" if lan else "pilot.sqlite")
         _private(db)
-        code = "yt_" + secrets.token_urlsafe(18)
+        code = "yt_" + secrets.token_urlsafe(32)
         options = campus.preflight(
             {
                 **settings,
@@ -407,18 +325,19 @@ def main(argv=None):
                 "RBCC_CAMPUS_BIND": str(address),
                 "RBCC_CAMPUS_CODE": code,
                 "RBCC_DB": str(db),
-                "RBCC_TLS_CERT": str(cert),
-                "RBCC_TLS_KEY": str(key),
-            }
+            },
+            mac_lan_invite=invite,
         )
         show_limits()
-        show_invite(origin, self_test=not domain)
-        if public:
-            show_certificate(public)
+        show_invite(url, lan=lan)
+        show_url(url)
+        if lan:
+            print("HTTP 未加密。请只用虚构信息，勿输入个人信息或密码。")
+            print("在同一校网扫码访问。重新启动后请分享新链接。")
         else:
             print("手机需连接同一校网并已信任签发机构。若浏览器出现证书警告，请停止访问并核对 DNS 和证书。")
-        show_url(origin)
-        print(f"本次访客口令  {code}\n请单独告知试用者，按 Control + C 停止服务。", flush=True)
+            print(f"本次访客口令  {code}\n请单独告知试用者。")
+        print("请保持本终端开启，按 Control + C 停止分享。", flush=True)
         campus.serve(options)
     except (EOFError, KeyboardInterrupt):
         print("\n试用已停止。")
@@ -426,7 +345,7 @@ def main(argv=None):
         print(exc, file=sys.stderr)
         return 1
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, getpass.GetPassWarning):
-        print("未能启动，请检查 Mac 校网连接、文件权限及 8443 端口。", file=sys.stderr)
+        print("未能启动，请检查 Mac 校网连接、文件权限及端口占用。", file=sys.stderr)
         return 1
     finally:
         os.umask(previous)

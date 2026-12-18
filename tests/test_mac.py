@@ -1,4 +1,4 @@
-"""Offline checks for the Mac launcher. No Finder, real .env or HTTP listener."""
+"""Offline checks for the Mac launcher. No real .env, DNS, Apple system access or HTTP listener."""
 
 import io
 import os
@@ -10,13 +10,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from deploy import campus, mac, pilot_tls
+from deploy import campus, mac
 
 
 class TTY(io.StringIO):
@@ -32,13 +32,15 @@ class MacTest(unittest.TestCase):
         self.enterContext(patch.object(mac, "PILOT", self.store))
         self.enterContext(patch.object(mac, "ENV_FILE", self.env))
         self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "old-secret"}, clear=True))
-        self.serve = self.enterContext(patch.object(campus, "serve"))
+        self.serve = self.enterContext(patch.object(campus.uvicorn, "run"))
+        sock = self.enterContext(patch.object(campus.socket, "socket"))
+        self.probe = sock.return_value.__enter__.return_value
         self.run_cmd = self.enterContext(patch.object(mac, "_run"))
         self.password = self.enterContext(patch.object(mac.getpass, "getpass", return_value=""))
         self.invite = Mock()
         self.enterContext(patch.dict(sys.modules, {"deploy.invite": self.invite}))
         self.dns = self.enterContext(patch.object(mac.socket, "getaddrinfo"))
-        self.dns.return_value = [(2, 1, 6, "", ("127.0.0.1", 8443))]
+        self.dns.return_value = [(2, 1, 6, "", ("10.4.161.18", 8443))]
 
     def configure(self, contents):
         self.env.write_text(contents, encoding="utf-8")
@@ -76,7 +78,7 @@ class MacTest(unittest.TestCase):
         key.chmod(0o600)
         return cert, key
 
-    def test_network_from_mac_default_interface_narrows_to_at_most_24(self):
+    def test_network_from_mac_default_interface_narrows_to_at_most_22(self):
         self.run_cmd.side_effect = [
             "   gateway: 10.23.0.1\n   interface: en7\n",
             "\tinet 10.23.16.42 netmask 0xffff0000 broadcast 10.23.255.255\n\tstatus: active",
@@ -85,7 +87,7 @@ class MacTest(unittest.TestCase):
         self.assertEqual(name, "en7")
         self.assertEqual(interface, IPv4Interface("10.23.16.42/16"))
         self.run_cmd.assert_called_with("/sbin/ifconfig", "en7")
-        self.assertEqual(mac.scope(interface, []), "10.23.16.0/24")
+        self.assertEqual(mac.scope(interface, []), "10.23.16.0/22")
         self.assertEqual(mac.scope(IPv4Interface("10.23.16.42/29"), []), "10.23.16.40/29")
         self.assertEqual(
             mac.scope(interface, ["10.23.16.41", "10.23.7.9", "10.23.16.41"]),
@@ -111,16 +113,15 @@ class MacTest(unittest.TestCase):
             with self.assertRaises(campus.ConfigurationError):
                 mac.network()
 
-    def launch(self, *args, confirm="YES", interactive=True, missing_qr=False):
-        # Exercise the actual campus.preflight loopback bind, TLS handshake,
-        # configuration filtering and DB path. Never call the real server.
-        loopback = ("en0", IPv4Interface("127.0.0.1/24"))
+    def launch(self, *args, interactive=True, missing_qr=False):
+        # Model the campus subnet without binding an actual socket.
+        wifi = ("en0", IPv4Interface("10.4.161.18/22"))
         out = TTY() if interactive else io.StringIO()
         qr = Mock()
         with (
             patch.object(mac, "IS_MAC", True),
-            patch.object(sys, "stdin", TTY(confirm + "\n")),
-            patch.object(mac, "network", return_value=loopback),
+            patch.object(sys, "stdin", TTY()),
+            patch.object(mac, "network", return_value=wifi),
             patch.dict(sys.modules, {"qrcode": None if missing_qr else qr}),
             redirect_stderr(out),
             redirect_stdout(out),
@@ -136,55 +137,100 @@ class MacTest(unittest.TestCase):
             self.run_cmd.side_effect = ["interface: en0", f"inet {addr} netmask 0xffffff00"]
             self.assertEqual(mac.network()[1].ip, IPv4Address(addr))
 
-    def test_no_tty_or_no_local_confirmation_never_starts(self):
+    def test_no_tty_or_ssh_never_starts(self):
         self.assertEqual(self.launch(interactive=False)[0], 1)
         with patch.dict(os.environ, {"SSH_CONNECTION": "remote"}):
             self.assertEqual(self.launch()[0], 1)
-        self.assertEqual(self.launch(confirm="")[0], 0)
         self.assertFalse(self.store.exists())
         self.serve.assert_not_called()
         self.run_cmd.assert_not_called()
         self.password.assert_not_called()
 
-    def test_real_preflight_and_qr_with_rotating_guest_code(self):
-        code, output, qr = self.launch("--phone", "127.0.0.8")
+    def test_no_prompt_guest_link_uses_wifi_22_and_private_key_stays_private(self):
+        self.configure("RBCC_OFFLINE=1\n")
+        code, output, qr = self.launch()
         self.assertEqual(code, 0, output)
-        url = "https://127.0.0.1:8443"
-        access = os.environ["RBCC_CAMPUS_CODE"]
-        self.assertGreaterEqual(len(access), 20)
-        self.assertIn(access, output)
-        self.assertLess(output.index("127.0.0.8/32"), output.index("YES"))
-        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "127.0.0.8/32")
-        self.assertEqual(os.environ["RBCC_DB"], str(self.store / "pilot.sqlite"))
+        origin = "http://10.4.161.18:8771"
+        invite = os.environ["RBCC_LAN_INVITE"]
+        self.assertRegex(invite, rf"^[{mac.INVITE_CHARS}]{{8}}$")
+        url = f"{origin}/{invite}"
+        secret = os.environ["RBCC_CAMPUS_CODE"]
+        self.assertGreaterEqual(len(secret), 32)
+        self.assertNotIn(secret, output)
+        self.assertEqual(output.count(origin), 1)
+        self.assertIn(url, output)
+        self.assertIn("Control + C", output)
+        for label in ("YES", "口令", "机票", "证书", "Finder", "https://"):
+            self.assertNotIn(label, output)
+        self.assertIn("HTTP 未加密", output)
+        self.assertIn("个人信息", output)
+        self.assertEqual(os.environ["RBCC_CAMPUS"], "1")
+        self.assertEqual(os.environ["RBCC_LAN"], "1")
+        self.assertEqual(os.environ["RBCC_CAMPUS_ORIGIN"], origin)
+        self.assertEqual(os.environ["RBCC_CAMPUS_BIND"], "10.4.161.18")
+        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.160.0/22")
+        self.assertEqual(os.environ["RBCC_DB"], str(self.store / "lan.sqlite"))
         self.assertEqual(os.environ["RBCC_OFFLINE"], "1")
+        self.assertEqual(os.environ["RBCC_TICKET_DAILY_LIMIT"], "0")
         self.assertNotIn("OPENAI_API_KEY", os.environ)
-        self.assertFalse(self.env.exists())
+        self.assertNotIn("RBCC_TLS_KEY", os.environ)
+        self.assertNotIn("RBCC_TLS_CERT", os.environ)
+        self.assertFalse((self.store / "Share").exists())
+        self.assertFalse((self.store / "TLS").exists())
+        self.password.assert_not_called()
         qr.add_data.assert_called_once_with(url)
         qr.print_ascii.assert_called_once_with(tty=True)
-        options = self.serve.call_args.args[0]
-        self.assertEqual(options["host"], "127.0.0.1")
-        self.assertEqual(options["port"], 8443)
-        public = self.store / "Share" / pilot_tls.ROOT_FILE
+        self.probe.bind.assert_any_call(("10.4.161.18", 8771))
+        self.serve.assert_called_once_with(
+            "backend.main:app", host="10.4.161.18", port=8771, log_level="warning",
+            access_log=False, proxy_headers=False, server_header=False, workers=1,
+        )
         invitation = self.store / "Yuntu-Install.html"
-        self.invite.write_invite.assert_called_once_with(invitation, url, self_test=True)
-        self.assertEqual(self.run_cmd.call_args_list, [
-            call("/usr/bin/open", str(invitation)), call("/usr/bin/open", "-R", str(public)),
-        ])
-        self.assertEqual(list(public.parent.iterdir()), [public])
-        ca = x509.load_der_x509_certificate(public.read_bytes())
-        self.assertIn(ca.fingerprint(hashes.SHA256()).hex(":").upper(), output)
-        self.assertIn(pilot_tls.ROOT_PREFIX, output)
-        key = Path(options["ssl_keyfile"])
-        self.assertNotEqual(key.parent, public.parent)
-        old_key = key.read_bytes()
-        self.assertEqual(self.launch()[0], 0)
-        self.assertNotEqual(access, os.environ["RBCC_CAMPUS_CODE"])
-        self.assertEqual(old_key, key.read_bytes())
+        self.invite.write_invite.assert_called_once_with(invitation, url, lan=True)
+        self.run_cmd.assert_called_once_with("/usr/bin/open", str(invitation))
+        self.assertEqual(self.launch("--phone", "10.4.163.8")[0], 0)
+        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.163.8/32")
+        self.assertNotEqual(secret, os.environ["RBCC_CAMPUS_CODE"])
+        self.assertNotEqual(invite, os.environ["RBCC_LAN_INVITE"])
+
+    def test_port_conflict_stops_before_any_prompt_or_invitation(self):
+        self.probe.bind.side_effect = OSError("secret")
+        code, output, _ = self.launch()
+        self.assertEqual(code, 1)
+        self.assertIn("8771", output)
+        self.assertNotIn("http://", output)
+        self.serve.assert_not_called()
+        self.password.assert_not_called()
+        self.invite.write_invite.assert_not_called()
+        self.assertFalse(self.store.exists())
+
+    def test_http_is_memory_only_not_a_file_or_inherited_environment_switch(self):
+        config = self.home / ".env.campus"
+        env = {
+            "RBCC_CAMPUS_ORIGIN": "http://10.4.161.18:8771",
+            "RBCC_CAMPUS_BIND": "10.4.161.18", "RBCC_CAMPUS_NETWORKS": "10.4.160.0/22",
+            "RBCC_CAMPUS_CODE": "internal-secret-" * 3, "RBCC_OFFLINE": "1",
+        }
+        inherited = {"RBCC_LAN": "1", "RBCC_LAN_INVITE": "abcdef23"}
+        with patch.object(campus, "CONFIG", config), patch.dict(os.environ, inherited):
+            for extra in ({}, inherited):
+                config.write_text("".join(f"{k}={v}\n" for k, v in {**env, **extra}.items()))
+                config.chmod(0o600)
+                with self.assertRaises(campus.ConfigurationError):
+                    campus.preflight()
+            with self.assertRaises(campus.ConfigurationError):
+                campus.preflight(mac_lan_invite="abcdefgh")
+        for invalid in ("", "abcd", "aabbcc/d", "AA123456"):
+            with self.assertRaises(campus.ConfigurationError):
+                campus.preflight(env, mac_lan_invite=invalid)
+        with self.assertRaises(campus.ConfigurationError):
+            campus.preflight({**env, "RBCC_TLS_KEY": "unused.pem"}, mac_lan_invite="abcdefgh")
 
     def test_only_model_settings_and_limits_are_loaded_without_interpolation(self):
         config = (
             "DEEPSEEK_API_KEY=demo-secret\nOPENAI_CHAT_MODEL=$" + "{HOME}\n"
             "RBCC_CHAT_DAILY_LIMIT=120\nRBCC_DB=wrong.sqlite\nRBCC_TLS_KEY=invalid\n"
+            "RBCC_LAN=0\nRBCC_LAN_INVITE=fixed-secret\nRBCC_TICKET_DAILY_LIMIT=1000\n"
             "RBCC_CAMPUS_CODE=fixed-secret\nRBCC_STAFF_KEY=staff-secret\n"
             "AMAP_WEB_SERVICE_KEY=map-secret\nRBCC_LLM_URL=https://example.invalid\n"
         )
@@ -196,6 +242,10 @@ class MacTest(unittest.TestCase):
         self.assertEqual(os.environ["DEEPSEEK_API_KEY"], "demo-secret")
         self.assertEqual(os.environ["OPENAI_CHAT_MODEL"], "$" + "{HOME}")
         self.assertEqual(os.environ["RBCC_CHAT_DAILY_LIMIT"], "120")
+        self.assertEqual(os.environ["RBCC_TICKET_DAILY_LIMIT"], "0")
+        self.assertEqual(os.environ["RBCC_LAN"], "1")
+        self.assertNotEqual("fixed-secret", os.environ["RBCC_LAN_INVITE"])
+        self.assertNotEqual("fixed-secret", os.environ["RBCC_CAMPUS_CODE"])
         self.assertEqual(os.environ["RBCC_OFFLINE"], "0")
         for name in ("RBCC_STAFF_KEY", "AMAP_WEB_SERVICE_KEY", "RBCC_LLM_URL", "OPENAI_API_KEY"):
             self.assertNotIn(name, os.environ)
@@ -225,7 +275,7 @@ class MacTest(unittest.TestCase):
             dotenv.assert_not_called()
         self.serve.assert_not_called()
 
-    def test_domain_mode_uses_local_dns_approved_chain_and_no_self_test_files(self):
+    def test_domain_mode_uses_local_dns_approved_chain_and_old_https_database(self):
         cert, key = self.pair()
         before = key.read_bytes(), cert.read_bytes()
         os.environ["YUNTU_LAUNCH_DIR"] = str(self.home)
@@ -246,22 +296,28 @@ class MacTest(unittest.TestCase):
                                      expected.public_bytes(serialization.Encoding.DER))
 
         self.run_cmd.side_effect = verify
-        code, output, qr = self.launch(*args, "--phone", "127.0.0.8")
+        code, output, qr = self.launch(*args, "--phone", "10.4.163.8")
         self.assertEqual(code, 0, output)
         self.assertIn("在线问答  OpenAI  全站每天最多调用 300 次", output)
         self.assertIn("机票识别  OpenAI  全站每天最多调用 15 次", output)
         self.assertNotIn("隔空投送", output)
         qr.add_data.assert_called_once_with(url)
         invitation = self.store / "Yuntu-Install.html"
-        self.invite.write_invite.assert_called_once_with(invitation, url, self_test=False)
+        self.invite.write_invite.assert_called_once_with(invitation, url, lan=False)
         self.run_cmd.assert_called_with("/usr/bin/open", str(invitation))
         self.assertEqual(self.run_cmd.call_count, 2)
         self.dns.assert_called_once_with("yuntu.example.edu", 8443, type=mac.socket.SOCK_STREAM)
         self.assertEqual(os.environ["RBCC_CAMPUS_ORIGIN"], url)
-        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "127.0.0.8/32")
-        self.serve.assert_called_once_with({
-            "host": "127.0.0.1", "port": 8443, "ssl_certfile": str(cert), "ssl_keyfile": str(key),
-        })
+        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.163.8/32")
+        self.assertEqual(os.environ["RBCC_DB"], str(self.store / "pilot.sqlite"))
+        self.assertNotIn("RBCC_LAN", os.environ)
+        self.assertNotIn("RBCC_LAN_INVITE", os.environ)
+        self.probe.bind.assert_any_call(("10.4.161.18", 8443))
+        self.serve.assert_called_once_with(
+            "backend.main:app", host="10.4.161.18", port=8443,
+            ssl_certfile=str(cert), ssl_keyfile=str(key), access_log=False,
+            proxy_headers=False, server_header=False, workers=1,
+        )
         self.assertFalse((self.store / "Share").exists())
         self.assertFalse((self.store / "TLS").exists())
         self.assertEqual((key.read_bytes(), cert.read_bytes()), before)
@@ -278,7 +334,6 @@ class MacTest(unittest.TestCase):
             self.assertEqual(self.launch(*invalid)[0], 1)
         for invalid in ("https://example.edu", "example.edu:8443", "example.edu/x", "1.2.3.4", "a..edu"):
             self.assertEqual(self.launch("--domain", invalid, *files)[0], 1)
-        self.assertEqual(self.launch(*args, confirm="")[0], 0)
         self.dns.assert_not_called()
         self.dns.side_effect = mac.socket.gaierror()
         self.assertEqual(self.launch(*args)[0], 1)
@@ -313,9 +368,9 @@ class MacTest(unittest.TestCase):
         self.invite.write_invite.side_effect = RuntimeError("secret")
         code, output, _ = self.launch(missing_qr=True)
         self.assertEqual(code, 0)
-        self.assertIn("https://127.0.0.1:8443", output)
+        self.assertIn(f"http://10.4.161.18:8771/{os.environ['RBCC_LAN_INVITE']}", output)
         self.assertIn("手动输入网址", output)
-        self.assertIn(os.environ["RBCC_CAMPUS_CODE"], output)
+        self.assertNotIn(os.environ["RBCC_CAMPUS_CODE"], output)
         self.serve.assert_called_once()
         self.invite.write_invite.side_effect = None
         self.run_cmd.side_effect = OSError("secret")
@@ -328,29 +383,18 @@ class MacTest(unittest.TestCase):
         code, output, _ = self.launch()
         self.assertEqual(code, 0)
         self.assertIn("在线问答  DeepSeek  全站每天最多调用 12 次", output)
-        self.assertIn("机票识别  OpenAI  全站每天最多调用 40 次", output)
+        self.assertNotIn("机票识别  OpenAI", output)
         self.configure(settings + "RBCC_AGENT_ENABLED=0\n")
         code, output, _ = self.launch()
         self.assertEqual(code, 0)
         self.assertNotIn("在线问答", output)
-        self.assertIn("机票识别  OpenAI", output)
-
-    def test_ip_change_and_expiry_require_a_fresh_issuer(self):
-        ip = IPv4Address("10.1.2.3")
-        with redirect_stdout(io.StringIO()):
-            paths = mac.certificates(ip)
-            original = paths[2].read_bytes()
-            self.assertFalse(mac._valid(paths, ip, datetime.now(UTC) + timedelta(days=7)))
-            other = IPv4Address("10.1.2.4")
-            new = mac.certificates(other)
-            self.assertTrue(mac._valid(new, other, datetime.now(UTC)))
-        self.assertNotEqual(original, new[2].read_bytes())
+        self.assertNotIn("机票识别  OpenAI", output)
 
     def test_symlink_and_insecure_permissions_do_not_reveal_files(self):
         self.store.mkdir(parents=True, mode=0o700)
-        (self.store / "Share").symlink_to(self.home, target_is_directory=True)
+        (self.store / "lan.sqlite").symlink_to(self.home / "private.db")
         self.assertEqual(self.launch()[0], 1)
-        (self.store / "Share").unlink()
+        (self.store / "lan.sqlite").unlink()
         self.store.chmod(0o755)
         self.assertEqual(self.launch()[0], 1)
         self.run_cmd.assert_not_called()

@@ -1,4 +1,4 @@
-"""Write the Mac-only handout. The only runtime data in it is the HTTPS origin."""
+"""Write the Mac-only handout. The only runtime data in it is the launch URL."""
 
 import html
 import os
@@ -6,67 +6,54 @@ import re
 import secrets
 import stat
 from contextlib import ExitStack
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from string import Template
 
+_PRIVATE = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
-def _check_origin(origin: str) -> None:
-    # A launch URL must never carry login data, a path, a fragment or a query.
-    match = re.fullmatch(
-        r"https://([a-zA-Z0-9.-]{1,253}|\[[a-fA-F0-9.:]{2,45}\])(?::([1-9][0-9]{0,4}))?",
-        origin,
-    )
-    message = "请使用不含路径和口令的 HTTPS 地址。"
-    if not match or int(match[2] or 443) > 65535:
-        raise ValueError(message)
-    host = match[1]
-    try:
-        if host.startswith("["):
-            IPv6Address(host[1:-1])
-        elif re.fullmatch(r"[0-9.]+", host):
-            IPv4Address(host)
-        elif host.rsplit(".", 1)[-1].isdigit() or not all(
+
+def _check_url(url: str, lan: bool) -> None:
+    # The demo allows exactly one short invite path. Neither mode accepts
+    # credentials, extra paths, queries, fragments or browser URL escapes.
+    if lan:
+        match = re.fullmatch(r"http://([0-9.]{7,15}):8771/[a-z0-9]{8}", url)
+        if match:
+            try:
+                address = IPv4Address(match[1])
+            except ValueError:
+                pass
+            else:
+                if any(address in network for network in _PRIVATE):
+                    return
+        raise ValueError("请使用云途生成的局域网演示网址。")
+
+    match = re.fullmatch(r"https://([a-zA-Z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?", url)
+    labels = match[1].split(".") if match else []
+    if (
+        not match
+        or int(match[2] or 443) > 65535
+        or len(labels) < 2
+        or labels[-1].isdigit()
+        or not all(
             re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
-            for label in host.split(".")
-        ):
-            raise ValueError
-    except ValueError:
-        raise ValueError(message) from None
+            for label in labels
+        )
+    ):
+        raise ValueError("请使用不含路径和口令的 HTTPS 域名地址。")
 
 
-def _qr_svg(origin: str) -> str:
+def _qr_svg(url: str) -> str:
     try:
         import qrcode
         from qrcode.image.svg import SvgPathFillImage
     except ImportError:
         raise RuntimeError("请先安装云途 Mac 版二维码组件。") from None
-    image = qrcode.make(origin, image_factory=SvgPathFillImage, border=4)
+    image = qrcode.make(url, image_factory=SvgPathFillImage, border=4)
     return image.to_string(encoding="unicode")
 
 
-def _page(origin: str, self_test: bool) -> str:
-    if self_test:
-        heading = "先设置自己的测试手机"
-        steps = [
-            ("传送证书", "在 Finder 中将 Yuntu-Pilot-CA.cer 隔空投送到自己的 iPhone。安卓手机可用数据线。"),
-            (
-                "核验后安装并信任",
-                (
-                    "与 Mac 终端核对名称和 SHA-256 指纹，一致后再安装。"
-                    "iPhone 还需在「设置 → 通用 → 关于本机 → 证书信任设置」中开启信任。"
-                ),
-            ),
-            ("手机扫码打开云途", "请向 Mac 主人单独索取本次访客口令。"),
-            ("测试后移除证书", "iPhone 在「通用 → VPN 与设备管理」移除描述文件。安卓在安全设置中删除用户证书。"),
-        ]
-    else:
-        heading = "用手机扫码打开云途"
-        steps = [
-            ("打开手机相机", "直接扫描二维码，在浏览器中打开云途。"),
-            ("核对访问地址", "请确认网址与二维码下方一致。若出现证书警告，请停止访问。"),
-            ("输入访客口令", "请向 Mac 主人单独索取本次口令。"),
-        ]
+def _page(url: str, lan: bool) -> str:
     source = Path(__file__).with_name("invite.html")
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, encoding="utf-8") as file:
@@ -74,22 +61,23 @@ def _page(origin: str, self_test: bool) -> str:
             raise PermissionError("扫码页模板应为普通文件。")
         template = Template(file.read())
     return template.substitute(
-        mode="self" if self_test else "campus",
-        badge="本人自测" if self_test else "校园试用",
-        heading=heading,
-        note="仅限自己的测试手机。请勿转发证书，切勿让同学安装。" if self_test
-        else "出发前，先规划从广州市区到白云机场 T2 登机口的行程。",
-        steps="\n".join(
-            f"<li><strong>{title}</strong><p>{body}</p></li>" for title, body in steps
-        ),
-        qr=_qr_svg(origin),
-        origin=html.escape(origin, quote=True),
+        badge="局域网演示" if lan else "校园试用",
+        note="也可在手机浏览器输入完整网址，含末尾 8 位。"
+        if lan else "请核对网址，并向 Mac 主人单独索取本次访客口令。",
+        warning="HTTP 传输未加密，请勿填写真实个人信息。"
+        if lan else "若浏览器提示连接不安全，请停止访问。",
+        first_title="分享期间" if lan else "iPhone",
+        first_text="保持 Mac 唤醒、终端打开。在终端按 Ctrl+C 结束分享。" if lan else "Safari 分享 → 添加到主屏幕",
+        second_title="连不上？" if lan else "安卓",
+        second_text="若校园网隔离设备，即使连上同一 Wi-Fi 也可能无法访问。" if lan else "Chrome 菜单 → 安装云途",
+        qr=_qr_svg(url),
+        url=html.escape(url, quote=True),
     )
 
 
-def write_invite(path: Path, origin: str, *, self_test: bool) -> None:
+def write_invite(path: Path, url: str, *, lan: bool) -> None:
     """Publish a fresh, owner-only local HTML page in an existing private directory."""
-    _check_origin(origin)
+    _check_url(url, lan)
     if path.suffix.lower() != ".html" or ".." in path.parts:
         raise ValueError("请将本机扫码页保存为 HTML 文件。")
     # Pin the directory through the entire write and rename. No component
@@ -111,7 +99,7 @@ def write_invite(path: Path, origin: str, *, self_test: bool) -> None:
         else:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
                 raise PermissionError("扫码页只能替换当前用户拥有的普通文件。")
-        page = _page(origin, self_test)
+        page = _page(url, lan)
         temp = f".yuntu-{secrets.token_hex(16)}.tmp"
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
         try:

@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { Settings } from "./t2/trip";
-import { campus, request } from "./model";
+import { campus, lan, request } from "./model";
 import "./passenger.css";
 
 interface Preferences {
@@ -495,18 +495,22 @@ export function AccountDialog(props: AccountProps) {
     <dialog
       className="profile-dialog"
       ref={dialog}
-      aria-label={account ? accountName : "个人需求"}
+      aria-label={lan ? "模拟旅客" : account ? accountName : "个人需求"}
       onCancel={close}
     >
       <header className="profile-heading">
-        <div role="group" aria-label="旅客设置">
-          <button aria-pressed={!account} onClick={() => openAccount(false)}>
-            个人需求
-          </button>
-          <button aria-pressed={account} onClick={() => openAccount(true)}>
-            {accountName}
-          </button>
-        </div>
+        {lan ? (
+          <h2>模拟旅客</h2>
+        ) : (
+          <div role="group" aria-label="旅客设置">
+            <button aria-pressed={!account} onClick={() => openAccount(false)}>
+              个人需求
+            </button>
+            <button aria-pressed={account} onClick={() => openAccount(true)}>
+              {accountName}
+            </button>
+          </div>
+        )}
         <button
           className="plain account-close"
           aria-label="关闭旅客设置"
@@ -515,7 +519,7 @@ export function AccountDialog(props: AccountProps) {
           <X />
         </button>
       </header>
-      {account ? (
+      {!lan && account ? (
         passenger.guest ? (
           <Entry done={props.setPassenger} />
         ) : (
@@ -538,12 +542,14 @@ export function AccountDialog(props: AccountProps) {
         >
           {props.profileEntry}
           <div className="needs-intro">
-            <span>
-              <LockKeyhole />
-            </span>
+            <span>{lan ? <Footprints /> : <LockKeyhole />}</span>
             <div>
               <h2>本次出行需求</h2>
-              <p>无需登录，以下设置只用于本次行程。</p>
+              <p>
+                {lan
+                  ? "请用虚构信息设置本次行程。"
+                  : "无需登录，以下设置只用于本次行程。"}
+              </p>
             </div>
           </div>
           <fieldset>
@@ -631,7 +637,7 @@ export function AccountDialog(props: AccountProps) {
             }}
           >
             <LogOut />
-            退出校内试用
+            {lan ? "清空本次演示" : "退出校内试用"}
           </button>
           {exitError && <p role="alert">{exitError}</p>}
         </>

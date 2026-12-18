@@ -1,6 +1,7 @@
 """Passenger sessions and encrypted travel support for Yuntu."""
 
 import hashlib
+import hmac
 import os
 import secrets
 import sqlite3
@@ -10,10 +11,11 @@ from pathlib import Path
 from typing import Literal
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 COOKIE = "yuntu_session"
+LAN_COOKIE = "yuntu_lan_session"
 # Accept an existing session until it expires. Only issue the new cookie.
 LEGACY_COOKIE = "gatemate_session"
 LIFETIME = 12 * 3600
@@ -167,7 +169,32 @@ def _encrypt_support(db, profile):
         raise HTTPException(503, "Cannot save private settings.") from None
 
 
+def _lan(request):
+    return getattr(getattr(request, "state", None), "lan", False) is True
+
+
+def _require_lan(request: Request):
+    # Fail closed if the isolated router was installed without LAN admission.
+    if not _lan(request) or request.scope["scheme"] != "http":
+        raise HTTPException(403, "请从局域网体验入口访问。")
+
+
+def _lan_digest(request, purpose, token=""):
+    _require_lan(request)
+    if not request.client or not request.client.host:
+        raise HTTPException(403, "无法确认访问来源。")
+    secret = os.environ.get("RBCC_CAMPUS_CODE", "")
+    if len(secret) < 20:
+        raise HTTPException(503, "局域网体验暂不可用。")
+    # The launcher rotates this secret on every start. Never trust identifying
+    # headers or persist the secret, raw token or peer address.
+    value = f"{purpose}\0{request.client.host}\0{token}"
+    return hmac.digest(secret.encode(), value.encode(), "sha256").hex()
+
+
 def digest(request):
+    if _lan(request):
+        return _lan_digest(request, "session", request.cookies.get(LAN_COOKIE, ""))
     token = request.cookies.get(COOKIE, request.cookies.get(LEGACY_COOKIE, ""))
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -182,16 +209,22 @@ def current(db, request):
 
 def issue(db, request, response, owner):
     token = secrets.token_urlsafe(32)
+    lan = _lan(request)
+    hashed = (
+        _lan_digest(request, "session", token)
+        if lan
+        else hashlib.sha256(token.encode()).hexdigest()
+    )
     now = int(time.time())
     db.execute("DELETE FROM web_sessions WHERE token=? OR expires<=?", (digest(request), now))
     db.execute(
         "INSERT INTO web_sessions VALUES(?,?,?)",
-        (hashlib.sha256(token.encode()).hexdigest(), owner, now + LIFETIME),
+        (hashed, owner, now + LIFETIME),
     )
-    if LEGACY_COOKIE in request.cookies:
+    if not lan and LEGACY_COOKIE in request.cookies:
         response.delete_cookie(LEGACY_COOKIE)
     response.set_cookie(
-        COOKIE,
+        LAN_COOKIE if lan else COOKIE,
         token,
         max_age=LIFETIME,
         httponly=True,
@@ -232,7 +265,8 @@ def password_hash(password, salt):
 
 
 def limit(db, request, operation):
-    scope = operation + ":" + (request.client.host if request.client else "local")
+    peer = request.client.host if request.client else "local"
+    scope = operation + ":" + (_lan_digest(request, "rate") if _lan(request) else peer)
     now = int(time.time())
     with db:
         db.execute("DELETE FROM login_limits WHERE until_s<=?", (now,))
@@ -248,8 +282,8 @@ def limit(db, request, operation):
         raise HTTPException(429, "Too many attempts. Try again in a minute.")
 
 
-def routes(connect, *, staff_enabled=True):
-    api = APIRouter(prefix="/api")
+def routes(connect, *, staff_enabled=True, lan=False):
+    api = APIRouter(prefix="/api", dependencies=[Depends(_require_lan)] if lan else None)
 
     @api.get("/account")
     def account(request: Request):
@@ -297,7 +331,24 @@ def routes(connect, *, staff_enabled=True):
     @api.post("/auth/guest")
     def guest(request: Request, response: Response):
         with closing(connect()) as db, db:
+            if lan:
+                limit(db, request, "lan-guest")
             return who(db, issue(db, request, response, guest_id()))
+
+    @api.post("/auth/logout")
+    def logout(request: Request, response: Response):
+        with closing(connect()) as db, db:
+            db.execute("DELETE FROM web_sessions WHERE token=?", (digest(request),))
+            if lan:
+                response.delete_cookie(LAN_COOKIE, httponly=True, samesite="strict")
+            else:
+                response.delete_cookie(COOKIE)
+                if LEGACY_COOKIE in request.cookies:
+                    response.delete_cookie(LEGACY_COOKIE)
+            return {"ok": True}
+
+    if lan:
+        return api
 
     @api.post("/auth/register")
     def register(body: Registration, request: Request, response: Response):
@@ -336,15 +387,6 @@ def routes(connect, *, staff_enabled=True):
             if not row or not secrets.compare_digest(check, row[2]):
                 raise HTTPException(401, "Passenger ID or password is incorrect.")
             return who(db, issue(db, request, response, row[0]))
-
-    @api.post("/auth/logout")
-    def logout(request: Request, response: Response):
-        with closing(connect()) as db, db:
-            db.execute("DELETE FROM web_sessions WHERE token=?", (digest(request),))
-            response.delete_cookie(COOKIE)
-            if LEGACY_COOKIE in request.cookies:
-                response.delete_cookie(LEGACY_COOKIE)
-            return {"ok": True}
 
     @api.post("/account/preferences")
     def preferences(body: Preferences, request: Request):

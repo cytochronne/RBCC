@@ -5,6 +5,7 @@ import {
   type P,
   type Prefs,
 } from "../indoor/plan";
+import { lan } from "../model";
 export type Shop = {
   id: string;
   name: string;
@@ -179,7 +180,9 @@ export async function fetchTrip(
   if (!res.ok)
     throw Error(
       res.status === 401
-        ? "登录已过期，请重试。"
+        ? lan
+          ? "演示已过期，请刷新页面后重试。"
+          : "登录已过期，请重试。"
         : res.status === 422
           ? "行程无法生成，请核对时间、登机口和停留安排。"
           : "行程服务暂不可用。",

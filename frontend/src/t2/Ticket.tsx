@@ -11,6 +11,7 @@ import {
 import { useTripIntent } from "./TripIntent";
 import { TripInterests } from "./TripInterests";
 import { TicketScan } from "./TicketScan";
+import { lan } from "../model";
 import { gates } from "../indoor/plan";
 import {
   type Settings,
@@ -132,7 +133,11 @@ export function Ticket({
                 </button>
               )}
           </div>
-          <p>可先设置偏好，也可直接填航班。时间均为北京时间。</p>
+          <p>
+            {lan
+              ? "仅供演示，请勿输入个人信息"
+              : "可先设置偏好，也可直接填航班。时间均为北京时间。"}
+          </p>
         </div>
       ) : (
         <>
@@ -149,7 +154,11 @@ export function Ticket({
               <X />
             </button>
           </div>
-          <p>北京时间 · 使用登机牌上的截止时间，请以现场航班屏为准。</p>
+          <p>
+            {lan
+              ? "请用虚构的航班和时间演示行程。"
+              : "北京时间 · 使用登机牌上的截止时间，请以现场航班屏为准。"}
+          </p>
         </>
       )}
       {profileEntry}
@@ -167,13 +176,15 @@ export function Ticket({
           }}
         />
       )}
-      <TicketScan
-        ready={visionReady}
-        busy={scanning}
-        setBusy={setScanning}
-        draft={draft}
-        update={update}
-      />
+      {!lan && (
+        <TicketScan
+          ready={visionReady}
+          busy={scanning}
+          setBusy={setScanning}
+          draft={draft}
+          update={update}
+        />
+      )}
       <div className="t2-pair">
         <label>
           航班号（选填）
@@ -273,7 +284,7 @@ export function Ticket({
         </>
       )}
       <label>
-        登机截止
+        登机截止{lan && "（北京时间）"}
         <input
           required
           type="datetime-local"

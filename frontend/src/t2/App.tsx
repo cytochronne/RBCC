@@ -45,7 +45,7 @@ import {
   type Location,
 } from "../indoor/plan";
 import { Scene, type Overlay, type Pin } from "../navigation/Scene";
-import { request } from "../model";
+import { lan, request } from "../model";
 import { AccountDialog, type Passenger } from "../Passenger";
 import { Access, type AccessLeg, type Place } from "./Access";
 import { FacilitySearch, FacilityPreview } from "./Facilities";
@@ -160,6 +160,9 @@ function stagesOnFloor(
 }
 
 export function T2App() {
+  // A LAN demo is served at a per-launch path. Keep it on reset and new trips.
+  const entryPath = lan ? window.location.pathname : "/";
+  const passengerLabel = lan ? "模拟旅客" : "个人需求";
   const [advisor, ask] = useState(false),
     [delay, postpone] = useState(0);
   const [catalog, loaded] = useState<Catalog>(),
@@ -753,7 +756,11 @@ export function T2App() {
       data-live={live.active}
     >
       <header className="t2-top">
-        <a href="/" className="t2-brand" aria-label="Yuntu 云途，开始新行程">
+        <a
+          href={entryPath}
+          className="t2-brand"
+          aria-label="Yuntu 云途，开始新行程"
+        >
           <span>
             <PlaneTakeoff />
           </span>{" "}
@@ -814,11 +821,11 @@ export function T2App() {
           className="t2-account"
           disabled={!passenger}
           onClick={() => openAccount(true)}
-          aria-label="个人需求"
-          title="个人需求与账号"
+          aria-label={passengerLabel}
+          title={lan ? passengerLabel : "个人需求与账号"}
         >
           <CircleUserRound />
-          <span>个人需求</span>
+          <span>{passengerLabel}</span>
         </button>
       </header>
       <div className="t2-body">
@@ -883,7 +890,7 @@ export function T2App() {
                 locked={false}
               />
             )}
-            <InstallApp visible={tab === "ticket"} />
+            {!lan && <InstallApp visible={tab === "ticket"} />}
             <div hidden={tab !== "out"}>
               {tab === "out" && !catalog && !error && (
                 <p role="status">正在连接行程服务…</p>
@@ -1547,10 +1554,10 @@ export function T2App() {
             else set(next);
           }}
           close={() => openAccount(false)}
-          startNew={() => window.location.assign("/")}
+          startNew={() => window.location.assign(entryPath)}
           setPassenger={(next) => {
             if (!next) {
-              window.location.replace("/");
+              window.location.replace(entryPath);
               return;
             }
             setPassenger(next);

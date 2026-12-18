@@ -348,7 +348,7 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
     )
 
 
-def routes(connect):
+def routes(connect, *, lan=False):
     from . import agent, knowledge, priority, proposals, trip_intent
 
     api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
@@ -356,9 +356,9 @@ def routes(connect):
     @api.get("/catalog")
     def catalog() -> Catalog:
         return Catalog(
-            amap_ready=amap.configured(),
+            amap_ready=not lan and amap.configured(),
             assistant_ready=usage.enabled("chat") and bool(deepseek.config()),
-            vision_ready=usage.enabled("ticket") and bool(vision.api_key()),
+            vision_ready=not lan and usage.enabled("ticket") and bool(vision.api_key()),
             map_version=version(), shops=SHOPS, zone_xz=ZONE,
         )
 

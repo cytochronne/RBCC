@@ -20,7 +20,7 @@
       --muted: #4e607a;
       --line: 1px solid #e1e8f2;
     }
-    header, footer, .network, footer span { display: flex; align-items: center; gap: 12px }
+    header, .network, .copy { display: flex; align-items: center; gap: 12px }
     header, footer { padding: clamp(18px, 3.2vh, 32px) 0 }
     header { border-bottom: var(--line); font-size: 23px; font-weight: 700 }
     .network { margin-left: auto; color: var(--muted); font-size: 15px; font-weight: 500 }
@@ -37,11 +37,11 @@
     main {
       display: grid;
       align-items: center;
-      grid-template-columns: 1fr clamp(308px, min(39vw, 57vh), 464px);
+      grid-template-columns: minmax(0, 1fr) clamp(308px, min(39vw, 60vh), 464px);
       gap: clamp(36px, 6vw, 90px);
       padding: clamp(24px, 4vh, 44px) 0;
     }
-    h1, figure, ol, p { margin: 0 }
+    h1, figure, p { margin: 0 }
     .badge {
       display: inline-block;
       padding: 4px 12px;
@@ -53,64 +53,61 @@
     }
     h1 { font-size: clamp(28px, 3.3vw, 44px); line-height: 1.25; margin: 14px 0 8px }
     p { color: var(--muted) }
-    .self .badge { background: #fff2d6; color: #8a4808 }
-    .self .note { color: #984b09; font-weight: 600 }
-    ol { margin-top: clamp(20px, 4vh, 40px); padding: 0; list-style: none }
-    li { position: relative; padding-left: 49px }
-    li + li { margin-top: clamp(16px, 3vh, 30px) }
-    li::before {
-      content: counter(list-item);
-      position: absolute;
-      left: 0;
-      width: 34px;
-      line-height: 34px;
-      text-align: center;
-      font-weight: 650;
-      border-radius: 50%;
-      color: var(--blue);
-      background: #edf3ff;
+    code {
+      display: block;
+      padding: 16px;
+      margin: clamp(20px, 4vh, 38px) 0 10px;
+      background: #f3f7ff;
+      border: 1px solid #d7e5ff;
+      border-radius: 14px;
+      color: #164ab5;
+      font: 600 clamp(15px, 2vw, 23px)/1.5 ui-monospace, Menlo, monospace;
+      overflow-wrap: anywhere;
+      cursor: text;
+      -webkit-user-select: all;
+      user-select: all;
     }
-    li strong { display: block; margin-bottom: 3px; font-size: 19px }
+    .copy { gap: 7px; font-size: 15px }
+    .copy .icon { width: 18px; height: 18px }
+    kbd {
+      padding: 0 6px;
+      font: 500 14px/1.6 -apple-system, sans-serif;
+      color: #253d66;
+      border: 1px solid #cfdaec;
+      border-radius: 5px;
+    }
+    .warning { margin-top: clamp(22px, 4vh, 40px); color: #86440a; font-size: 15px }
     figure {
       border: var(--line);
       border-radius: 26px;
       box-shadow: 0 12px 36px #152e590b;
       overflow: hidden;
-      text-align: center;
     }
     figure svg { display: block; width: 100%; height: auto; shape-rendering: crispEdges }
-    figcaption {
-      padding: 14px;
-      font: 500 16px/1.5 ui-monospace, Menlo, monospace;
-      overflow-wrap: anywhere;
-      background: #f4f7fc;
-      color: #294675;
+    footer {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      border-top: var(--line);
+      font-size: 15px;
     }
-    footer { border-top: var(--line); justify-content: space-between; flex-wrap: wrap }
-    footer span { gap: 8px; font-size: 15px; color: var(--muted) }
-    footer b { color: #12233f }
+    footer strong { display: block; margin-bottom: 4px; font-size: 16px; color: #12233f }
     @media (max-height: 760px), (max-width: 1100px) {
       h1 { font-size: clamp(26px, 3vw, 36px); margin: 10px 0 6px }
-      .self ol { margin-top: 16px }
-      .self li + li { margin-top: 10px }
-      .self li strong { font-size: 17px; margin-bottom: 0 }
-      .self li p { font-size: 15px }
       main { padding: 20px 0; gap: 4vw }
       header, footer { padding: 16px 0 }
     }
-    @media (max-width: 980px) {
-      footer strong { flex-basis: 100% }
-    }
     @media (max-width: 800px) {
-      header, footer { flex-wrap: wrap; gap: 10px }
+      header { flex-wrap: wrap; gap: 10px }
       .network { flex-basis: 100%; gap: 8px }
-      main { grid-template-columns: 1fr; gap: 24px }
+      main, footer { grid-template-columns: minmax(0, 1fr); gap: 18px }
+      code { margin-top: 16px; padding: 12px; font-size: clamp(13px, 3.6vw, 18px) }
+      .warning { margin-top: 16px }
       figure { width: min(100%, 380px); justify-self: center }
-      footer span { font-size: 14px }
     }
   </style>
 </head>
-<body class="$mode">
+<body>
   <header>
     <svg aria-hidden="true" viewBox="0 0 100 100" width="40" height="40">
       <rect width="100" height="100" rx="23" fill="#225de2"/>
@@ -130,29 +127,25 @@
   <main>
     <section>
       <span class="badge">$badge</span>
-      <h1>$heading</h1>
-      <p class="note">$note</p>
-      <ol>$steps</ol>
+      <h1>用手机扫码打开云途</h1>
+      <p>$note</p>
+      <code>$url</code>
+      <p class="copy">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="13" height="13" rx="3"/>
+          <path d="M4 16a2 2 0 0 1-1-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 1"/>
+        </svg>
+        点按网址全选，再按 <kbd>⌘ C</kbd> 复制
+      </p>
+      <p class="warning">$warning</p>
     </section>
     <figure aria-label="云途访问二维码">
       $qr
-      <figcaption>$origin</figcaption>
     </figure>
   </main>
   <footer>
-    <strong>可选 · 安装到手机</strong>
-    <span>
-      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-        <path d="M8 6l4-4 4 4M12 2v13M7 10H4v11h16V10h-3"/>
-      </svg>
-      <b>iPhone</b> Safari 分享 → 添加到主屏幕
-    </span>
-    <span>
-      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-        <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M12 7v8m-3-3 3 3 3-3m-4 6h2"/>
-      </svg>
-      <b>安卓</b> Chrome 菜单 → 安装云途
-    </span>
+    <p><strong>$first_title</strong>$first_text</p>
+    <p><strong>$second_title</strong>$second_text</p>
   </footer>
 </body>
 </html>
