@@ -133,7 +133,7 @@ def boarding_deadline(fields: TicketFields, warnings: list[str]) -> datetime | N
     return cutoff
 
 
-def review(reading: Reading, piers: Iterable[str]) -> ScanResult | None:
+def review(reading: Reading, gate_refs: Iterable[str]) -> ScanResult | None:
     if reading.status == "ambiguous":
         return ScanResult(
             fields=TicketFields(**dict.fromkeys(TicketFields.model_fields)),
@@ -162,8 +162,7 @@ def review(reading: Reading, piers: Iterable[str]) -> ScanResult | None:
         warnings.append("请确认从广州白云 T2 出发。")
     gate_ref = None
     if fields.gate:
-        for pier in piers:
-            ref = pier.split("/")[0]
+        for ref in gate_refs:
             if fields.gate in {
                 part if not part.isdigit() else ref[0] + part for part in ref.split(",")
             }:

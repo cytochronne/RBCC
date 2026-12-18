@@ -1,13 +1,12 @@
 import {
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent,
   type RefObject,
 } from "react";
-import { floorOutline, type P } from "../indoor/terminal";
+import { inFloor, type P } from "../indoor/terminal";
 import type { Overlay } from "./Scene";
 import "./traveler.css";
 
@@ -34,19 +33,6 @@ type Preview = {
   height: number;
 };
 
-// The concourses have deep cut-outs. Do not accept drops in the apron
-// between them. Access checks and snapping to a passage belong to the server.
-function inOutline([x, z]: P, outline: P[]) {
-  let inside = false;
-  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-    const [a, b] = outline[i],
-      [u, v] = outline[j];
-    if (b > z !== v > z && x < a + ((z - b) * (u - a)) / (v - b))
-      inside = !inside;
-  }
-  return inside;
-}
-
 const arrows: Record<string, P> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
@@ -67,7 +53,6 @@ export function Traveler({
   ground,
 }: Props) {
   const enabled = !!(overlay.traveler && overlay.onDrop);
-  const outline = useMemo(() => floorOutline(floor), [floor]);
   const gesture = useRef<Gesture>();
   const [preview, show] = useState<Preview>();
 
@@ -117,7 +102,7 @@ export function Traveler({
     const { width, height } = g.host.getBoundingClientRect();
     const at = { x: limit(x, width), y: limit(y, height) };
     const goal = at.x === x && at.y === y ? ground(x, y) : undefined;
-    const point = goal && inOutline(goal, outline) ? goal : undefined;
+    const point = goal && inFloor(goal, floor) ? goal : undefined;
     show({ at, point, width, height });
     return point;
   }

@@ -11,7 +11,17 @@ import {
   type Location,
 } from "./plan";
 import { lift, stairs, escalator } from "./mobility";
-import { floorOutline, stands, corridors, dist, mix, type P } from "./terminal";
+import {
+  floorOutline,
+  floorHoles,
+  inFloor,
+  stands,
+  corridorsFor,
+  projection,
+  dist,
+  mix,
+  type P,
+} from "./terminal";
 const marine = 0x254464,
   deep = 0x193753,
   steel = 0x92a9bb,
@@ -36,6 +46,45 @@ const midnight = 0x0e233e,
   signalYellow = 0xffd84a,
   petrol = 0x006a73;
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
+
+// Aircraft share two meshes per floor. The swept wing planform also supplies
+// the horizontal stabiliser at a smaller scale.
+function airframe(part: string) {
+  if (part === "wing") {
+    const shape = new T.Shape(
+      [
+        [-16, 5.4],
+        [-16, 3.8],
+        [-5, -1.9],
+        [0, -4],
+        [5, -1.9],
+        [16, 3.8],
+        [16, 5.4],
+        [3, 2.2],
+        [-3, 2.2],
+      ].map(([x, y]) => new T.Vector2(x, y)),
+    );
+    return new T.ExtrudeGeometry(shape, { depth: 0.48, bevelEnabled: false })
+      .translate(0, 0, -0.24)
+      .rotateX(-Math.PI / 2);
+  }
+  const profile = [
+    [0, -17],
+    [0.5, -16.2],
+    [1.3, -14],
+    [1.96, -10],
+    [2.02, -7],
+    [2.02, 10.7],
+    [1.95, 11.9],
+    [1.61, 13.6],
+    [1.04, 14.7],
+    [0, 15.2],
+  ];
+  return new T.LatheGeometry(
+    profile.map(([x, y]) => new T.Vector2(x, y)),
+    16,
+  ).rotateX(Math.PI / 2);
+}
 
 export class Builder {
   signs: { matrix: T.Matrix4; text: string; bg: number; fg: number; ratio: number }[] = [];
@@ -179,13 +228,15 @@ export class Builder {
     const mat = new T.MeshStandardMaterial({ roughness: 0.86, metalness: 0.035 });
     for (const [k, b] of this.bins) {
       const geo =
-        k === "box"
-          ? new T.BoxGeometry(1, 1, 1)
-          : k === "ball"
-            ? new T.SphereGeometry(1, 10, 7)
-            : k.startsWith("ring")
-              ? new T.TorusGeometry(1, Number(k.slice(4)), 6, 20)
-              : new T.CylinderGeometry(1, 1, 1, 10);
+        k === "wing" || k === "fuselage"
+          ? airframe(k)
+          : k === "box"
+            ? new T.BoxGeometry(1, 1, 1)
+            : k === "ball"
+              ? new T.SphereGeometry(1, 10, 7)
+              : k.startsWith("ring")
+                ? new T.TorusGeometry(1, Number(k.slice(4)), 6, 20)
+                : new T.CylinderGeometry(1, 1, 1, 10);
       const mesh = new T.InstancedMesh(geo, mat, b.length);
       b.forEach(({ m, c }, i) => {
         mesh.setMatrixAt(i, m);
@@ -565,6 +616,20 @@ function departures(b: Builder, points: Location[]) {
     139,
     5.6,
   );
+  // Divide the two post-security zones up to their adjoining fingers.
+  b.frame(0, -50, 1, Math.PI / 2, () => divider(b, 0, [], 18, 0));
+  b.frame(76, -68, 1, 0, () => divider(b, 0, [], 76, 0));
+  b.frame(152, -19.5, 1, Math.PI / 2, () => divider(b, 0, [], 48.5, 0));
+  // Seats face away from the lift banks. Leave the northbound aisle open.
+  for (const side of [-1, 1]) {
+    for (const x of [17, 41, 65, 89]) {
+      for (const d of [-1, 1])
+        seating(b, x * side, -59 + d * 1.18, 6, side < 0 ? 0x306595 : 0x535593, d);
+      plant(b, (x + 7) * side, -59, 0.78);
+    }
+  }
+  b.sign("↑ B156 – B166", -125, 0.11, -60, 27, 4.2, midnight, signalYellow, true);
+  b.sign("A135 – A154 →", 127, 0.11, -60, 27, 4.2, midnight, signalYellow, true);
   divider(b, 111, doorXs, 141, 5.5);
   doorXs.forEach((x, i) => {
     const number = String(i + 41);
@@ -595,86 +660,131 @@ function departures(b: Builder, points: Location[]) {
   }
 }
 
-function plane(b: Builder, x: number, z: number, accent: number) {
-  b.cyl(white, x, 3.3, z, 2.54, 22, 0, Math.PI / 2);
-  b.ball(white, x, 3.3, z + 10, 2.52, 2.54, 4.4);
-  b.ball(white, x, 3.3, z - 11, 2.5, 2.48, 5);
-  b.box(accent, x, 6.1, z - 13, 1, 7.6, 4.5, 0, -0.34);
-  b.box(0xb9cfe3, x, 4.2, z - 12, 14, 0.48, 3);
-  for (let u of [-1, 1]) {
-    b.box(0xe0eefa, x + u * 8, 3, z - 1, 17, 0.68, 4.24, 0.33 * u);
-    b.cyl(accent, x + u * 7, 2.3, z + 1, 1.58, 4, 0, Math.PI / 2);
-    b.cyl(deep, x + u * 7, 2.3, z + 3.04, 1.23, 0.23, 0, Math.PI / 2);
-    b.box(accent, x + u * 15.9, 3.6, z - 3.7, 0.5, 1.9, 3.7, 0.28 * u);
-    for (let i = 0; i < 13; i++)
-      b.ball(marine, x + u * 2.25, 4.4, z + 9 - i * 1.49, 0.12, 0.32, 0.35);
-    b.box(deep, x + 0.85 * u, 4.45, z + 13, 1.4, 0.6, 0.46, 0.4 * u);
+function plane(b: Builder, accent: number) {
+  b.object("fuselage", 0xe9f3fc, 0, 3.2, 0, 1, 1, 1);
+  b.object("wing", 0xd6e5f2, 0, 2.5, 0, 1, 1, 1);
+  b.object("wing", 0xc4d9ef, 0, 3.7, -12.3, 0.4, 0.7, 0.5);
+  b.box(accent, 0, 6.12, -13.64, 0.45, 6.2, 3.81, 0, -0.43);
+  b.box(white, 0, 8.37, -14.75, 0.48, 0.4, 4.1);
+  for (const side of [-1, 1]) {
+    b.box(accent, side * 15.81, 3.09, -4.64, 0.31, 1.6, 1.75, 0, -0.23);
+    b.cyl(accent, side * 6.55, 1.85, 1.21, 1.31, 3.86, 0, Math.PI / 2);
+    b.cyl(steel, side * 6.55, 1.85, 3.2, 1.31, 0.16, 0, Math.PI / 2);
+    b.cyl(deep, side * 6.55, 1.85, 3.31, 1.12, 0.12, 0, Math.PI / 2);
+    b.box(accent, side * 2.01, 3.41, 1.25, 0.04, 0.17, 18.35);
+    b.box(deep, side * 0.81, 4.48, 13.47, 1.56, 0.76, 0.42, side * 0.4, -0.34);
+    for (let i = 0; i < 16; i++) b.box(marine, side * 1.9, 3.9, 9.8 - i * 1.1, 0.1, 0.45, 0.35);
+    for (const z of [-1.9, 10.4]) {
+      const x = side * (z < 0 ? 2.62 : 0.25);
+      b.box(steel, x, 1.4, z, 0.24, 2.1, 0.24);
+      b.cyl(midnight, x, 0.49, z, 0.49, 0.36, Math.PI / 2);
+    }
   }
 }
-function boarding(b: Builder, f: Floor, ref: string) {
-  // Place each waiting area along the final short spur of its own gate.
-  const apron: P[] = [];
-  const active = stands.filter((g) => g.ref.startsWith(f === "4F" ? "A" : "B"));
-  active.sort((a, b) => Number(b.ref === ref) - Number(a.ref === ref));
-  for (const g of active) {
+
+function jetway(b: Builder, tint: number, focus: boolean) {
+  // The cabin aligns with the forward side door, leaving the nose clear.
+  b.box(steel, 0, 1.78, 5.72, 2.83, 0.47, 11.58);
+  b.box(0x86bdcf, 0, 2.94, 5.72, 2.7, 1.91, 11.44);
+  b.box(white, 0, 4.02, 5.72, 3.02, 0.37, 11.64);
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 6; j++) b.box(white, side * 1.35, 2.93, 1.9 * j, 0.2, 2.1, 0.2);
+    b.box(marine, side, 0.9, 9, 0.34, 1.8, 0.34);
+  }
+  b.cyl(tint, 0, 2.83, 2.3, 2.04, 2.86);
+  b.cyl(white, 0, 4.3, 2.3, 1.92, 0.19);
+  b.box(deep, 0, 2.91, 11.28, 3.03, 2.51, 1.8);
+  b.frame(2.41, 19.69, focus ? 0.78 : 0.72, Math.PI, () => plane(b, tint));
+}
+
+function apronBus(b: Builder, tint: number) {
+  for (let i = 0; i < 6; i++) b.box(0xd5e6ee, 0, 0.04, i, 3.16, 0.1, 0.6);
+  b.box(white, 0, 1.89, 7.9, 12.2, 3.04, 3.96);
+  b.box(tint, 0, 1.07, 7.9, 12.24, 1.24, 4);
+  b.box(marine, 0, 2.36, 7.9, 12.25, 1.34, 4.03);
+  b.box(white, 0, 3.24, 7.9, 12.27, 0.44, 4.06);
+  b.sign("T2 BUS", 0, 3.49, 7.9, 7.2, 2.24, tint, white, true);
+  for (const side of [-1, 1]) {
+    for (const x of [-4.1, 3.96]) b.cyl(deep, x, 0.61, 7.9 + side * 2, 0.61, 0.33, 0, Math.PI / 2);
+    for (let i = -2; i <= 2; i++) b.box(white, i * 2.3, 2.29, 7.9 + side * 2, 0.19, 1.47, 0.11);
+  }
+}
+
+type Stand = (typeof stands)[number];
+
+function boarding(b: Builder, gates: Stand[], ref: string, within: (p: P) => boolean) {
+  // Prefer the active flight. Use the actual footprint for clearance at
+  // inner corners and on opposing fingers rather than gate-number exceptions.
+  const apron: { pos: P; radius: number }[] = [];
+  for (const g of [...gates].sort((a, b) => Number(b.ref === ref) - Number(a.ref === ref))) {
     const focus = g.ref === ref;
-    const quiet = g.bus || active.some((h) => g !== h && dist(g.pos, h.pos) < 9);
     const available = dist(g.foot, g.pos);
+    const compact = available < 6 || gates.some((h) => g !== h && dist(g.check, h.check) < 8);
     const [px, pz] = g.pos;
-    const pos: P = [px + Math.sin(g.angle) * 21, pz + Math.cos(g.angle) * 21];
-    const drawPlane =
-      !g.bus &&
-      apron.every((p) => dist(p, pos) > 36) &&
-      (focus || available > 8) &&
-      !["A165", "A167", "A168", "B279", "A155", "B265", "A145", "B260"].includes(g.ref);
-    if (drawPlane) apron.push(pos);
+    const sin = Math.sin(g.angle),
+      cos = Math.cos(g.angle);
+    const at = (x: number, z: number): P => [px + sin * z + cos * x, pz + cos * z - sin * x];
+    const pos = g.bus ? at(0, 8) : at(2.4, 20);
+    const radius = g.bus ? 7 : 13;
+    const outside = g.bus
+      ? [at(-6, 6), at(0, 6), at(6, 6)]
+      : [at(0, 6), at(-10, 23), at(15, 23), at(2, 33)];
+    const park =
+      !within(pos) &&
+      !outside.some(within) &&
+      apron.every((p) => dist(p.pos, pos) > radius + p.radius);
+    const tint = focus ? blue : g.bus ? petrol : g.ref[0] === "A" ? 0x674e9a : 0x116a9a;
+    const threshold = -dist(g.check, g.pos);
+    const signWidth = compact ? 3.8 : 6;
     b.frame(px, pz, 1, g.angle, () => {
-      const tint = focus ? blue : f === "4F" ? 0x7351b9 : 0x116a9a;
-      b.box(tint, 0, 0.17, 0, 3.1, 0.27, 1.45);
-      for (const u of [-1, 1]) b.box(steel, u * 1.21, 0.8, -available * 0.23, 0.65, 1.6, 1.6);
-      if (available > 5 && !quiet) {
-        for (let u of [-1, 1]) {
-          const x = u * 3.7;
-          b.frame(x, -available * 0.53, 0.5, Math.PI / 2, () => {
-            seating(b, 0, 0, 4, 0x4279a1);
-            seating(b, 0, 1.6, 4, 0x2c5684, -1);
-          });
-        }
-        b.box(tint, 2.9, 1, -2.2, 2.3, 2, 1.8);
-        b.box(white, 2.9, 2.14, -2.2, 2.5, 0.3, 2);
-        b.box(0x47a4bf, -3, 0.085, -2.2, 2.4, 0.16, 2.8);
-        b.sign("♿", -3, 0.18, -2.2, 2.25, 2.25, 0x317aae, white, true);
+      const y = compact ? 3.85 : 4.38;
+      b.box(tint, 0, 0.11, threshold / 2, 3.02, 0.16, -threshold + 0.12);
+      for (const side of [-1, 1]) {
+        b.box(steel, side * 1.33, 0.76, threshold, 0.47, 1.52, 1.58);
+        b.box(0x10d4ae, side * 1.33, 1.57, threshold, 0.48, 0.12, 1.11);
+        b.box(slate, side * 1.61, y / 2, threshold, 0.17, y, 0.18);
       }
-      b.box(tint, 1.8, 1.8, -0.92, 0.23, 3.6, 0.26);
-      b.box(tint, 0, 4, -0.92, quiet ? 3.5 : 5.4, 1.9, 0.6);
-      b.sign(g.ref, 0, 5, -0.92, quiet ? 3.5 : 5.4, 1.9, tint, white, true);
-      if (drawPlane) {
-        b.box(0x95b4c9, 0, 0.84, 5.6, 2.9, 2.6, 11.2);
-        b.box(white, 0, 2.35, 5.6, 3.2, 0.42, 11.4);
-        b.frame(0, 21, 0.74, Math.PI, () => plane(b, 0, 0, focus ? blue : teal));
-      } else if (g.bus && focus) {
-        b.box(white, 0, 2, 9, 12, 4, 4);
-        b.box(teal, 0, 1.2, 9, 12.3, 1.2, 4.1);
-        for (let i = -2; i <= 2; i++) b.box(deep, i * 2.25, 2.7, 11.15, 1.9, 1.6, 0.17);
+      b.box(midnight, 0, y, threshold, signWidth, 1.9, 2.08);
+      b.sign(
+        g.ref,
+        0,
+        y + 1,
+        threshold,
+        signWidth,
+        2.06,
+        focus ? blue : midnight,
+        signalYellow,
+        true,
+      );
+      b.frame(0, threshold, 1, Math.PI, () =>
+        b.sign(g.ref, 0, y, 1.07, signWidth, 1.87, midnight, signalYellow),
+      );
+      if (!compact) {
+        b.box(tint, 3.18, 0.97, threshold, 2.45, 1.9, 1.38);
+        b.box(white, 3.18, 1.99, threshold, 2.59, 0.23, 1.56);
+        b.box(deep, 3.18, 2.5, threshold, 1.32, 0.87, 0.14);
+        b.sign("♿", -3.21, 0.16, threshold - 0.48, 2.31, 2.31, 0x317aae, white, true);
+        for (const u of [-1, 1]) {
+          const z = -available * 0.57;
+          const seat = at(u * 3.5, z);
+          const clear = gates.every(
+            (h) => h === g || dist(projection(h.foot, h.pos, seat), seat) > 5.3,
+          );
+          if (clear && within(at(u * 4.4, z))) {
+            b.frame(u * 3.5, z, 0.51, Math.PI / 2, () => seating(b, 0, 0, 4, tint, -u));
+          }
+        }
+      }
+      if (park) {
+        apron.push({ pos, radius });
+        if (g.bus) apronBus(b, tint);
+        else jetway(b, tint, focus);
       }
     });
   }
-  for (const [x, z] of [
-    [-66, 31],
-    [44, 33],
-    [-8, -5],
-    [66, -7],
-    [-95, -2],
-    [102, 32],
-    [15, -10],
-  ]) {
-    for (let j = 0; j < 2; j++)
-      b.frame(x, z + j * 2.7, 0.72, 0, () =>
-        seating(b, 0, 0, 6, j ? 0x276696 : 0x427ba7, j ? -1 : 1),
-      );
-    plant(b, x + 6, z, 0.73);
-  }
+  b.group.userData.apron = apron;
 }
+
 function train(b: Builder) {
   for (let j of [-1, 1]) b.box(slate, 0, 0.3, -38 + j * 3, 162, 0.34, 0.57);
   for (let x of [-57, -28, 1, 30, 59]) {
@@ -828,63 +938,167 @@ function ground(b: Builder) {
   }
 }
 
-function terminalSlab(b: Builder, f: Floor) {
+function terminalSlab(b: Builder, f: Floor, gates: Stand[]) {
   const outline = floorOutline(f);
-  const shape = new T.Shape(outline.map(([x, z]) => new T.Vector2(x, -z)));
+  const holes = floorHoles(f);
+  const contour = (ring: P[]) => ring.map(([x, z]) => new T.Vector2(x, -z));
+  const shape = new T.Shape(contour(outline));
+  shape.holes = holes.map((hole) => new T.Path(contour(hole)));
   const slab = new T.ExtrudeGeometry(shape, { depth: 4, bevelEnabled: false });
   slab.rotateX(-Math.PI / 2);
   slab.translate(0, -4, 0);
+  // ExtrudeGeometry's top UVs are in building units. Use a single repeating
+  // texture instead of many coplanar floor tiles under the circulation lines.
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 128;
+  const ctx = tile.getContext("2d")!;
+  ctx.fillStyle = "#f7fafc";
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = "#f2f7fb";
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillRect(64, 64, 64, 64);
+  ctx.fillStyle = "#d0dfeb";
+  for (const t of [0, 64]) {
+    ctx.fillRect(t, 0, 1, 128);
+    ctx.fillRect(0, t, 128, 1);
+  }
+  const tileMap = new T.CanvasTexture(tile);
+  tileMap.colorSpace = T.SRGBColorSpace;
+  tileMap.wrapS = tileMap.wrapT = T.RepeatWrapping;
+  tileMap.repeat.set(1 / 9, 1 / 9);
   const mesh = new T.Mesh(slab, [
-    new T.MeshStandardMaterial({ color: f === "B2" ? 0xcad4df : 0xdbe2eb }),
-    new T.MeshStandardMaterial({ color: 0x7899bb }),
+    new T.MeshStandardMaterial({ color: f === "B2" ? 0xd1dfe9 : 0xf6f8fb, map: tileMap }),
+    new T.MeshStandardMaterial({ color: 0x8cabc4 }),
   ]);
   mesh.receiveShadow = mesh.castShadow = true;
   b.group.add(mesh);
-  const c = airportColor(f);
-  for (let i = 1; i < outline.length; i++) {
-    const a = outline[i - 1],
-      v = outline[i];
-    b.strip(a, v, -2, 0.56, 1, c);
-    b.strip(a, v, 1, 0.46, 2, 0x9dc5dd);
-    b.strip(a, v, 2.1, 0.65, 0.3, white);
-    for (let j = 1; j < dist(a, v) / 8; j++) {
-      const [x, z] = mix(a, v, (j * 8) / dist(a, v));
-      b.box(white, x, 1.6, z, 0.56, 3.2, 0.56);
+  for (const ring of [outline, ...holes]) {
+    const inner = ring !== outline;
+    const c = inner ? 0x3b8394 : airportColor(f);
+    const h = inner ? 1.42 : 2.25;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i],
+        v = ring[(i + 1) % ring.length],
+        length = dist(a, v);
+      if (!length) continue;
+      b.strip(a, v, -2.1, 0.6, 1.03, c);
+      // Leave an opening where a boarding corridor runs through the perimeter.
+      const spans = gates
+        .flatMap(({ pos }) => {
+          const foot = projection(a, v, pos);
+          const along = dist(a, foot);
+          return dist(foot, pos) < 5 ? [[along - 1.9, along + 1.9]] : [];
+        })
+        .sort(([x], [y]) => x - y);
+      let start = 0;
+      for (const [end, next] of [...spans, [length, length]]) {
+        if (end > start + 0.18) {
+          const left = mix(a, v, start / length),
+            right = mix(a, v, end / length);
+          b.strip(left, right, h / 2, 0.34, h, inner ? 0x91d0db : 0xa7ccdf);
+          b.strip(left, right, h, 0.58, 0.23, inner ? marine : white);
+          const posts = Math.ceil((end - start) / 6);
+          for (let j = 0; j < posts; j++) {
+            const [x, z] = mix(left, right, j / posts);
+            b.box(inner ? steel : white, x, h / 2, z, 0.4, h + 0.32, 0.4);
+          }
+        }
+        start = Math.max(start, next);
+      }
     }
   }
 }
-function concourses(b: Builder) {
-  for (const [a, v] of corridors) {
-    b.strip(a, v, 0.035, 6, 0.058, 0xcbddea);
+
+function movingWalk(b: Builder, length: number) {
+  b.box(steel, 0, 0.35, 0, 2.79, 0.68, length);
+  b.box(0x516b7f, 0, 0.71, 0, 2.36, 0.17, length);
+  for (const d of [-1, 1]) {
+    b.box(glass, d * 1.32, 1.02, 0, 0.21, 1.59, length);
+    b.box(deep, d * 1.32, 1.79, 0, 0.26, 0.21, length);
+    b.box(signalYellow, 0, 0.82, d * (length / 2 - 0.36), 2.31, 0.04, 0.37);
+  }
+  for (let z = 1.2 - length / 2; z < length / 2 - 0.7; z += 1.4)
+    b.box(0xb1cdda, 0, 0.81, z, 2.3, 0.08, 0.1);
+}
+
+function concourses(
+  b: Builder,
+  f: Floor,
+  points: Location[],
+  areas: Area[],
+  within: (p: P) => boolean,
+) {
+  const aisles = corridorsFor(f);
+  if (!aisles.length) return;
+  const material = f === "4F" ? 0x765b9f : 0x237c9b;
+  const walkways: [P, P][] = [];
+  for (const p of points.filter((p) => p.kind === "walkway")) {
+    const at: P = [p.x, p.z];
+    const nearest = (a: [P, P]) => dist(at, projection(...a, at));
+    const [a, v] = [...aisles].sort((u, v) => nearest(u) - nearest(v))[0];
     const theta = Math.atan2(v[0] - a[0], v[1] - a[1]);
-    // A contrasting guidance strip follows one side of the central aisle.
+    const offset = (d: number): P => [at[0] + d * Math.sin(theta), at[1] + d * Math.cos(theta)];
+    let half = 13.5;
+    while (half > 4 && (!within(offset(-half)) || !within(offset(half)))) half--;
+    walkways.push([offset(-half), offset(half)]);
+    b.frame(p.x, p.z, 1, theta, () => movingWalk(b, half * 2));
+  }
+  // Keep seats and planting inside the pier, clear of shops, thresholds,
+  // the moving walks and intersecting aisles, including on diagonal fingers.
+  const occupied: P[] = [];
+  const obstacles = points.filter((p) => !["wait", "gate", "board"].includes(p.kind));
+  function free(here: P, radius: number) {
+    const [x, z] = here;
+    if (
+      areas.some(
+        (a) => Math.abs(x - a.x) < a.w / 2 + radius && Math.abs(z - a.z) < a.d / 2 + radius,
+      )
+    )
+      return false;
+    if (obstacles.some((p) => Math.hypot(x - p.x, z - p.z) < radius + 4.5)) return false;
+    if (occupied.some((p) => dist(p, here) < radius + 4)) return false;
+    if (walkways.some(([u, v]) => dist(projection(u, v, here), here) < radius + 1.7)) return false;
+    if (aisles.some(([u, v]) => dist(projection(u, v, here), here) < radius + 2.2)) return false;
+    if (
+      stands.some(
+        (g) => g.floor === f && dist(projection(g.foot, g.pos, here), here) < radius + 4.6,
+      )
+    )
+      return false;
+    return [
+      [x - radius, z],
+      [x + radius, z],
+      [x, z - radius],
+      [x, z + radius],
+    ].every((p) => within(p as P));
+  }
+  for (const [a, v] of aisles) {
+    const len = dist(a, v);
+    if (len < 0.1) continue;
+    b.strip(a, v, 0.033, 5.85, 0.052, f === "4F" ? 0xd8dfea : 0xcbdfea);
+    const theta = Math.atan2(v[0] - a[0], v[1] - a[1]);
     const [x, z] = mix(a, v, 0.5);
     b.frame(x, z, 1, theta, () => {
-      b.box(0xdba752, 1.92, 0.092, 0, 0.38, 0.035, dist(a, v));
-      for (let i = -dist(a, v) / 2 + 6; i < dist(a, v) / 2 - 4; i += 13)
-        b.box(white, -0.4, 0.104, i, 0.22, 0.06, 3);
+      b.box(0xe3ae59, 1.86, 0.084, 0, 0.32, 0.038, len);
+      for (let i = -len / 2 + 6; i < len / 2 - 4; i += 13)
+        b.box(white, -0.47, 0.104, i, 0.24, 0.06, 3.3);
     });
-  }
-  for (const u of [-1, 1]) {
-    const x = u < 0 ? -119 : 125;
-    for (let z of [132, 176, 253]) {
-      const xx = x + (u < 0 && z > 200 ? 3 : 0);
-      b.box(steel, xx - 3, 0.4, z, 3, 0.8, 31);
-      b.box(0x657f96, xx - 3, 0.86, z, 2.36, 0.16, 30.76);
-      for (let d of [-1, 1]) {
-        b.box(glass, xx - 3 + d * 1.4, 1.07, z, 0.28, 1.65, 31);
-        b.box(deep, xx - 3 + d * 1.4, 1.94, z, 0.28, 0.19, 31);
+    for (let i = 0; i < Math.floor(len / 18); i++) {
+      const [cx, cz] = mix(a, v, (i + 0.5) / Math.floor(len / 18));
+      for (const dir of [-1, 1]) {
+        const sx = cx + dir * 6.65 * Math.cos(theta),
+          sz = cz - dir * 6.65 * Math.sin(theta);
+        const seat: P = [sx, sz];
+        if (!free(seat, 3.1)) continue;
+        occupied.push(seat);
+        b.frame(sx, sz, 0.65, theta - (dir * Math.PI) / 2, () => {
+          seating(b, 0, 0, 4, material);
+          plant(b, 4.42, 0, 0.72);
+        });
       }
-      for (let j = -4; j <= 4; j++) b.box(0xd1e8ee, xx - 3, 0.97, z + j * 3.3, 2.3, 0.13, 0.16);
-    }
-    for (let z of [65, 117, 152, 196, 236, 278]) {
-      const xx = x + 4.55;
-      b.frame(xx, z, 0.56, Math.PI / 2, () => seating(b, 0, 0, 6));
-      plant(b, xx, z + 5, 0.61);
-    }
-    for (let xx of [146, 172, 193]) {
-      b.frame(xx * u, 214, 0.68, 0, () => seating(b, 0, 0, 6));
-      plant(b, (xx - 7) * u, 214, 0.66);
+      b.frame(cx, cz, 0.64, theta + (i % 2 ? Math.PI : 0), () =>
+        person(b, 0.63, 0, i % 2 ? amber : teal, i, i % 3 !== 2),
+      );
     }
   }
 }
@@ -892,7 +1106,7 @@ function concourses(b: Builder) {
 // Keep the bays on the open side of each room. The point remains the
 // passenger's pick-up location, not the centre of the parked vehicles.
 export function equipmentRow(p: Location) {
-  if (p.f === "2F" || p.f === "4F") return p.z + 3.4;
+  if (p.f === "2F" || p.f === "4F" || (p.f === "3F" && p.z < -69)) return p.z + 3.4;
   if (p.f === "3F" && p.z === 77) return p.z - 1.6;
   return p.z;
 }
@@ -946,6 +1160,8 @@ function publicHall(b: Builder, f: Floor) {
     }
     b.box(0xc8dce3, 0, 0.022, 19, 225, 0.041, 5.9);
     if (f === "1F") {
+      divider(b, -32, [], 145, 0);
+      b.frame(0, -53, 1, Math.PI / 2, () => divider(b, 0, [], 21, 0));
       divider(b, 0, [-96, -36, 36, 96], 134, 6);
       for (const x of [-96, -36, 36, 96])
         b.sign("↓ 到达 · ARRIVALS", x, 0.14, -5.2, 23.4, 3.86, midnight, signalYellow, true);
@@ -975,54 +1191,41 @@ export function makeFloor(
 ) {
   const b = new Builder();
   const deck = f === "2F" || f === "4F";
-  terminalSlab(b, f);
-  if (deck) concourses(b);
-  else publicHall(b, f);
-  for (const a of plan.areas)
-    if (a.f === f) {
-      const w = a.side ? a.d : a.w,
-        d = a.side ? a.w : a.d;
-      const scale = Math.min(1, d / 11, w / 20);
-      b.frame(a.x, a.z, scale, a.side ? (a.entry * Math.PI) / 2 : a.entry < 0 ? Math.PI : 0, () =>
-        shop(b, { ...a, x: 0, z: 0, w: w / scale, d: d / scale }),
-      );
-    }
-
+  const areas = plan.areas.filter((a) => a.f === f);
   const points = plan.points.filter((p) => p.f === f);
+  const gates = stands.filter((g) => g.floor === f);
+  const within = (p: P) => inFloor(p, f);
+  terminalSlab(b, f, gates);
+  if (!deck) publicHall(b, f);
+  if (gates.length) {
+    concourses(b, f, points, areas, within);
+    boarding(b, gates, ref, within);
+  }
+  for (const a of areas) {
+    const w = a.side ? a.d : a.w,
+      d = a.side ? a.w : a.d;
+    const scale = Math.min(1, d / 11, w / 20);
+    b.frame(a.x, a.z, scale, a.side ? (a.entry * Math.PI) / 2 : a.entry < 0 ? Math.PI : 0, () =>
+      shop(b, { ...a, x: 0, z: 0, w: w / scale, d: d / scale }),
+    );
+  }
+
   for (const p of points) {
     if (["lift", "escalator", "stairs"].includes(p.kind))
       connector(b, p, !!p.group && closed.includes(p.group));
     if (["screen", "security", "border", "customs"].includes(p.kind)) control(b, p);
     if (p.kind === "wheelchair" || p.kind === "trolley") equipmentStand(b, p);
-    if (p.kind === "carousel") carousel(b, p);
+    if (p.kind === "carousel") b.frame(p.x, p.z, 0.56, 0, () => carousel(b, { ...p, x: 0, z: 0 }));
   }
   if (f === "3F") departures(b, points);
   else if (f === "B2") parking(b);
   else if (f === "B1") train(b);
   else if (f === "1F") ground(b);
-  else boarding(b, f, ref);
-  if (deck) {
-    for (let u of [-1, 1]) {
-      for (let j = 0; j < 4; j++)
-        for (let z of [57, 60, 64])
-          b.frame(u * (24 + j * 15), z, 0.74, 0, () => seating(b, 0, 0, 6, 0x6080ac));
-      for (let x of [16, 46, 76]) plant(b, u * x, 60);
-    }
-    b.sign("TRANSFER   ·   中转休息区", 0, 0.18, 65, 24, 4, 0x2d5b89, white, true);
-  }
-  for (let i = 0; i < (deck ? 54 : f === "3F" ? 63 : 26); i++) {
-    // Spread passenger groups across the open aisles without covering the desks.
-    let x = ((i * 97) % 227) - 113,
-      z = deck
-        ? i % 2
-          ? 25.6
-          : -30.5
-        : (f === "3F" ? [69.2, 9.2, 95, 124][i % 4] : i % 2 ? 60 : 66.1) +
-          1.44 * Math.sin(i * 3.98);
-    if (deck && i > 32) {
-      x = i % 2 ? -119 : 126;
-      z = 40 + ((i * 8) % 170);
-    }
+  if (deck) return b.finish();
+  for (let i = 0; i < (f === "3F" ? 63 : 26); i++) {
+    const x = ((i * 97) % 227) - 113,
+      z =
+        (f === "3F" ? [69.2, 9.2, 95, 124][i % 4] : i % 2 ? 60 : 66.1) + 1.44 * Math.sin(i * 3.98);
     b.frame(x, z, 0.78, 0, () =>
       person(
         b,

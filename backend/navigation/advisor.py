@@ -84,6 +84,7 @@ def summary(query: "Question", result: "Result | None") -> dict:
             current = name
     info = {
         "gate": trip.gate,
+        "gate_floor": result.stages[-1].floor,
         "terminal_entry": trip.start_at.astimezone(CHINA).isoformat(),
         "gate_arrival": eta.isoformat(),
         "cutoff": trip.cutoff_at.astimezone(CHINA).isoformat(),

@@ -114,7 +114,7 @@ class EquipmentAdviceTest(unittest.TestCase):
     def test_control_bay_accepts_a_cart_and_immediately_becomes_a_pickup_option(self):
         stock = self.client.get(BASE + "equipment").json()["stations"]
         self.assertEqual(sum(s["available"] for s in stock if s["kind"] == "trolley"), 48)
-        self.assertEqual(sum(s["available"] for s in stock if s["kind"] == "wheelchair"), 36)
+        self.assertEqual(sum(s["available"] for s in stock if s["kind"] == "wheelchair"), 42)
         held = self.post("equipment/pickup", station_id=CART)["held"]
         for side, z in ((-1, -32), (1, -12)):
             for lane in (22, 57, 92, 124):

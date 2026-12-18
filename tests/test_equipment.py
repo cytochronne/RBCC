@@ -99,6 +99,9 @@ class EquipmentTest(unittest.TestCase):
         secure = [
             {"floor": "2F", "x": 23, "z": 18}, {"floor": "4F", "x": 23, "z": 18},
             POSITION | {"z": -32.01},
+            {"floor": "1F", "x": -18, "z": -40}, {"floor": "1F", "x": 19, "z": -40},
+            {"floor": "4F", "x": 146, "z": -100},
+            {"floor": "3F", "x": 166, "z": 25},
         ]
         for point in secure + [
             POSITION | {"floor": "5F"}, POSITION | {"x": "0"}, POSITION | {"x": True},
@@ -111,7 +114,25 @@ class EquipmentTest(unittest.TestCase):
         chair = self.post("pickup", station_id=CHAIR)["held"]
         for point in secure:
             self.post("move", loan_id=chair["loan_id"], **point)
-        self.post("move", 422, loan_id=chair["loan_id"], floor="2F", x=0, z=200)
+        for floor, x, z in [("2F", 33, 0), ("2F", -33, 0), ("2F", 0, 45),
+                            ("4F", 0, 0), ("4F", 800, 200)]:
+            self.post("move", 422, loan_id=chair["loan_id"], floor=floor, x=x, z=z)
+
+    def test_new_airside_banks_preserve_legacy_loans_and_returns(self):
+        self.enterContext(patch.object(main, "DB", main.DB.with_name("legacy.sqlite")))
+        stations = graph()["equipment"]
+        with patch.dict(graph(), equipment=stations[:-2]):
+            self.client.post("/api/auth/guest").raise_for_status()
+            chair = self.post("pickup", station_id=CHAIR)["held"]
+            self.post("return", station_id=OTHER, loan_id=chair["loan_id"])
+            cart = self.post("pickup", station_id=CART)["held"]
+        current = self.stock()
+        self.assertEqual(current["held"], cart)
+        self.assertEqual((available(current, CHAIR), available(current, OTHER)), (2, 4))
+        for site in stations[-2:]:
+            self.assertEqual((site["floor"], site["kind"]), ("3F", "wheelchair"))
+            self.assertEqual(available(current, site["id"]), 3)
+        self.assertEqual(current, self.stock())
 
     def test_last_session_logout_and_switch_release_at_pickup_station(self):
         credentials = {"user_id": "test-traveller", "password": "test-credential"}

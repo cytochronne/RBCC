@@ -167,7 +167,8 @@ export function Ticket({
                   .filter((g) => g.ref.startsWith(prefix))
                   .map((g) => (
                     <option key={g.ref} value={g.ref}>
-                      {g.ref}
+                      {g.ref} · {g.floor}
+                      {g.floor === "1F" && " 摆渡"}
                     </option>
                   ))}
               </optgroup>

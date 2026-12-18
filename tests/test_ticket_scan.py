@@ -133,6 +133,32 @@ class TicketUpload(unittest.TestCase):
             },
         ).raise_for_status()
 
+    def test_ticket_to_gate_floor_including_shared_and_remote_gates(self):
+        for code, ref, floor in [
+            ("A145", "A145", "3F"),
+            ("B156", "B156", "3F"),
+            ("B155", "B155", "4F"),
+            ("A168", "A168", "4F"),
+            ("B50", "B50", "1F"),
+            ("A60", "A60", "1F"),
+            ("B256", "B255,B256", "2F"),
+            ("B270", "B269,270", "2F"),
+        ]:
+            with self.subTest(gate=code):
+                self.post.return_value = answer(gate=code)
+                ticket = self.upload()
+                self.assertEqual(ticket["gate_ref"], ref)
+                route = self.client.post(
+                    "/api/v2/t2/plan",
+                    json={
+                        "gate": ticket["gate_ref"],
+                        "origin": "3F",
+                        "start_at": "2026-12-19T10:00:00+08:00",
+                        "cutoff_at": ticket["cutoff_at"] + "+08:00",
+                    },
+                ).raise_for_status().json()
+                self.assertEqual(route["stages"][-1]["floor"], floor)
+
     def test_image_types_and_configurable_model(self):
         os.environ["OPENAI_VISION_MODEL"] = "gpt-4.1"
         # Only the container signatures are checked locally. Vision is mocked.

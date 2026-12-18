@@ -13,8 +13,10 @@ from .itinerary import Excluded, Visit
 from .models import Data
 
 Point = Annotated[list[float], Field(min_length=2, max_length=2)]
-# Public escalators can have an intermediate landing; the lift can skip it.
-LEVEL = {"B2": 0, "B1": 1, "1F": 2, "3F": 3, "2F": 4, "4F": 4}
+# This order applies only to the public approach. The same 1F or 3F
+# can appear again after security, with completely separate corridors.
+PUBLIC = {"B2": 0, "B1": 1, "1F": 2, "3F": 3}
+FLOORS = PUBLIC.keys() | {"2F", "4F"}
 CONTROLS = {"screen", "checkin", "bag", "customs", "border", "security"}
 SHOPS = {shop.name: shop for shop in t2.SHOPS}
 GUANGZHOU = timezone(timedelta(hours=8))
@@ -34,7 +36,7 @@ class Progress(Data):
             raise ValueError("请分别调整当前位置与办理时间。")
         for stage in self.stages:
             if (
-                stage.floor not in LEVEL or not 1 <= len(stage.path_xz) <= 512
+                stage.floor not in FLOORS or not 1 <= len(stage.path_xz) <= 512
                 or not 0 <= stage.walk_s <= 86400 or not 0 <= stage.service_s <= 86400
                 or any(len(p) != 2 or max(map(abs, p)) > 500 for p in stage.path_xz)
             ):
@@ -126,6 +128,9 @@ def _played(progress, stops, shops):
                     minutes, seconds = divmod(updated.service_s, 60)
                     updated.desc = f"停留时长已调整为 {minutes} 分 {seconds} 秒。"
                 prefix.append(updated)
+                if stage.stop_id and len(prefix) < len(progress.stages):
+                    # Keep the agreed way back to the aisle on early departure.
+                    tail = progress.stages[len(prefix)].path_xz
         if progress.drop:
             # At a checkpoint itself the geometry admits both directions. Only
             # a completed procedure unlocks its far side, and it is one-way.
@@ -134,6 +139,8 @@ def _played(progress, stops, shops):
                         and control.kind in {"screen", "customs", "border", "security"}):
                     direction = 1 if stage.floor in {"B1", "B2"} else -1
                     ahead = (progress.drop[1] - anchor[1]) * direction > 0
+                    if control.kind == "security":
+                        ahead = paths.zone(stage.floor, *progress.drop) != "public"
                     if ahead != any(s.kind == control.kind for s in prefix):
                         raise HTTPException(422, "不能越过检查点调整位置。")
             paths.validate_drag(stage.floor, anchor, progress.drop)
@@ -153,6 +160,63 @@ def _key(stage):
     return stage.floor, stage.name
 
 
+def _transfer(q, floor, target, start, lifts_only):
+    """Find a shared airside shaft. Some piers connect only through 3F."""
+    kind = "lift" if q.step_free or lifts_only else "stairs" if q.stairs else "escalator"
+    area = "international" if q.gate.startswith("A") else "domestic"
+    points = {
+        (p["floor"], p["group"]): p for p in t2.graph()["walk_points"]
+        if p["floor"] in {floor, target} and p["kind"] == kind
+        and paths.zone(p["floor"], p["x"], p["z"]) == area
+    }
+    choices = []
+    for (level, group), shaft in points.items():
+        landing = points.get((target, group))
+        if level != floor or not landing:
+            continue
+        point = [shaft["x"], shaft["z"]]
+        if point != [landing["x"], landing["z"]]:
+            continue
+        try:
+            route = paths.walk(floor, start, point)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            continue
+        choices.append((_length(route), group, shaft, route))
+    if not choices:
+        return None
+    _, _, shaft, route = min(choices)
+    step = t2.Stage(
+        kind=kind, floor=floor, next_floor=target, path_xz=route,
+        name=f'{shaft["name"]} → {target}', desc=f"在安检后区域换层，前往 {target}。",
+        service_s=round(60 * shaft["minutes"]), walk_s=0, distance_m=0,
+    )
+    return _leg(step, route, 48 if q.step_free else 68)
+
+
+def _airside(q, source, done, last, lifts_only):
+    floor, start = last.next_floor or last.floor, last.path_xz[-1]
+    target = source[-1].floor
+    # Transfers are not checkpoints. A second gate change can reuse a shaft.
+    remaining = [s for s in source if s.next_floor or _key(s) not in done]
+    if floor == "3F":
+        return remaining
+    if not any(s.kind == "shop" for s in remaining):
+        pier = [s for s in remaining if s.kind in {"wait", "gate"}]
+        if floor == target:
+            return pier
+        direct = _transfer(q, floor, target, start, lifts_only)
+        if direct:
+            return [direct, *pier]
+    # No common shaft (e.g. B gates on 2F and the east pier on 4F), or a
+    # pending duty-free visit. Stay behind security when returning to 3F.
+    connector = _transfer(q, floor, "3F", start, lifts_only)
+    if not connector:
+        raise HTTPException(422, "当前候机区没有可达的换层通道，请联系工作人员。")
+    return [connector, *remaining]
+
+
 def _remaining(q, base, prefix, lifts_only, previous):
     """Keep completed procedures even if the preferred desk, gate or transfer changes."""
     if not prefix:
@@ -160,22 +224,25 @@ def _remaining(q, base, prefix, lifts_only, previous):
     last = prefix[-1]
     floor = last.next_floor or last.floor
     done = {_key(s) for s in prefix if not s.stop_id}
-    source = base.stages
-    if floor == "1F" and not any(s.floor == floor for s in source):
-        # Already changed floors once. Board a new direct lift here, not at B1/B2.
-        transfer = q.model_copy(update={"origin": "1F"})
-        source = t2.plan(transfer, lifts_only=lifts_only).stages
-        source = source[next(i for i, s in enumerate(source) if s.next_floor):]
-    remaining = [s for s in source if LEVEL[s.floor] >= LEVEL[floor] and _key(s) not in done]
-    # Once in a lane, stay in it until security is cleared, even on a gate change.
-    if "customs" in done and "security" not in done:
-        lane = {s.kind: s for s in previous if s.kind in {"border", "security"}}
-        remaining = [lane.get(s.kind, s) for s in remaining]
+    split = next(i for i, s in enumerate(base.stages) if s.kind == "security") + 1
+    source, air = base.stages[:split], base.stages[split:]
     desks = [s for s in prefix if not s.stop_id and s.kind in ("checkin", "bag")]
     extra_bag = q.bag and desks and not any(s.kind == "bag" or "托运" in s.name for s in desks)
     needs_desk = not desks and any(s.kind in ("checkin", "bag") for s in source)
     if (extra_bag or needs_desk) and ("security" in done or "customs" in done):
         raise HTTPException(422, "已通过查验，不能返回值机区办理业务。")
+    if "security" in done:
+        return _airside(q, air, done, last, lifts_only)
+    if floor == "1F" and not any(s.floor == floor for s in source):
+        # Already changed floors once. Board a new direct lift here, not at B1/B2.
+        transfer = q.model_copy(update={"origin": "1F"})
+        landing = t2.plan(transfer, lifts_only=lifts_only).stages
+        source = [next(s for s in landing if s.next_floor), *source]
+    remaining = [s for s in source if PUBLIC[s.floor] >= PUBLIC[floor] and _key(s) not in done]
+    # Once in a lane, stay in it until security is cleared, even on a gate change.
+    if "customs" in done and "security" not in done:
+        lane = {s.kind: s for s in previous if s.kind in {"border", "security"}}
+        remaining = [lane.get(s.kind, s) for s in remaining]
     if extra_bag:
         # A passenger who checked in without a bag now needs a separate drop-off.
         counters = [p for p in t2.graph()["walk_points"]
@@ -187,7 +254,7 @@ def _remaining(q, base, prefix, lifts_only, previous):
             name=desk["name"], desc="完成值机后补办行李托运。", floor="3F", kind="bag",
             path_xz=[[desk["x"], desk["z"]]], distance_m=0, walk_s=0, service_s=desk["minutes"] * 60,
         ))
-    return remaining
+    return remaining + air
 
 
 def _leg(stage, path, speed):
@@ -210,8 +277,24 @@ def _join(stages, start, speed, tail=None):
         start, tail = target, None
 
 
+def _turns(path, via):
+    """Project an entrance onto each original aisle, retaining bends and endpoints."""
+    if len(path) == 1:
+        yield 0, path[0]
+    for cut, (a, b) in enumerate(pairwise(path), 1):
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        length2 = dx * dx + dz * dz
+        dot = dx * (via[0] - a[0]) + dz * (via[1] - a[1])
+        if dot <= 0:
+            yield cut, a
+        elif dot >= length2:
+            yield cut, b
+        else:
+            yield cut, [a[0] + dx * dot / length2, a[1] + dz * dot / length2]
+
+
 def _insert(stages, stop, speed, earliest, start_index):
-    """Find a legal insertion without skipping or reordering a checkpoint."""
+    """Branch off a reachable aisle and return to it, preserving the original pier."""
     points = [
         p for p in t2.graph()["amenities"]
         if p["kind"] == stop.kind and (stop.id is None or p["id"] == stop.id)
@@ -220,41 +303,47 @@ def _insert(stages, stop, speed, earliest, start_index):
     for index, stage in enumerate(stages):
         if index < start_index:
             continue
-        # Only public areas before the control lanes, and the selected airside floor.
-        if not (stage.next_floor and stage.floor != "3F" or stage.kind in {
+        if not (stage.next_floor or stage.kind in {
             "checkin", "bag", "customs", "security", "wait", "gate",
         } or stage.stop_id):
             continue
         if stage.kind == "security" and stage.path_xz[-1][0] > 0:
             continue  # International: the public side ends at customs, not security.
-        a, b = stage.path_xz[0], stage.path_xz[-1]
+        region = paths.zone(stage.floor, *stage.path_xz[-1])
+        # Public requests can be fulfilled before joining a queue. Once
+        # airside, compare the entire onward trip. Selecting the first 3F
+        # cafe could take a west-pier passenger to the opposite concourse.
+        priority = index if region == "public" else len(stages)
         for point in points:
-            if point["floor"] != stage.floor:
+            if point["floor"] != stage.floor or paths.zone(stage.floor, point["x"], point["z"]) != region:
                 continue
             via = [point["x"], point["z"]]
-            # Lower bound. Only resolve additional candidates if they can still win.
-            added = _length([a, via, b]) - stage.distance_m
-            candidates.append(((index if earliest else 0, added, index, point["id"]), point, via))
+            for cut, turn in _turns(stage.path_xz, via):
+                # Straight-line lower bound; only route candidates that could still win.
+                rank = (priority if earliest else 0, math.dist(turn, via), index, point["id"], cut)
+                candidates.append((rank, point, turn, via))
     best = None
-    for bound, point, via in sorted(candidates):
+    for bound, point, turn, via in sorted(candidates):
         if best and bound >= best[0]:
             break
-        rank, _, index, code = bound
+        rank, _, index, code, cut = bound
         stage = stages[index]
         try:
-            before = paths.walk(stage.floor, stage.path_xz[0], via)
-            after = paths.walk(stage.floor, via, stage.path_xz[-1])
+            detour = paths.walk(stage.floor, turn, via)
         except HTTPException as exc:
             if exc.status_code != 422:
                 raise
             continue
-        added = _length(before) + _length(after) - stage.distance_m
-        key = (rank, added, index, code)
+        key = (rank, _length(detour) * t2.SCALE, index, code, cut)
         if not best or key < best[0]:
-            best = key, point, before, after
+            best = key, point, detour
     if not best:
         raise HTTPException(422, "剩余路线没有可达的该类设施，请选择其他站点或取消此停留。")
-    (_, _, index, code), point, before, after = best
+    (_, _, index, code, cut), point, detour = best
+    path = stages[index].path_xz
+    left, right = path[:cut], path[cut:]
+    before = [*left, *(detour[1:] if left and left[-1] == detour[0] else detour)]
+    after = [*reversed(detour), *(right[1:] if right and right[0] == detour[0] else right)]
     visit = t2.Stage(
         stop_id=code, kind=point["kind"], name=point["name"], floor=point["floor"],
         desc=f"在此停留 {stop.minutes} 分钟。", path_xz=before, walk_s=0,
@@ -280,7 +369,7 @@ def _opening_wait(shop, arrival, duration):
     return max(0, opening - seconds)
 
 
-def _retime_shops(q, prefix, stages, delay, speed):
+def _retime_shops(q, prefix, stages, delay):
     """PAJP chose the visits on the base route. Recheck them after a diversion or hold."""
     selections = {item.id: item.minutes * 60 for item in q.shops}
     if not selections:
@@ -288,7 +377,7 @@ def _retime_shops(q, prefix, stages, delay, speed):
     elapsed = delay + sum(s.walk_s + s.service_s for s in prefix)
     deadline = (q.cutoff_at.astimezone(UTC) - q.start_at.astimezone(UTC)).total_seconds()
     gate_eta = elapsed + sum(
-        s.walk_s + s.service_s for s in stages if s.stop_id or s.kind != "shop"
+        s.walk_s + (s.service_s if s.stop_id or s.kind != "shop" else 0) for s in stages
     )
     kept, excluded = [], []
     for stage in stages:
@@ -309,14 +398,6 @@ def _retime_shops(q, prefix, stages, delay, speed):
             stage = stage.model_copy(update={"service_s": duration + wait, "desc": desc})
         elapsed += stage.service_s
         kept.append(stage)
-    if not any(s.kind == "shop" and not s.stop_id for s in kept):
-        for i, stage in enumerate(kept):
-            if stage.kind == "duty":
-                kept.pop(i)
-                onward = kept[i:]
-                _join(onward, stage.path_xz[0], speed)
-                kept[i:] = onward
-                break
     stages[:] = kept
     return excluded
 
@@ -373,24 +454,33 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> 
     prefix, tail, previous = [], None, []
     if progress:
         previous = progress.stages
-        if (previous[0].floor != q.origin or previous[-1].floor != base.stages[-1].floor
-                or previous[-1].kind != "gate"):
+        if (previous[0].floor != q.origin or previous[-1].kind != "gate"
+                or any(s.kind == "customs" for s in previous) != q.gate.startswith("A")):
             raise HTTPException(422, "途中不能切换起点或出发区域，请重新规划。")
         shops = {shop.name for shop in t2.SHOPS if any(s.id == shop.id for s in q.shops)}
         prefix, tail = _played(progress, stops, shops)
         if previous[-1].name != base.stages[-1].name:
             prefix = [_history(s.floor, s.path_xz, s.walk_s, s.service_s)
                       if s.kind in ("wait", "gate") else s for s in prefix]
-    stages = _remaining(q, base, prefix, lifts_only, previous)
     speed = 48 if q.step_free else 68
-    if prefix:
-        _join(stages, prefix[-1].path_xz[-1], speed, tail)
     done = {s.kind for s in prefix if s.stop_id}
-    index = 0
-    for stop in q.stops:
-        if stop.kind not in done:
-            index = _insert(stages, stop, speed, bool(progress) or len(q.stops) > 1, index)
-    excluded = _retime_shops(q, prefix, stages, progress.delay_s if progress else 0, speed)
+
+    def onward(plan):
+        stages = _remaining(q, plan, prefix, lifts_only, previous)
+        if prefix:
+            _join(stages, prefix[-1].path_xz[-1], speed, tail)
+        index = 0
+        for stop in q.stops:
+            if stop.kind not in done:
+                index = _insert(stages, stop, speed, bool(progress) or len(q.stops) > 1, index)
+        return stages
+
+    stages = onward(base)
+    excluded = _retime_shops(q, prefix, stages, progress.delay_s if progress else 0)
+    if excluded and not any(s.kind == "shop" and not s.stop_id for s in stages):
+        # If a hold invalidated the last visit, also remove any lift rides
+        # added solely to reach duty free from another boarding floor.
+        stages = onward(t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only))
     if len(prefix) + len(stages) > 256:
         raise HTTPException(422, "调整次数过多，请重新开始行程。")
     return _schedule(q, base, prefix + stages, progress, excluded)

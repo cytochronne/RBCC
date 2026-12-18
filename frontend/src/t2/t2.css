@@ -206,6 +206,19 @@
   letter-spacing: 0.4px;
   max-width: 145px;
 }
+.t2-gate,
+.t2-edit {
+  white-space: nowrap;
+}
+.t2-shell .gate-level {
+  padding: 2px 7px;
+  background: #ffffff20;
+  color: #e2efff;
+  border-radius: 6px;
+  font-weight: 650;
+  font-size: 13px;
+  line-height: 1.4;
+}
 .t2-pass .t2-gate svg,
 .t2-pass .t2-edit svg {
   width: 15px;

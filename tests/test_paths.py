@@ -36,7 +36,16 @@ class T2PathsTest(unittest.TestCase):
         for p in points:
             with self.subTest(id=p["id"]):
                 self.assertGreater(p["minutes"], 0)
-                self.route(p["floor"], starts[p["floor"]], [p["x"], p["z"]])
+                floor, point = p["floor"], [p["x"], p["z"]]
+                region = paths.zone(floor, *point)
+                start = starts[floor] if region == "public" else self.landing(floor, region)
+                self.route(floor, start, point)
+
+    def landing(self, floor, region):
+        return next(
+            [p["x"], p["z"]] for p in t2.graph()["equipment_lifts"]
+            if p["floor"] == floor and paths.zone(floor, p["x"], p["z"]) == region
+        )
 
     def test_counter_queue_and_split_rail(self):
         path = self.route("3F", [-5.7, 22.5], [5.7, 25.5])
@@ -50,15 +59,49 @@ class T2PathsTest(unittest.TestCase):
         else:
             self.fail("Route did not cross the split rail")
 
-    def test_coffee_stop_and_concave_piers(self):
-        path = self.route("2F", [-198, 215.25], [190, 220.25])
-        self.assertLess(min(z for _, z in path), 60)
-        self.rejected("2F", [-198, 215.25], [0, 215])
-        self.rejected("4F", [19, -40], [35, -17])  # Inside the shop
-        self.route("4F", [19, -40], [35, -24.75])  # Its entrance
-        self.route("4F", [35, -24.75], [-117.7, 250])
-        # Between the first-aid desk and the shop on the long west pier.
-        self.route("4F", [-114, 146], [101, -25.61])
+    def test_every_boarding_gate_is_reachable_from_its_airside_bank(self):
+        by_floor = set()
+        for p in t2.graph()["walk_points"]:
+            if p["kind"] != "gate":
+                continue
+            with self.subTest(gate=p["id"]):
+                floor, end = p["floor"], [p["x"], p["z"]]
+                region = "international" if p["id"].startswith("gateA") else "domestic"
+                by_floor.add((floor, region))
+                self.assertEqual(paths.zone(floor, *end), region)
+                self.route(floor, self.landing(floor, region), end)
+        self.assertEqual(by_floor, {
+            ("1F", "domestic"), ("1F", "international"), ("2F", "domestic"),
+            ("3F", "domestic"), ("3F", "international"),
+            ("4F", "domestic"), ("4F", "international"),
+        })
+
+    def test_voids_are_not_shortcuts_or_drop_points(self):
+        for floor, start, holes in [
+            ("2F", [-18, -40], [[-30, 0], [30, 0], [0, 45]]),
+            ("4F", [19, -40], [[0, 0]]),
+        ]:
+            for hole in holes:
+                with self.subTest(floor=floor, hole=hole):
+                    self.rejected(floor, start, hole)
+            self.assertFalse(paths._floor(floor).clear(start, [23, 18]))
+            self.assertGreater(len(self.route(floor, start, [23, 18])), 2)
+
+    def test_mixed_floors_observe_both_immigration_and_security_boundaries(self):
+        for floor in ("1F", "3F", "4F"):
+            domestic = self.landing(floor, "domestic")
+            international = self.landing(floor, "international")
+            self.rejected(floor, domestic, international)
+            if floor != "4F":
+                self.rejected(floor, [-54, 82], domestic)
+                self.rejected(floor, international, [54, 82])
+        # The domestic northeast spur is reached around the north edge of
+        # the international departure area, never by crossing the latter.
+        self.assertFalse(paths._floor("3F").clear([-18, -40], [146, -100]))
+        path = self.route("3F", [-18, -40], [146, -100])
+        for (x, z), (u, v) in pairwise(path):
+            if x < 0 <= u:
+                self.assertLessEqual(z - x * (v - z) / (u - x), -69)
 
     def test_controls_are_endpoints_not_shortcuts(self):
         for a, b in pairwise([[67, 128], [67, 111], [67, 101], [22, -12],
@@ -98,4 +141,6 @@ class T2PathsTest(unittest.TestCase):
                         key = floor, tuple(a), tuple(b)
                         if key not in seen:
                             seen.add(key)
-                            self.assertTrue(paths._floor(floor).clear(a, b), key)
+                            scene = paths._floor(floor)
+                            self.assertTrue(scene.clear(a, b), key)
+                            self.assertTrue(set(scene.zones(tuple(a))) & set(scene.zones(tuple(b))), key)

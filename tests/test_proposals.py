@@ -193,6 +193,23 @@ class ProposalTest(unittest.TestCase):
         self.assertFalse(self.ask("这一步完成了", progress=walking).get("proposals"))
         self.update(progress=current, finish_stop=True, code=422)
 
+    def test_gate_change_from_the_domestic_pier_to_the_northeast_spur(self):
+        plan = self.post("plan", TRIP)
+        stages = plan["stages"]
+        index = next(i for i, s in enumerate(stages) if s["next_floor"] == "2F")
+        current = cursor(plan, duration(stages[:index + 1]) + 30)
+        card = self.proposal("登机口改到 B155", progress=current)
+        self.assertIn("B155 · 4F", card["summary"])
+        self.assertEqual(self.post("plan", TRIP)["stages"], stages)
+        changed = self.update(progress=current, proposal=card["token"])
+        self.assertEqual(changed["trip"]["gate"], "B155")
+        updated = changed["result"]["stages"]
+        self.assertEqual(updated[:index + 1], stages[:index + 1])
+        self.assertEqual([s["next_floor"] for s in updated if s["next_floor"]], ["2F", "3F", "4F"])
+        self.assertEqual(sum(s["kind"] == "security" for s in updated), 1)
+        self.assertTrue(updated[-1]["name"].startswith("B155"))
+        self.assertFalse(self.ask("登机口改到 A173", progress=current).get("proposals"))
+
     def test_early_departure_from_a_coffee_stop(self):
         cafe = self.proposal("加一站咖啡，停留10分钟")
         trip = self.update(proposal=cafe["token"])

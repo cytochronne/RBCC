@@ -109,7 +109,7 @@ def routes(connect):
             accounts.limit(db, request, "ticket-scan")
         image = await read_image(request)
         reading = await vision.extract(image, image_type(image), key)
-        result = review(reading, graph()["piers"])
+        result = review(reading, graph()["gate_floors"])
         if result is None:
             raise HTTPException(
                 422, "未识别到机票信息，请裁剪到单个航段并保持文字清晰，或手动填写。"

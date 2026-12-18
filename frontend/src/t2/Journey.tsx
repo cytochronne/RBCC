@@ -19,6 +19,7 @@ import {
   TrainFront,
   X,
 } from "lucide-react";
+import { gateFloor } from "../indoor/plan";
 import type { AccessLeg } from "./Access";
 import type { useLive } from "./live";
 import {
@@ -82,6 +83,7 @@ export function Overview({
   const schedule = result?.schedule;
   const eta = live?.eta ?? (schedule && Date.parse(schedule.arrival_at));
   const { Icon, label } = modes[leg.travel];
+  const level = gateFloor(settings.gate);
   const fastest = options[0]?.travel === leg.travel;
   const failures = unavailable
     .map((k) => modes[k as keyof typeof modes]?.label)
@@ -111,6 +113,7 @@ export function Overview({
           <strong title={leg.origin.name}>{leg.origin.name}</strong>
           <ArrowRight />
           <b>{settings.gate}</b>
+          <span className="gate-level">{level}</span>
         </div>
         <div className="journey-times">
           <div>
@@ -272,7 +275,10 @@ export function Overview({
         <li>
           <PlaneTakeoff />
           <div>
-            <b>{settings.gate} 登机口</b>
+            <b>
+              {settings.gate} 登机口 · {level}
+              {level === "1F" && " 摆渡车"}
+            </b>
             <small>{eta && time(eta, departure)}</small>
           </div>
         </li>
@@ -337,6 +343,7 @@ export function LiveBar({
   ask: () => void;
 }) {
   const done = live.phase === "arrived";
+  const level = gateFloor(settings.gate);
   const current = stages[live.stageIndex];
   const margin = china(settings.cutoff_at) - live.eta;
   const late = margin < 0,
@@ -379,6 +386,7 @@ export function LiveBar({
         <time>{clock.format(live.clock)}</time>
         <button className="live-locate" onClick={follow} title="定位当前行程">
           <MapPin />
+          {done && level + " · "}
           {label}
         </button>
         <span className="live-eta">
@@ -444,8 +452,12 @@ export function LiveBar({
             <button onClick={() => seek((start - depart) / 1000)}>
               {time(start, depart)} 进入 T2
             </button>
-            <button onClick={() => seek(live.duration)}>
-              {settings.gate} 登机口
+            <button
+              onClick={() => seek(live.duration)}
+              aria-label={settings.gate + " 登机口"}
+              title={"登机口所在楼层 " + level}
+            >
+              {settings.gate} 登机口 · {level}
             </button>
           </div>
         </div>

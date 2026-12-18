@@ -50,13 +50,18 @@ def initialize(db):
     db.execute(f"""CREATE TRIGGER IF NOT EXISTS return_equipment AFTER DELETE ON web_sessions
         WHEN NOT EXISTS (SELECT 1 FROM web_sessions WHERE owner=OLD.owner)
         BEGIN UPDATE equipment_units SET {_CLEAR} WHERE owner=OLD.owner; END""")
-    if not db.execute("SELECT 1 FROM equipment_units LIMIT 1").fetchone():
+    # New banks are appended to the exported list. Add only previously unseen
+    # unit IDs so an upgrade preserves loans and units returned to other banks.
+    stations = _graph()["equipment"]
+    if db.execute("SELECT COUNT(*) FROM equipment_units").fetchone()[0] < sum(
+        s["initial"] for s in stations
+    ):
         with db:
             db.executemany(
                 "INSERT OR IGNORE INTO equipment_units(id,kind,station_id) VALUES(?,?,?)",
                 (
                     (f"{s['kind'][0].upper()}-{3 * index + slot:03}", s["kind"], s["id"])
-                    for index, s in enumerate(_graph()["equipment"])
+                    for index, s in enumerate(stations)
                     for slot in range(1, s["initial"] + 1)
                 ),
             )
@@ -103,11 +108,8 @@ def snapshot(db, owner) -> dict:
     }
 
 
-def validate_position(floor, x, z):
-    """Check a point against the displayed floor polygon, including its rounded perimeter."""
-    outline = _graph()["floor_outlines"].get(floor)
-    if not outline or not (math.isfinite(x) and math.isfinite(z)):
-        raise HTTPException(422, "请检查所在楼层和位置。")
+def _contains(outline, x, z):
+    """Include rounded edges on both the outer perimeter and atrium voids."""
     inside = False
     a, b = outline[-1]
     for c, d in outline:
@@ -116,11 +118,20 @@ def validate_position(floor, x, z):
         if length_sq:
             t = min(1, max(0, ((x - a) * dx + (z - b) * dz) / length_sq))
             if math.hypot(x - a - t * dx, z - b - t * dz) <= 0.01:
-                return
+                return True
         if (b > z) != (d > z) and x < a + (z - b) * dx / dz:
             inside = not inside
         a, b = c, d
-    if not inside:
+    return inside
+
+
+def validate_position(floor, x, z):
+    data = _graph()
+    outline = data["floor_outlines"].get(floor)
+    if not outline or not (math.isfinite(x) and math.isfinite(z)):
+        raise HTTPException(422, "请检查所在楼层和位置。")
+    holes = data["floor_holes"][floor]
+    if not _contains(outline, x, z) or any(_contains(ring, x, z) for ring in holes):
         raise HTTPException(422, "当前位置超出该楼层的地图范围。")
 
 

@@ -109,6 +109,8 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(results["a"]["alternatives"]["selected"], "p1")
         self.assertEqual(results["b"]["flights"][0]["flight"], "CZ123")
         self.assertEqual(results["c"]["gate"], "B251")
+        self.assertEqual(results["c"]["gate_floor"], "2F")
+        self.assertEqual(results["a"]["journey"]["gate_floor"], "2F")
         self.assertIn("2F-cafe", results["d"]["stations"])
         self.assertEqual(results["e"]["sources"], GUIDE)
         self.assertIn("error", results["f"])
@@ -273,6 +275,24 @@ class AgentFlowTest(unittest.TestCase):
         self.assertEqual(accepted["trip"]["gate"], self.trip["gate"])
         self.client.post("/api/auth/guest").raise_for_status()
         self.endpoint("recalculate", confirm, 409)
+
+    def test_selected_gate_floor_matches_model_tools_and_applied_route(self):
+        self.trip["gate"] = "B156"
+        draft = self.ask(
+            "帮我改到 B155",
+            reply(tool("ticket", "get_flight_info"),
+                  tool("gate", "get_facility_info", station="B155", type="gate"),
+                  tool("route", "simulate_gate_change", gate="B155")),
+            reply(text="请核对换层路线。"),
+        )
+        tools = {m["tool_call_id"]: json.loads(m["content"])
+                 for m in self.provider.call_args.kwargs["json"]["messages"] if m.get("tool_call_id")}
+        self.assertEqual(tools["ticket"]["gate_floor"], "3F")
+        self.assertEqual(tools["gate"]["stations"]["gateB155"]["floor"], "4F")
+        proposal = draft["proposals"][0]
+        self.assertIn("4F B155", proposal["stages"][-1])
+        response = self.endpoint("recalculate", {"trip": self.trip, "proposal": proposal["token"]})
+        self.assertEqual(response["result"]["stages"][-1]["floor"], "4F")
 
     def test_policy_sources_and_dismiss_without_touching_trip(self):
         result = self.ask(

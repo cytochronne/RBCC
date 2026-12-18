@@ -9,11 +9,55 @@ from functools import lru_cache
 from heapq import heappop, heappush
 from itertools import pairwise
 from math import ceil, dist, isfinite
+from typing import Literal
 
 from fastapi import HTTPException
 
 Point = tuple[float, float]
 LINK_RADIUS = 40  # scene units, 100 metres
+# Axis and coordinate of each boundary in zone(). A straight segment need
+# only be sampled once in each cell of this grid, even at oblique crossings.
+DIVIDERS = {
+    "1F": ((1, -34), (0, 0)),
+    "3F": ((1, -69), (1, -32), (0, 0), (0, 154)),
+    "4F": ((0, 140), (1, -65)),
+}
+
+
+def zone(floor: str, x: float, z: float) -> Literal["public", "domestic", "international"]:
+    """The 3F security checkpoint itself is still on the public side."""
+    if floor == "1F" and z <= -34:
+        return "domestic" if x < 0 else "international"
+    if floor == "2F":
+        return "domestic"
+    if floor == "3F" and (z < -32 or x >= 154):
+        return "domestic" if x < 0 or z <= -69 else "international"
+    if floor == "4F":
+        return "domestic" if x >= 140 and z <= -65 else "international"
+    return "public"
+
+
+def _crosses_zone(floor, a, b):
+    # Both ends may belong to the same zone while the chord cuts across
+    # another concourse. Check interior intervals only: a control may be
+    # an endpoint of a leg on either side.
+    cuts = [0, 1]
+    for axis, coord in DIVIDERS.get(floor, ()):
+        lo, hi = a[axis], b[axis]
+        if lo < coord < hi or hi < coord < lo:
+            cuts.append((coord - lo) / (hi - lo))
+    if len(cuts) == 2:
+        return False
+    previous = None
+    for left, right in pairwise(sorted(cuts)):
+        if left == right:
+            continue
+        t = (left + right) / 2
+        current = zone(floor, a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+        if previous and previous != current:
+            return True
+        previous = current
+    return False
 
 
 def _point(position) -> Point:
@@ -32,9 +76,10 @@ class _Floor:
 
     def __init__(self, floor, data):
         self.floor = floor
+        rings = [data["floor_outlines"][floor], *data["floor_holes"][floor]]
         self.edges = [
             (min(x, u), max(x, u), min(z, v), max(z, v), (x, z), (u, v))
-            for (x, z), (u, v) in pairwise(data["floor_outlines"][floor])
+            for ring in rings for (x, z), (u, v) in pairwise(ring)
         ]
         self.blocks = []
         self.guides = set()
@@ -61,7 +106,7 @@ class _Floor:
                 elif kind == "border":
                     zones = (lane + "C", lane + "B")
                 else:
-                    zones = (lane + "B", "intl") if x > 0 else ("hall", "domestic")
+                    zones = (lane + "B", "international") if x > 0 else ("hall", "domestic")
                 self.checkpoints[x, z] = zones
                 for side in (-1, 1):
                     depth = 7.4 if kind in ("screen", "security") else 3.8
@@ -71,15 +116,15 @@ class _Floor:
                     for d in (-1, 1):
                         self.guides.add((x + side * 5.5, z + d * (depth / 2 + .3)))
                     self.guides.add((x, z + side * (depth / 2 + 1)))
-        if floor in ("2F", "4F"):
-            for a, b in data["walk_corridors"]:
-                # Split the longest piers so a passenger between shop fronts
-                # can reconnect even when neither end of the pier is visible.
-                n = ceil(dist(a, b) / LINK_RADIUS)
-                for i in range(n + 1):
-                    self.guides.add(tuple(u + (v - u) * i / n for u, v in zip(a, b)))
-        else:
+        # 1F and 3F contain both a public hall and secure boarding piers.
+        if floor in data["walk_aisles"]:
             self._public(data)
+        for a, b in data["walk_corridors"][floor]:
+            # Split the longest piers so a passenger between shop fronts
+            # can reconnect even when neither end of the pier is visible.
+            n = max(1, ceil(dist(a, b) / LINK_RADIUS))
+            for i in range(n + 1):
+                self.guides.add(tuple(u + (v - u) * i / n for u, v in zip(a, b)))
 
     def _block(self, x, z, width, depth, corners=True):
         left, right = x - width / 2, x + width / 2
@@ -90,11 +135,11 @@ class _Floor:
                                for v in (top - .5, bottom + .5))
 
     def _rail(self, z, openings, radius):
-        left = -155
-        for x in sorted(openings) + [155 + radius]:
+        left = -150
+        for x in sorted(openings) + [150 + radius]:
             right = x - radius
             self._block((left + right) / 2, z, right - left, .35, corners=False)
-            if x <= 155:
+            if x <= 150:
                 self.guides.update((x, z + d) for d in (-3, 3))
             left = x + radius
 
@@ -162,8 +207,11 @@ class _Floor:
             return ()
         if point in self.checkpoints:
             return self.checkpoints[point]
-        if self.screen is None:
-            return ("deck",)
+        region = zone(self.floor, x, z)
+        if region != "public":
+            if x == 0 and (self.floor == "1F" or self.floor == "3F" and z > -69):
+                return ()
+            return (region,)
         # Exclude the tracks, arrivals-only baggage hall and vehicle lanes.
         if (self.floor == "B1" and z < -30.5 or self.floor == "1F" and not 0 < z < 119
                 or self.floor == "3F" and z > 129):
@@ -173,8 +221,6 @@ class _Floor:
         if (z < self.screen) == (self.floor in ("B1", "B2")):
             return ("outside",)
         if self.floor == "3F":
-            if z < -32:
-                return ("domestic",) if x < 0 else ("intl",) if x > 0 else ()
             if z == -32:
                 return ()
             if (x > 13.5 and z <= -12) or (x >= 0 and z <= -14.5):
@@ -201,7 +247,7 @@ class _Floor:
                 continue
             if _cross(a, b, c) * _cross(a, b, d) <= 0 and _cross(c, d, a) * _cross(c, d, b) <= 0:
                 return False
-        return True
+        return not _crosses_zone(self.floor, a, b)
 
 
 @lru_cache(maxsize=6)

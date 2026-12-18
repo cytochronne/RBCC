@@ -10,14 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.navigation.t2 import SHOPS, Selection, Trip, graph, plan
 
-GATES = sorted({s.split("/")[0] for s in graph()["piers"]})
+GATES = graph()["gate_floors"]
 ORIGINS = ("B2", "B1", "1F", "3F")
 MODES = ("lift", "escalator", "stairs")
 DAY = datetime(2027, 1, 1, tzinfo=timezone(timedelta(hours=8)))
 
 
 def matrix():
-    assert len(GATES) == 68
+    assert len(GATES) == 108
+    assert set(GATES) == {s.split("/")[0] for s in graph()["piers"]}
+    assert sum(len(g.split(",")) for g in GATES) == 110
     cases = 0
     flags = (False, True)
     for gate, origin, mode, online, bag in product(GATES, ORIGINS, MODES, flags, flags):
@@ -31,16 +33,21 @@ def matrix():
         assert result.stages[0].floor == origin
         kinds = [s.kind for s in result.stages]
         assert kinds.count("screen") == 1 and kinds.index("screen") < kinds.index("security"), query
-        transfers = [s.kind for s in result.stages if s.next_floor]
-        assert transfers[-1] == mode, query
-        assert not (query.step_free and set(transfers) != {"lift"}), query
+        assert result.stages[-1].floor == GATES[gate], query
+        airside = result.stages[kinds.index("security") + 1:]
+        transfers = [(s.floor, s.next_floor) for s in airside if s.next_floor]
+        expected = [] if GATES[gate] == "3F" else [("3F", GATES[gate])]
+        assert transfers == expected, query
+        assert all(s.kind == mode for s in result.stages if s.next_floor), query
         assert result.schedule.status == "ok", query
         for a, b in zip(result.stages, result.stages[1:]):
             assert (a.next_floor or a.floor) == b.floor and a.path_xz[-1] == b.path_xz[0], query
         cases += 1
         # Cover every explicit island prefix once per origin/profile. The
         # downstream piers are independent of the island after the landing.
-        if gate in ("A152", "B251") and (not online or bag or gate.startswith("A")):
+        if gate in ("A50", "A152", "A173", "B50", "B251", "B156", "B155") and (
+            not online or bag or gate.startswith("A")
+        ):
             for island in ("KLMNPQ" if gate.startswith("A") else "CDEFGHJ"):
                 selected = query.model_copy(update={"island": island})
                 stages = plan(selected).stages
@@ -49,7 +56,10 @@ def matrix():
                 cases += 1
         if gate.startswith("A"):
             query.shops = [Selection(id=s.id, minutes=6) for s in SHOPS[:5]]
-            visit = plan(query).schedule
+            with_shops = plan(query)
+            visit = with_shops.schedule
+            assert with_shops.stages[-1].floor == GATES[gate]
+            assert [s.floor for s in with_shops.stages if s.kind == "duty"] == ["3F"]
             assert len(visit.visits) == 5 and visit.dwell_s == 1800
             assert visit.elapsed_s >= result.schedule.elapsed_s + 1799
             cases += 1

@@ -12,7 +12,7 @@ import {
   type P,
   type Plan,
 } from "../indoor/plan";
-import { stands, corridors, floorOutline } from "../indoor/terminal";
+import { stands, corridorsFor, floorOutline, floorHoles, inFloor } from "../indoor/terminal";
 import type { Overlay, Pin } from "../navigation/Scene";
 import { Traveler } from "../navigation/Traveler";
 import "./floor-map.css";
@@ -27,6 +27,14 @@ type Props = {
 };
 type Camera = { x: number; z: number; zoom: number };
 type MapPin = Pin & { kind?: Kind; below?: boolean };
+type GateGroup = {
+  gates: Stand[];
+  x: number;
+  z: number;
+  w: number;
+  h: number;
+  label: string;
+};
 const priorities: Partial<Record<Kind, number>> = {
   security: -1,
   gate: -1,
@@ -43,16 +51,16 @@ const priorities: Partial<Record<Kind, number>> = {
 type Box = { x: number; y: number; w: number; h: number };
 type Equipment = NonNullable<Overlay["equipment"]>;
 type Device = NonNullable<Equipment["carrying"]>;
+type Stand = (typeof stands)[number];
 
 function isStation(p: Location): p is Location & { kind: Device } {
   return p.kind === "wheelchair" || p.kind === "trolley";
 }
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
-const aisles = corridors.map(([a, b]) => `M${a}L${b}`).join("");
 const top = 55,
   bottom = 32;
-const maxZoom = 10;
+const maxZoom = 16;
 
 function geometry(floor: Floor) {
   const points = floorOutline(floor);
@@ -62,8 +70,15 @@ function geometry(floor: Floor) {
     right = Math.max(...xs);
   const near = Math.min(...zs),
     far = Math.max(...zs);
+  const rim = "M" + points.join("L") + "Z";
+  const holes = floorHoles(floor).map((ring) => "M" + ring.join("L") + "Z");
   return {
-    outline: points.join(" "),
+    rim,
+    outline: rim + holes.join(""),
+    gates: stands.filter((g) => g.floor === floor),
+    aisles: corridorsFor(floor)
+      .map(([a, b]) => `M${a}L${b}`)
+      .join(""),
     left,
     right,
     near,
@@ -75,9 +90,35 @@ function geometry(floor: Floor) {
 // World-space fixtures stay fixed while screen-space wayfinding labels declutter.
 const sequence = (n: number) => Array.from({ length: n }, (_, i) => i);
 const sides = [-1, 1];
-const isDeck = (f: Floor) => f === "2F" || f === "4F";
 const pt = (x: number, z: number) => "translate(" + x + "," + z + ")";
 const transferKinds = ["lift", "escalator", "stairs"];
+// Place the pier names in the space between gates, as on a concourse sign.
+// The map stays north-up, and a name never stands in for a gate number.
+const regions: Partial<Record<Floor, [string, number, number][]>> = {
+  "1F": [
+    ["国内摆渡", -120, -44],
+    ["国际摆渡", 120, -44],
+  ],
+  "2F": [
+    ["西六", -193, -80],
+    ["东六", 193, -80],
+    ["西五", -183, 42],
+    ["东五", 183, 42],
+    ["西四", -183, 183],
+    ["东四", 183, 183],
+    ["北指廊", 0, -102],
+    ["候机与中转", 0, 84],
+  ],
+  "3F": [
+    ["东六", 217, -90],
+    ["东五", 227, 43],
+    ["东四", 227, 182],
+    ["北指廊", 0, -107],
+    ["国内值机", -61, 14],
+    ["国际值机", 71, 14],
+  ],
+  "4F": [["中庭", 0, -8]],
+};
 
 function Symbols() {
   return (
@@ -113,7 +154,16 @@ function Symbols() {
         ))}
       </g>
       <g id="fm-scan">
-        <rect x="-7" y="-3" rx="1.4" width="14" height="6" fill="#e3f3f6" stroke="#98c4d4" strokeWidth=".35" />
+        <rect
+          x="-7"
+          y="-3"
+          rx="1.4"
+          width="14"
+          height="6"
+          fill="#e3f3f6"
+          stroke="#98c4d4"
+          strokeWidth=".35"
+        />
         {sides.map((k) => (
           <g key={k} transform={pt(k * 4.5, 0)}>
             <rect x="-1.3" y="-3.9" rx=".6" width="2.6" height="7.8" fill="#9ab7c7" />
@@ -122,9 +172,41 @@ function Symbols() {
         ))}
         <path d="M-1 1L0 -.5L1 1" fill="none" stroke="#1c8097" strokeWidth=".6" />
       </g>
-      <g id="fm-plane" stroke="#96b5cc" strokeWidth=".45" fill="#fff">
-        <path d="M0 -12Q1.6 -11.4 1.6 -8V-3L10 2V4L1.4 1.8L1 7L4 9V10L0 9.3L-4 10V9L-1 7L-1.4 1.8L-10 4V2L-1.6 -3V-8Q-1.6 -11.4 0 -12Z" />
-        <path d="M-1 -8Q0 -9 1 -8M0 6V10" stroke="#6c9bc3" strokeWidth=".9" />
+      <path
+        id="fm-airframe"
+        d="M0 -12Q1.6 -11.4 1.6 -8V-3L10 2V4L1.4 1.8L1 7L4 9V10L0 9.3L-4 10V9L-1 7L-1.4 1.8L-10 4V2L-1.6 -3V-8Q-1.6 -11.4 0 -12Z"
+      />
+      <g id="fm-plane" stroke="#89a5bf" strokeWidth=".35">
+        <path d="M-11 12V-9M11 12V-9" stroke="#fff" strokeWidth=".45" strokeDasharray="1.7 1.4" />
+        <path d="M0 13V-14M-1.6 -14H1.6" stroke="#d9aa5b" strokeWidth=".5" />
+        <use href="#fm-airframe" x=".75" y=".9" fill="#9bb1c6" opacity=".68" stroke="none" />
+        <rect x="-5.15" y="-1.85" width="1.75" height="3.9" rx=".6" fill="#7d9cba" />
+        <rect x="3.4" y="-1.85" width="1.75" height="3.9" rx=".6" fill="#7d9cba" />
+        <use href="#fm-airframe" fill="white" />
+        <path d="M-1 -9Q0 -9.7 1 -9M0 6V10" stroke="currentColor" fill="none" strokeWidth=".75" />
+        <path d="M-1 -7V-3.7M1 -7V-3.7M-1 1V4M1 1V4" strokeDasharray=".2 .56" strokeWidth=".4" />
+        <path d="M-9.4 2.3V3.5M9.4 2.3V3.5" stroke="currentColor" strokeWidth=".7" />
+      </g>
+      <g id="fm-jetway">
+        <path d="M0 0V4L4 7V10L1.6 12" stroke="#88a6bf" strokeWidth="2.55" fill="none" />
+        <path d="M0 0V4L4 7V10L1.6 12" stroke="#cfe1ec" strokeWidth="1.6" fill="none" />
+        <circle cy="4" r="1.5" fill="#b4cbdc" stroke="#8cabc7" strokeWidth=".4" />
+      </g>
+      <g id="fm-apron-bus">
+        <rect x="-2.3" width="4.6" height="6" fill="url(#fm-zebra)" />
+        <rect
+          x="-5.7"
+          y="6.2"
+          width="11.4"
+          height="3.95"
+          rx="1"
+          fill="#fff"
+          stroke="#8ea9c4"
+          strokeWidth=".45"
+        />
+        <rect x="-4" y="6.7" width="8.4" height="2.95" rx=".5" fill="currentColor" />
+        <path d="M-4 8.2H4" stroke="#fff" strokeWidth="1.6" strokeDasharray=".5 1.8" />
+        <path d="M-6.5 12H6.5" stroke="#e1b76a" strokeWidth=".6" strokeDasharray="2 1" />
       </g>
       <g id="fm-desks">
         {sequence(12).map((i) => (
@@ -205,7 +287,13 @@ function DepartureHall({ points }: { points: Location[] }) {
             fill={intl ? "#f1eefb" : "#e7f1ff"}
             rx="3"
           />
-          <text y="15" fill={intl ? "#7356aa" : "#28659e"} fontSize="4.2" letterSpacing=".7">
+          <text
+            className="fm-legible"
+            y="15"
+            fill={intl ? "#7356aa" : "#28659e"}
+            fontSize="4.2"
+            letterSpacing=".7"
+          >
             {intl ? "国际值机   INTERNATIONAL" : "国内值机   DOMESTIC"}
           </text>
         </g>
@@ -258,7 +346,7 @@ function DepartureHall({ points }: { points: Location[] }) {
             })}
             <g data-poi={desks[0]?.id}>
               <rect x="-4.8" y="58" width="9.6" height="8.5" rx="1.9" fill="currentColor" />
-              <text y="64.4" fill="white" fontSize="6.2">
+              <text y="64.4" fill="white" fontSize="6.2" className="fm-sign">
                 {name}
               </text>
             </g>
@@ -270,7 +358,7 @@ function DepartureHall({ points }: { points: Location[] }) {
       {doorXs.map((x, i) => (
         <g key={i} transform={pt(x, 111)} data-poi={points.find((p) => p.kind === "door" && p.x === x)?.id}>
           <rect x="-6" y="-3.2" width="12" height="6.4" rx="1.3" fill="#203e61" />
-          <text y="1.65" fill="#ffdd89" fontSize="4.7">
+          <text y="1.65" fill="#ffdd89" fontSize="4.7" className="fm-sign">
             {i + 41}
           </text>
         </g>
@@ -408,7 +496,8 @@ function PublicHall({ floor }: { floor: Floor }) {
             </>
           ) : (
             <>
-              <rect x="-134" y="-49" width="268" height="48" rx="4" fill="#e8f2f7" />
+              <rect x="-134" y="-32" width="268" height="31" rx="4" fill="#e8f2f7" />
+              <path d="M-144 -33H144M0 -74V-33" stroke="#94b4cb" strokeWidth="1" />
               <g transform="scale(1 -1)">
                 <Divider z={0} gaps={[-96, -36, 36, 96]} edge={134} width={12} />
               </g>
@@ -485,49 +574,84 @@ function RailPlatform() {
   );
 }
 
-function Gates({ floor }: { floor: Floor }) {
-  const apron: P[] = [];
+type Geometry = ReturnType<typeof geometry>;
+const bankColor = (g: Stand) => (g.ref.startsWith("A") ? "#7556ac" : "#2766a1");
+const facing = (g: Stand) => pt(...g.pos) + " rotate(" + (-g.angle * 180) / Math.PI + ")";
+
+// Draw the apron first. A short turn in the jet bridge leads to the aircraft
+// door. Closely spaced doors share apron space, not their check-in marker.
+function Apron({ gates }: Pick<Geometry, "gates">) {
+  const parked: P[] = [];
   return (
-    <>
-      <path d={aisles} fill="none" stroke="#e1ecf5" strokeWidth={11} />
-      <path d={aisles} fill="none" stroke="white" strokeWidth={7} />
-      <path d={aisles} fill="none" stroke="#e8c784" strokeWidth={0.8} strokeDasharray="3 2" />
-      {stands
-        .filter((g) => g.ref.startsWith(floor === "4F" ? "A" : "B"))
-        .map((g) => {
-          const x = g.pos[0] + Math.sin(g.angle) * 19,
-            z = g.pos[1] + Math.cos(g.angle) * 19;
-          const plane =
-            !g.bus &&
-            !apron.some(([u, v]) => Math.hypot(x - u, z - v) < 26) &&
-            !["A165", "A167", "A168", "B279", "A155", "B265", "A145", "B260"].includes(g.ref);
-          if (plane) apron.push([x, z]);
-          return (
-            <g key={g.ref}>
-              <path d={"M" + g.foot + "L" + g.pos} fill="none" stroke="white" strokeWidth="3" />
-              <g transform={pt(...g.pos) + " rotate(" + (-g.angle * 180) / Math.PI + ")"}>
-                {plane && (
-                  <>
-                    <path d="M0 0V10" stroke="#9fbad4" strokeWidth="3" />
-                    <use href="#fm-plane" y="20" />
-                  </>
-                )}
-                <rect x="-2.7" y="-1.2" width="5.4" height="1.9" rx=".35" fill="#6398b5" />
+    <g clipPath="url(#fm-apron)" pointerEvents="none">
+      {gates.map((g) => {
+        const offset = g.bus ? 8 : 20;
+        const x = g.pos[0] + Math.sin(g.angle) * offset;
+        const z = g.pos[1] + Math.cos(g.angle) * offset;
+        const clear =
+          !inFloor([x, z], g.floor) && !parked.some(([u, v]) => Math.hypot(x - u, z - v) < (g.bus ? 12 : 25));
+        if (clear) parked.push([x, z]);
+        return (
+          <g key={g.ref} transform={facing(g)} color={bankColor(g)}>
+            {g.bus ? (
+              clear && <use href="#fm-apron-bus" />
+            ) : clear ? (
+              <>
+                <use href="#fm-plane" y="20" />
+                <use href="#fm-jetway" />
+              </>
+            ) : (
+              <path d="M0 0V4" stroke="#9ebbd3" strokeWidth="2.4" />
+            )}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+function Gates({ gates, aisles }: Pick<Geometry, "gates" | "aisles">) {
+  // Where several doors terminate the same aisle, leave the shared end clear.
+  function roomForSeats(g: Stand) {
+    return !gates.some((h) => h !== g && Math.hypot(h.foot[0] - g.foot[0], h.foot[1] - g.foot[1]) < 8);
+  }
+  return (
+    <g className="fm-piers">
+      <path d={aisles} fill="none" stroke="#dceaf4" strokeWidth="11" />
+      <path d={aisles} fill="none" stroke="white" strokeWidth="7.8" />
+      <path d={aisles} fill="none" stroke="#ddb56b" strokeWidth=".6" strokeDasharray="3 2" />
+      {gates.map((g) => (
+        <g key={g.ref} data-stand={g.ref} data-poi={"gate" + g.ref} color={bankColor(g)}>
+          <title>
+            {g.ref} · {g.bus ? "摆渡登机" : "登机口"}
+          </title>
+          <path d={"M" + g.foot + "L" + g.pos} fill="none" stroke="white" strokeWidth="3.2" />
+          <g transform={facing(g)}>
+            <rect x="-2.5" y="-1.25" width="5" height="2" rx=".45" fill="currentColor" />
+            {roomForSeats(g) && sides.map((side) => (
+              <g
+                key={side}
+                transform={
+                  pt(side * 3.4, -0.58 * Math.hypot(g.pos[0] - g.foot[0], g.pos[1] - g.foot[1])) +
+                  " rotate(90) scale(.48)"
+                }
+              >
+                <use href="#fm-seats" />
               </g>
-            </g>
-          );
-        })}
-      {[-119, 125].map((x) => (
-        <g key={x}>
-          {[65, 120, 152, 193, 236, 273].map((z) => (
-            <g key={z} transform={pt(x + 4.5, z) + " rotate(90)"}>
-              <use href="#fm-seats" />
-              <use href="#fm-green" x="6" />
-            </g>
-          ))}
+            ))}
+            <rect x="-3.4" y="-5" width="6.8" height="6.2" className="fm-target" fill="transparent" />
+          </g>
+          <circle
+            cx={g.check[0]}
+            cy={g.check[1]}
+            r="1.45"
+            fill="currentColor"
+            stroke="white"
+            strokeWidth=".45"
+          />
         </g>
       ))}
-    </>
+    </g>
   );
 }
 
@@ -555,7 +679,7 @@ function Fixture({ poi: p }: { poi: Location }) {
   const Icon = p.id.startsWith("parking-access") ? Accessibility : icons[kind];
   if (kind === "carousel") {
     return (
-      <g transform={pt(0, -16)}>
+      <g transform="scale(.56) translate(0 -16)">
         <rect
           x="-7.8"
           y="-12.8"
@@ -582,7 +706,7 @@ function Fixture({ poi: p }: { poi: Location }) {
             <rect x="-1.1" y="-1.8" width="2.2" height="3.6" rx=".5" fill={k === 1 ? "#ffcc79" : "#e49278"} />
           </g>
         ))}
-        <text y="1.9" fill="#3a5474" fontSize="5.3">
+        <text y="2.4" fill="#3a5474" fontSize="7">
           {p.name.match(/\d+/)?.[0]}
         </text>
       </g>
@@ -605,7 +729,6 @@ function Fixture({ poi: p }: { poi: Location }) {
         ))}
       </>
     );
-  if (kind === "gate") return <circle r="1.7" fill="#295d86" stroke="white" strokeWidth=".6" />;
   if (kind === "walkway")
     return (
       <>
@@ -672,7 +795,6 @@ function ShopsAndFacilities({
             "bus",
             "train",
             "parking",
-            "gate",
             "walkway",
           ].includes(p.kind)
         )
@@ -706,27 +828,40 @@ function ShopsAndFacilities({
 const FloorArt = memo(function FloorArt({
   model,
   floor,
-  outline,
-}: Pick<Props, "floor" | "model"> & { outline: string }) {
+  shape,
+}: Pick<Props, "floor" | "model"> & { shape: Geometry }) {
+  const { outline, gates, aisles, rim } = shape;
   const points = model.points.filter((p) => p.f === floor);
   return (
     <g className="fm-art">
       <Symbols />
       <clipPath id="fm-boundary">
-        <polygon points={outline} />
+        <path d={outline} clipRule="evenodd" />
       </clipPath>
-      <polygon points={outline} fill="#b2c7d9" transform="translate(0 1.6)" stroke="#b2c7d9" strokeWidth="1" />
-      <polygon points={outline} fill="#fcfdff" stroke="#8baccc" strokeWidth="1.35" />
+      <clipPath id="fm-apron">
+        <path d={"M-500 -500H500V500H-500Z" + rim} clipRule="evenodd" />
+      </clipPath>
+      {gates.length > 0 && <Apron gates={gates} />}
+      <path
+        d={outline}
+        fillRule="evenodd"
+        fill="#b4c7d9"
+        transform="translate(0 1.8)"
+        stroke="#b4c7d9"
+        strokeWidth="1.2"
+      />
+      <path d={outline} fillRule="evenodd" fill="#fcfdff" stroke="#86a6c4" strokeWidth="1.4" />
       <g clipPath="url(#fm-boundary)">
-        <polygon points={outline} fill="url(#fm-tile)" />
+        <path d={outline} fillRule="evenodd" fill="url(#fm-tile)" />
+        <path d={outline} fill="none" stroke="#c8d9e8" strokeWidth="2.4" strokeDasharray="2 .5" />
         {floor === "3F" && <DepartureHall points={points} />}
         {floor === "B2" && <CarPark />}
         {(floor === "B1" || floor === "B2" || floor === "1F") && <PublicHall floor={floor} />}
         {floor === "B1" && <RailPlatform />}
         {(floor === "3F" || floor === "1F") && <DropOff taxi={floor === "3F"} />}
+        {gates.length > 0 && <Gates gates={gates} aisles={aisles} />}
+        <ShopsAndFacilities model={model} floor={floor} points={points} />
       </g>
-      {isDeck(floor) && <Gates floor={floor} />}
-      <ShopsAndFacilities model={model} floor={floor} points={points} />
     </g>
   );
 });
@@ -736,6 +871,68 @@ function overlaps(a: Box, b: Box) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
+// Cluster in screen units. Never invent missing numbers between non-contiguous
+// gate codes. The full list remains in the tooltip and each group zooms in.
+function gateNumbers(gate: Stand) {
+  return gate.ref.split(",").map((s) => Number(s.replace(/^[AB]/, "")));
+}
+
+function groupGates(stands: Stand[], scale: number, pins: Pin[]) {
+  const clusters: Stand[][] = [];
+  for (const gate of stands) {
+    if (pins.some(({ point }) => Math.hypot(point[0] - gate.check[0], point[2] - gate.check[1]) < 0.25))
+      continue;
+    const [x, z] = gate.check;
+    const numbers = gateNumbers(gate);
+    const group =
+      scale < 6 &&
+      clusters.find(
+        (list) =>
+          list[0].ref[0] === gate.ref[0] &&
+          list[0].bus === gate.bus &&
+          list.some((g) => gateNumbers(g).some((a) => numbers.some((b) => Math.abs(a - b) === 1))) &&
+          list.every(({ check: [a, b] }) => Math.abs(x - a) * scale < 110 && Math.abs(z - b) * scale < 82) &&
+          list.some(({ check: [a, b] }) => Math.abs(x - a) * scale < 53 && Math.abs(z - b) * scale < 30),
+      );
+    if (group) group.push(gate);
+    else clusters.push([gate]);
+  }
+  return clusters
+    .map((gates): GateGroup => {
+      const xs = gates.map((g) => g.check[0]);
+      const zs = gates.map((g) => g.check[1]);
+      const x0 = Math.min(...xs),
+        x1 = Math.max(...xs);
+      const z0 = Math.min(...zs),
+        z1 = Math.max(...zs);
+      gates.sort((a, b) => a.ref.localeCompare(b.ref, "en", { numeric: true }));
+      const codes = gates.flatMap(gateNumbers);
+      const label = gates[0].ref[0] + codes[0] + (codes.length > 1 ? "–" + codes.at(-1) : "");
+      return { gates, x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: x1 - x0, h: z1 - z0, label };
+    })
+    .sort((a, b) => b.gates.length - a.gates.length);
+}
+
+function placeGate(group: GateGroup, x: number, y: number, width: number, height: number, occupied: Box[]) {
+  const first = group.gates[0];
+  const w = Math.max(42, 14 + group.label.length * 7.4);
+  const h = 22;
+  const dx = Math.sign(Math.sin(first.angle)) || 1;
+  const dz = Math.sign(Math.cos(first.angle)) || 1;
+  const across = [dx * (w / 2 + 8), 0];
+  const along = [0, dz * (h / 2 + 8)];
+  // Prefer the side facing the aircraft so a label does not cover the aisle.
+  const order = Math.abs(Math.sin(first.angle)) > 0.7 ? [across, along] : [along, across];
+  for (const [u, v] of [...order, ...order.map(([a, b]) => [-a, -b])]) {
+    const box = { x: clamp(x + u - w / 2, 6, width - w - 6), y: y + v - h / 2, w, h };
+    if (box.y < top || box.y + h > height - bottom) continue;
+    if (occupied.some((r) => overlaps({ ...box, x: box.x - 3, y: box.y - 3, w: w + 6, h: h + 6 }, r)))
+      continue;
+    occupied.push(box);
+    return box;
+  }
+}
+
 // Keep the number legible at floor scale. Move the badge off a route or a
 // selected waypoint, linking it to the actual station with a short leader.
 function stationMarker(
@@ -743,7 +940,7 @@ function stationMarker(
   raw: number | undefined,
   x: number,
   y: number,
-  compact: boolean,
+  scale: number,
   occupied: Box[],
   width: number,
   height: number,
@@ -753,9 +950,12 @@ function stationMarker(
   const unit = p.kind === "wheelchair" ? "台" : "辆";
   const title = p.name + (count == null ? "，可用数量未知" : "，可用 " + count + " " + unit);
   const Icon = icons[p.kind]!;
-  const size = compact ? 12 : 15;
+  const compact = scale < 1.7;
+  const tiny = scale < 1.35 && p.f === "3F";
+  const size = tiny ? 10 : compact ? 12 : 15;
   const h = size + 6;
-  const w = count == null ? h : size + (compact ? 7 : 10) + String(count).length * (compact ? 6 : 8);
+  const w =
+    count == null ? h : size + (tiny ? 5 : compact ? 7 : 10) + String(count).length * (compact ? 6 : 8);
   const dx = w / 2 + 13,
     dy = h / 2 + 13;
   // On small screens move the curbside row below the door numbers.
@@ -771,7 +971,11 @@ function stationMarker(
   const box =
     boxes.find(
       (b) =>
-        b.x >= 0 && b.y >= 0 && b.x + w <= width && b.y + h <= height && !occupied.some((r) => overlaps(b, r)),
+        b.x >= 0 &&
+        b.y >= 0 &&
+        b.x + w <= width &&
+        b.y + h <= height &&
+        !occupied.some((r) => overlaps(b, r)),
     ) ?? boxes[0];
   occupied.push(box);
   return (
@@ -846,7 +1050,15 @@ function companion(
   );
 }
 
-function place(pin: MapPin, gap: number, x: number, y: number, width: number, height: number, occupied: Box[]) {
+function place(
+  pin: MapPin,
+  gap: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  occupied: Box[],
+) {
   const primary = (pin.priority ?? 0) > 0;
   const w = Math.min(
     width * 0.53,
@@ -861,6 +1073,11 @@ function place(pin: MapPin, gap: number, x: number, y: number, width: number, he
     [x + gap + 2, y - h / 2],
     [x - w - gap - 2, y - h / 2],
   ];
+  if (primary && (pin.priority ?? 0) >= 5) {
+    for (const dx of [gap, -w - gap]) {
+      candidates.push([x + dx, y - h - gap], [x + dx, y + gap]);
+    }
+  }
   // A shifted label could appear to be attached to the neighbouring lane.
   if (pin.kind === "security") candidates.length = 1;
   for (const [a, b] of candidates) {
@@ -888,9 +1105,13 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
     centerY = (height + top - inset) / 2;
   const fitScale = Math.max(
     0.01,
-    Math.min((width - 36) / (shape.right - shape.left), (height - top - inset - 28) / (shape.far - shape.near)),
+    Math.min(
+      (width - 36) / (shape.right - shape.left),
+      (height - top - inset - 28) / (shape.far - shape.near),
+    ),
   );
   const scale = camera.zoom * fitScale;
+  const groups = useMemo(() => groupGates(shape.gates, scale, overlay.pins), [shape, scale, overlay.pins]);
   const offsetX = centerX - camera.x * scale,
     offsetY = centerY - camera.z * scale;
   const [fx, , fz] = focusPoint ?? [];
@@ -942,10 +1163,12 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
   }, [walking, shape, move]);
   useLayoutEffect(() => {
     if (fx != null && fz != null && width) {
-      const detail = floor === "3F" && fz >= 20 && fz <= 58 ? Math.min(maxZoom, 7 / fitScale) : 0;
+      const desk = floor === "3F" && Math.abs(fx) <= 124 && fz >= 20 && fz <= 58;
+      const gate = shape.gates.some((g) => Math.hypot(fx - g.check[0], fz - g.check[1]) < 2);
+      const detail = Math.min(maxZoom, (desk ? 7 : gate ? 6 : 3) / fitScale);
       move({ x: fx, z: fz, zoom: Math.max(2.7, detail, current.current.zoom) }, true);
     }
-  }, [fx, fz, move, fitScale, width, floor]);
+  }, [fx, fz, move, fitScale, width, floor, shape]);
 
   // Keep the world point under the pointer fixed while zooming or pinching.
   const adjust = useCallback(
@@ -1009,13 +1232,21 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
   }
 
   const pins = useMemo(() => {
-    const items: MapPin[] = [...overlay.pins];
+    const items: MapPin[] = overlay.pins.filter(
+      (pin) =>
+        // The waiting seats and scanner share a dock. At overview scale use one
+        // label unless the passenger is currently waiting at the seats.
+        (pin.priority ?? 0) > 1 || !/^[AB][\d,AB]+ 候机区$/.test(pin.name),
+    );
     const areas = new Map(model.areas.filter((a) => a.f === floor).map((a) => [a.id, a]));
     // Allow the caller to replace a catalog label with an itinerary action.
     for (const p of model.points) {
       if (
         p.f !== floor ||
         isStation(p) ||
+        p.kind === "gate" ||
+        p.kind === "wait" ||
+        p.kind === "board" ||
         p.kind === "duty" || // Only the current catalog locates duty-free shopping.
         (p.group && (p.kind === "checkin" || p.kind === "bag")) ||
         (!p.label && !["door", "train", "bus"].includes(p.kind))
@@ -1068,17 +1299,24 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
       { x: width - 141, y: height - 57, w: 141, h: 57 },
       { x: 0, y: 0, w: width, h: top },
     ];
-    if (width <= 630) blocked.push({ x: 6, y: height - 74, w: 160, h: 20 });
+    blocked.push(
+      width <= 630 ? { x: 6, y: height - 74, w: 160, h: 20 } : { x: 0, y: height - 76, w: 213, h: 76 },
+    );
     for (const path of overlay.lines) {
       for (let i = 1; i < path.length; i++) {
         const [x, , z] = path[i - 1],
           [u, , v] = path[i];
-        blocked.push({
-          x: offsetX + Math.min(x, u) * scale - 4,
-          y: offsetY + Math.min(z, v) * scale - 4,
-          w: Math.abs(x - u) * scale + 8,
-          h: Math.abs(z - v) * scale + 8,
-        });
+        // A diagonal only occupies a thin strip, not its entire bounding box.
+        const dx = (u - x) * scale,
+          dy = (v - z) * scale;
+        const n = Math.max(1, Math.ceil(Math.min(Math.abs(dx), Math.abs(dy)) / 16));
+        for (let j = 0; j < n; j++) {
+          const bx = offsetX + x * scale + (dx * j + Math.min(0, dx)) / n - 4;
+          const by = offsetY + z * scale + (dy * j + Math.min(0, dy)) / n - 4;
+          const w = Math.abs(dx) / n + 8,
+            h = Math.abs(dy) / n + 8;
+          if (bx < width && bx + w > 0 && by < height && by + h > 0) blocked.push({ x: bx, y: by, w, h });
+        }
       }
     }
     const symbols = pins.map((pin) => {
@@ -1099,7 +1337,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
         counts?.[p.id],
         offsetX + p.x * scale,
         offsetY + p.z * scale,
-        scale < 1.7,
+        scale,
         blocked,
         width,
         height,
@@ -1111,6 +1349,82 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
   if (traveler) occupied.push({ x: tx - 8, y: ty - 8, w: 16, h: 16 });
   const dots = [];
   const labels = [];
+  const leaders: React.ReactNode[] = [];
+  let gatesDrawn = false;
+  function gateCaptions() {
+    gatesDrawn = true;
+    for (const group of groups) {
+      const x = offsetX + group.x * scale,
+        y = offsetY + group.z * scale;
+      if (x < 0 || y < top || x > width || y > height - bottom) continue;
+      const box = placeGate(group, x, y, width, height, occupied);
+      if (!box) continue;
+      const first = group.gates[0],
+        groupZoom = group.gates.length > 1;
+      const key = "gate-" + first.ref;
+      const title =
+        (groupZoom ? "放大查看登机口 " : "查看登机口 ") + group.gates.map((g) => g.ref).join("、");
+      const color = bankColor(first);
+      leaders.push(
+        <line
+          key={key}
+          x1={x}
+          y1={y}
+          x2={box.x + box.w / 2}
+          y2={box.y + box.h / 2}
+          stroke={color}
+          strokeWidth="1.2"
+        />,
+      );
+      labels.push(
+        <button
+          type="button"
+          key={key}
+          aria-label={title}
+          title={title}
+          className="fm-gate"
+          data-bank={first.ref[0]}
+          data-cluster={groupZoom || undefined}
+          style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+          onClick={() => {
+            if (!groupZoom) return onPick("poi:gate" + first.ref);
+            const detail = Math.min(6.5, (width - 80) / (group.w || 1), (height - 135) / (group.h || 1));
+            move(
+              {
+                x: group.x,
+                z: group.z,
+                zoom: Math.min(maxZoom, Math.max(camera.zoom * 1.7, detail / fitScale)),
+              },
+              true,
+            );
+          }}
+        >
+          {group.label}
+        </button>,
+      );
+    }
+    if (scale > 4) return;
+    for (const [name, x, z] of regions[floor] ?? []) {
+      if (name.endsWith("值机") && scale >= 2.4) continue;
+      const w = name.length * 14 + 6,
+        h = 20;
+      const box = { x: offsetX + x * scale - w / 2, y: offsetY + z * scale - h / 2, w, h };
+      if (
+        box.x < 0 ||
+        box.y < top ||
+        box.x + w > width ||
+        box.y + h > height - bottom ||
+        occupied.some((b) => overlaps(b, box))
+      )
+        continue;
+      occupied.push(box);
+      labels.push(
+        <span key={name} className="fm-region" style={{ left: box.x, top: box.y, width: w }}>
+          {name}
+        </span>,
+      );
+    }
+  }
   let ambient = Math.max(3, Math.floor((width * (height - top - bottom)) / 35000));
   const seen = new Set<string>();
   const overview = scale < 4.5;
@@ -1122,20 +1436,29 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
     const background = (pin.priority ?? 0) < 0;
     const key = pin.id ?? pin.name + i;
     if (background && pin.kind) {
+      if (!gatesDrawn) gateCaptions();
       if (ambient <= 0) break;
       if (overview && seen.has(pin.name)) continue;
       if (overview && pin.kind === "carousel") continue;
       if (floor === "B2" && overview && ["info", "stairs", "escalator", "kiosk"].includes(pin.kind)) continue;
       // Numbers and facility icons are already drawn in the SVG. Leave
       // the check-in signs readable until zoom reveals individual counters.
-      if (floor === "3F" && overview) {
+      if (floor === "3F" && overview && pin.point[2] >= -54 && pin.point[0] <= 150) {
         const general = pin.kind === "security" || pin.id === "poi:sky-stage" || pin.id === "poi:taxi45";
         if (!general) continue;
         if (scale < 1.8 && pin.id !== "poi:secD2" && pin.id !== "poi:secI2") continue;
       }
     }
     const gap = background ? Math.max(10, 3.4 * scale + 3) : 11;
-    const box = place(pin, gap, x, y, width, height, occupied);
+    let caption = pin.name;
+    let box = place(pin, gap, x, y, width, height, occupied);
+    if (!box && primary) {
+      const short = pin.name.match(/^([AB][\d,AB]+|[C-HJ-NPQ]\d{2})\s/)?.[1];
+      if (short) {
+        caption = short;
+        box = place({ ...pin, name: short }, gap, x, y, width, height, occupied);
+      }
+    }
     if (!background)
       dots.push(
         <span key={key} className={primary ? "fm-dot fm-active" : "fm-dot"} style={{ left: x, top: y }} />,
@@ -1146,7 +1469,8 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
       seen.add(pin.name);
     }
     const style = { left: box.x, top: box.y, width: box.w, height: box.h };
-    const className = primary ? "fm-caption fm-active" : background ? "fm-caption fm-ambient" : "fm-caption";
+    const className =
+      (pin.priority ?? 0) >= 5 ? "fm-caption fm-active" : background ? "fm-caption fm-ambient" : "fm-caption";
     labels.push(
       pin.id ? (
         <button
@@ -1155,22 +1479,26 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
           className={className}
           style={style}
           title={pin.name}
+          aria-label={pin.name}
           onClick={() => onPick(pin.id!)}
         >
-          {pin.name}
+          {caption}
         </button>
       ) : (
         <span key={key} className={className} style={style}>
-          {pin.name}
+          {caption}
         </span>
       ),
     );
   }
+  if (!gatesDrawn) gateCaptions();
 
   return (
     <div className="t2-floor-map" ref={host}>
       <svg
-        className={scale >= 6.6 ? "fm-detailed" : undefined}
+        className={
+          scale >= 6.6 ? "fm-detailed" : scale >= 2.4 ? "fm-medium" : scale < 1.5 ? "fm-small" : undefined
+        }
         tabIndex={0}
         aria-label={`${floor} 平面图，可拖动或使用方向键平移，按加减号缩放，按 0 复位`}
         onKeyDown={(e) => {
@@ -1221,8 +1549,9 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
           strokeLinejoin="round"
           strokeLinecap="round"
         >
-          <FloorArt model={model} floor={floor} outline={shape.outline} />
+          <FloorArt model={model} floor={floor} shape={shape} />
         </g>
+        <g pointerEvents="none">{leaders}</g>
         {stations}
         <g
           transform={`translate(${offsetX} ${offsetY}) scale(${scale})`}
@@ -1262,7 +1591,12 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
       )}
       {traveler && carrying && companion(tx, ty, carrying, blocked, occupied, symbols, width, height)}
       <div className="fm-tools" role="group" aria-label="平面图控制">
-        <button type="button" title="缩小" aria-label="缩小" onClick={() => adjust(1 / 1.5, 0, 0, 0, 0, true)}>
+        <button
+          type="button"
+          title="缩小"
+          aria-label="缩小"
+          onClick={() => adjust(1 / 1.5, 0, 0, 0, 0, true)}
+        >
           <Minus />
         </button>
         <button type="button" title="放大" aria-label="放大" onClick={() => adjust(1.5, 0, 0, 0, 0, true)}>

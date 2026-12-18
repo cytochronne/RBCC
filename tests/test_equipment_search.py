@@ -16,7 +16,7 @@ class EquipmentSearch(unittest.TestCase):
         self.stations = [dict(site, available=1) for site in graph()["equipment"]]
 
     def test_every_station_is_its_own_nearest_and_search_does_not_mutate_stock(self):
-        self.assertEqual(len(self.stations), 36)
+        self.assertEqual(len(self.stations), 38)
         for site in self.stations:
             with self.subTest(site=site["id"]):
                 self.assertEqual(
@@ -59,18 +59,36 @@ class EquipmentSearch(unittest.TestCase):
     def test_security_boundaries_and_airside_lifts(self):
         self.assertEqual(zone("3F", 0, -32), "public")
         self.assertEqual(zone("3F", 0, -32.1), "international")
-        public = [p for p in self.stations if p["floor"] in ("B1", "1F", "3F", "B2")]
+        public = [p for p in self.stations if zone(p["floor"], p["x"], p["z"]) == "public"]
         secure = [p for p in self.stations if p not in public]
         self.assertIsNone(nearest(secure, "wheelchair", point("3F", -18, -32)))
-        for x, level, group in [(-18, "2F", "L3"), (19, "4F", "L5")]:
-            here = point("3F", x, -40)
-            self.assertIsNone(nearest(public, "wheelchair", here, returning=True))
-            self.assertIsNone(nearest(self.stations, "trolley", here))
-            self.assertEqual(
-                nearest(self.stations, "wheelchair", here)["via"], f"经 {group} 直梯至 {level}"
-            )
-            opposite = [p for p in secure if p["floor"] != level]
-            self.assertIsNone(nearest(opposite, "wheelchair", point(level, x, -40)))
+        for x, level, groups in [(-18, "2F", "L[34]"), (19, "4F", "L[56]")]:
+            for floor in ("1F", "3F"):
+                with self.subTest(floor=floor, x=x):
+                    here = point(floor, x, -40)
+                    self.assertIsNone(nearest(public, "wheelchair", here, returning=True))
+                    self.assertIsNone(nearest(self.stations, "trolley", here))
+                    target = [p for p in secure if p["floor"] == level]
+                    answer = nearest(target, "wheelchair", here)
+                    self.assertRegex(answer["via"], f"经 {groups} 直梯至 {level}")
+                    opposite = [p for p in secure if zone(p["floor"], p["x"], p["z"])
+                                != zone(floor, x, -40)]
+                    self.assertIsNone(nearest(opposite, "wheelchair", here))
+
+    def test_northeast_domestic_spur_and_east_international_pier(self):
+        self.assertEqual(zone("3F", 166, 25), "international")
+        self.assertEqual(zone("3F", 166, -100), "domestic")
+        self.assertEqual(zone("4F", 146, -100), "domestic")
+        self.assertEqual(zone("1F", -18, -33), "public")
+        here = point("4F", 146, -100)
+        bank = nearest(self.stations, "wheelchair", here)
+        self.assertRegex(bank["via"], "经 L[78] 直梯至 3F")
+        # If the nearby 3F bank runs out, change lifts on the same secure side.
+        other = [s for s in self.stations if s["floor"] in ("2F", "4F")]
+        backup = nearest(other, "wheelchair", here)
+        self.assertRegex(backup["via"], "经 L[78] 直梯至 3F，再经 L[34] 直梯至 2F")
+        self.assertGreater(backup["distance_m"], bank["distance_m"])
+        self.assertIsNone(nearest(self.stations, "trolley", point("3F", 166, 25)))
 
     def test_walk_uses_a_real_opening_in_each_public_barrier(self):
         for floor, x, start, stop, detour in [

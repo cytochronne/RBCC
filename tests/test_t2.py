@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from algorithms import handoff
 from backend import main
+from backend.navigation import t2
 
 BASE = "/api/v2/t2/"
 BEAUTY = {"id": "beauty", "minutes": 5}
@@ -54,9 +55,9 @@ class T2Test(unittest.TestCase):
             if kind in kinds:
                 self.assertLess(check, kinds.index(kind))
         if data["step_free"]:
-            self.assertEqual({s["kind"] for s in stages if s["next_floor"]}, {"lift"})
+            self.assertTrue(all(s["kind"] == "lift" for s in stages if s["next_floor"]))
         self.assertEqual(stages[-1]["kind"], "gate")
-        self.assertIn(query["gate"], stages[-1]["name"])
+        self.assertIn(t2.gate_ref(query["gate"]), stages[-1]["name"])
         self.assertAlmostEqual(sum(s["distance_m"] for s in stages), data["distance_m"], delta=0.01)
         for a, b in pairwise(stages):
             self.assertEqual(a["path_xz"][-1], b["path_xz"][0])
@@ -211,21 +212,50 @@ class T2Test(unittest.TestCase):
         graph = self.client.get(BASE + "graph").raise_for_status().json()
         # A combined stand such as B255,B256 is one routing destination.
         gates = {key.split("/")[0] for key in graph["piers"]}
-        expected = {}
-        for area, islands in (("A", "KLMNPQ"), ("B", "CDEFGHJ")):
-            group = sorted(
-                (g for g in gates if g.startswith(area)),
-                key=lambda g: int(g.split(",")[0][1:]),
-            )
-            for index, gate in enumerate(group):
-                expected[gate] = islands[index * len(islands) // len(group)]
-        self.assertEqual(graph["gate_islands"], expected)
-        self.assertEqual(expected["B268"], "G")
-        for gate, island in expected.items():
+        self.assertEqual(len(gates), 108)
+        self.assertEqual(set(graph["gate_floors"]), gates)
+        self.assertEqual(set(graph["gate_islands"]), gates)
+        # Adding new gates must not silently reassign the existing check-in desks.
+        for gate, island in {"B268": "G", "B251": "C", "A152": "N", "A60": "K"}.items():
+            self.assertEqual(graph["gate_islands"][gate], island)
+        for gate, island in graph["gate_islands"].items():
             with self.subTest(gate=gate, island=island):
+                self.assertIn(island, "KLMNPQ" if gate.startswith("A") else "CDEFGHJ")
                 stages = self.plan(gate=gate)["stages"]
+                self.assertEqual(stages[-1]["floor"], graph["gate_floors"][gate])
                 desk = next(s for s in stages if s["kind"] == "checkin")
                 self.assertTrue(desk["name"].startswith(island), desk["name"])
+
+    def test_mixed_gate_floors_and_shared_stands(self):
+        for floor, gates in {
+            "1F": ["A50", "A51", "A60", "B50", "B51", "B52"],
+            "2F": ["B168", "B256", "B270"],
+            "3F": ["A135", "A144", "A152", "B156", "B166"],
+            "4F": ["A168", "A173", "B155", "B167"],
+        }.items():
+            for gate in gates:
+                with self.subTest(floor=floor, gate=gate):
+                    stages = self.plan(gate=gate, step_free=True)["stages"]
+                    self.assertEqual(stages[-1]["floor"], floor)
+                    transfers = [s["next_floor"] for s in stages if s["next_floor"]]
+                    self.assertEqual(transfers, [] if floor == "3F" else [floor])
+                    self.assertEqual(any(s["kind"] == "border" for s in stages), gate.startswith("A"))
+        for single, combined in [("B256", "B255,B256"), ("B270", "B269,270")]:
+            self.assertEqual(self.plan(gate=single), self.plan(gate=combined))
+
+    def test_international_duty_route_preserves_the_onward_pier(self):
+        for gate, floor in [("A50", "1F"), ("A152", "3F"), ("A173", "4F")]:
+            with self.subTest(gate=gate):
+                direct = self.plan(gate=gate)["stages"]
+                via = self.plan(gate=gate, shops=[GENERAL])["stages"]
+                kinds = [s["kind"] for s in via]
+                first = kinds.index("security") + 1
+                self.assertEqual(kinds[first:first + 2], ["duty", "shop"])
+                self.assertEqual(via[first]["path_xz"][-1], t2.ZONE)
+                self.assertEqual(via[first + 2]["path_xz"][0], t2.ZONE)
+                self.assertEqual(via[first + 2]["path_xz"][1:], direct[first]["path_xz"][2:])
+                self.assertEqual(via[first + 3:], direct[first + 1:])
+                self.assertEqual(via[-1]["floor"], floor)
 
     def test_gate_assignment_respects_overrides_and_baggage(self):
         def desks(gate="B268", **options):

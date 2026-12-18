@@ -8,7 +8,7 @@ const dir = "src/indoor/";
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./src/indoor/plan"; export { corridors } from "./src/indoor/terminal";',
+      'export * from "./src/indoor/plan"; export { corridorsFor } from "./src/indoor/terminal";',
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -27,7 +27,8 @@ const {
   splitXs,
   floors,
   floorOutline,
-  corridors,
+  corridorsFor,
+  floorHoles,
   islands,
   islandX,
   lanes,
@@ -83,7 +84,15 @@ function record(prefs, key) {
   if (p.steps.filter((s) => s.poi.kind === "screen").length !== 1)
     throw Error("Expected one entrance check for " + key);
   const sequence = p.steps.filter((s) => s.poi.kind !== "board").map(encode);
-  const split = sequence.findIndex((s) => s.next === p.air);
+  // The 3F pier begins at security. For other levels the split is the
+  // *post-security* transfer, not an earlier visit to the arrivals level.
+  const security = sequence.findIndex(
+    (s) => instructions[s.poi].kind === "security",
+  );
+  const split =
+    p.air === "3F"
+      ? security
+      : sequence.findIndex((s, i) => i > security && s.next === p.air);
   if (split < 1) throw Error("Missing airside transfer");
   const landing = instructions[sequence[split].poi].id;
   uniq(procedures, key, sequence.slice(0, split + 1));
@@ -93,44 +102,48 @@ function record(prefs, key) {
 
 // Determine every possible landing once per departure area, then compute
 // each remaining pier once per landing, independently of the check-in island.
-for (const area of ["A", "B"]) {
-  const [first, ...others] = gates.filter((g) => g.ref.startsWith(area));
-  const banks = departureIslands(area === "A");
-  const samples = new Map();
-  for (const origin of ["B2", "B1", "1F", "3F"])
-    for (const mode of ["auto", "lift", "stairs", "trolley"])
-      for (const bag of [false, true])
-        for (const online of [false, true]) {
-          const needsDesk = !online || bag || area === "A";
-          for (const counter of needsDesk ? banks : ["auto"]) {
-            const prefs = {
-              ...defaults,
-              gate: first.ref,
-              origin,
-              accessible: mode === "lift",
-              liftsOnly: mode === "trolley",
-              stairs: mode === "stairs",
-              bag,
-              online,
-              counter,
-            };
-            // Preserve keys used by clients without the new options.
-            const parts = [area, origin, +prefs.accessible, +bag, +online];
-            if (prefs.stairs) parts.push("stairs");
-            if (prefs.liftsOnly) parts.push("trolley");
-            if (counter !== "auto") parts.push(counter);
-            const key = parts.join("/");
-            const landing = record(prefs, key);
-            samples.set(landing, { prefs, key });
+for (const area of ["A", "B"])
+  for (const floor of floors) {
+    const [first, ...others] = gates.filter(
+      (g) => g.ref.startsWith(area) && g.floor === floor,
+    );
+    if (!first) continue;
+    const banks = departureIslands(area === "A");
+    const samples = new Map();
+    for (const origin of ["B2", "B1", "1F", "3F"])
+      for (const mode of ["auto", "lift", "stairs", "trolley"])
+        for (const bag of [false, true])
+          for (const online of [false, true]) {
+            const needsDesk = !online || bag || area === "A";
+            for (const counter of needsDesk ? banks : ["auto"]) {
+              const prefs = {
+                ...defaults,
+                gate: first.ref,
+                origin,
+                accessible: mode === "lift",
+                liftsOnly: mode === "trolley",
+                stairs: mode === "stairs",
+                bag,
+                online,
+                counter,
+              };
+              // Preserve keys used by clients without the new options.
+              const parts = [area, origin, +prefs.accessible, +bag, +online];
+              if (prefs.stairs) parts.push("stairs");
+              if (prefs.liftsOnly) parts.push("trolley");
+              if (counter !== "auto") parts.push(counter);
+              const key = [...parts, floor].join("/");
+              const landing = record(prefs, key);
+              samples.set(landing, { prefs, key });
+            }
           }
-        }
-  for (const { ref: gate } of others)
-    for (const [landing, { prefs, key }] of samples)
-      if (record({ ...prefs, gate }, key) !== landing)
-        throw Error("Inconsistent landing for " + gate);
-}
+    for (const { ref: gate } of others)
+      for (const [landing, { prefs, key }] of samples)
+        if (record({ ...prefs, gate }, key) !== landing)
+          throw Error("Inconsistent landing for " + gate);
+  }
 // Use the same station IDs and transfer banks as both maps.
-const { points, areas } = layout(defaults.gate);
+const { points, areas } = layout();
 // Service positions are at the entrances. The footprint of the shop itself
 // is an obstacle, never the destination of a walking instruction.
 const location = ({ id, name, kind, f: floor, x, z, minutes, group }) => ({
@@ -175,6 +188,8 @@ if (
   throw Error("Equipment stations must have unique IDs");
 const data = {
   gate_islands: gateIslands,
+  gate_floors: Object.fromEntries(gates.map(({ ref, floor }) => [ref, floor])),
+  floor_holes: Object.fromEntries(floors.map((f) => [f, floorHoles(f)])),
   floor_outlines: Object.fromEntries(
     floors.map((f) => [f, floorOutline(f).map((pt) => pt.map(round))]),
   ),
@@ -190,7 +205,7 @@ const data = {
         .map(({ x, z, w, d }) => [x, z, w, d].map(round)),
     ]),
   ),
-  walk_corridors: corridors.map((line) => line.map((p) => p.map(round))),
+  walk_corridors: Object.fromEntries(floors.map((f) => [f, corridorsFor(f)])),
   walk_islands: islands.map(islandX),
   walk_lanes: lanes,
   walk_aisles: publicAisle,

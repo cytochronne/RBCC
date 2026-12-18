@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 const result = await build({
@@ -12,6 +13,7 @@ const {
   defaults,
   gates,
   gateIslands,
+  gateFloor,
   lookup,
   floors,
   lanes,
@@ -22,7 +24,21 @@ const {
   "data:text/javascript;base64," +
     Buffer.from(result.outputFiles[0].contents).toString("base64")
 );
-assert.equal(gates.length, 68);
+const reference = JSON.parse(
+  readFileSync("../backend/navigation/t2-reference-gates.json", "utf8"),
+);
+const graph = JSON.parse(
+  readFileSync("../backend/navigation/t2-graph.json", "utf8"),
+);
+assert.equal(gates.length, 108);
+for (const [floor, refs] of Object.entries(reference))
+  for (const ref of refs) {
+    const gate = lookup(ref);
+    assert.equal(gate.floor, floor, ref);
+    assert.equal(graph.gate_floors[gate.ref], floor, ref);
+  }
+assert.equal(gateFloor("A145"), gateFloor("B156"));
+assert.notEqual(gateFloor("B155"), gateFloor("B156"));
 assert.equal(lookup("B256").ref, "B255,B256");
 assert.equal(lookup("B270").ref, "B269,270");
 assert.equal(lookup("B211"), undefined);
@@ -42,6 +58,7 @@ function check(p) {
     assert.equal(r.counter.group, gateIslands[p.gate]);
   assert.equal(ss.at(-1).poi.ref, p.gate);
   assert.equal(ss.at(-1).poi.kind, "board");
+  assert.equal(ss.at(-1).poi.f, gateFloor(p.gate));
   const pos = (k) => ss.findIndex((s) => s.poi.kind === k);
   assert.equal(ss.filter((s) => s.poi.kind === "screen").length, 1);
   assert.ok(pos("screen") < pos("security"));
@@ -51,6 +68,9 @@ function check(p) {
       p.accessible ? "lift" : p.stairs ? "stairs" : "escalator",
     );
   }
+  const transfers = ss.slice(pos("security") + 1).filter((step) => step.next);
+  assert.equal(transfers.length, r.air === "3F" ? 0 : 1);
+  if (transfers.length) assert.equal(transfers[0].next, r.air);
   assert.equal(pos("border") >= 0, r.intl);
   if (r.intl)
     assert.ok(
@@ -85,7 +105,12 @@ function check(p) {
     for (let j = 1; j < path.length; j++) {
       const [x, z] = path[j - 1],
         [u, v] = path[j];
-      if (poi.f === "3F" && Math.min(z, v) < 5 && Math.max(z, v) > 5) {
+      if (
+        poi.f === "3F" &&
+        x < 154 &&
+        Math.min(z, v) < 5 &&
+        Math.max(z, v) > 5
+      ) {
         assert.equal(x, u);
         assert.ok(
           splitXs.includes(Math.abs(x)),
@@ -132,7 +157,7 @@ for (const { ref: gate } of gates)
           const stops = r.points
             .filter((q) => q.optional && r.possible(q))
             .map((q) => q.id);
-          assert.equal(stops.includes("4F-main"), r.intl);
+          assert.equal(stops.includes("4F-main"), r.intl && r.air === "4F");
           check({
             ...p,
             stops,
@@ -157,7 +182,12 @@ for (const origin of ["B2", "B1", "1F", "3F"]) {
     }
   }
 }
-const accessible = { ...defaults, accessible: true };
+const accessible = { ...defaults, accessible: true, gate: "A168" };
+assert.equal(
+  plan({ ...accessible, gate: "A145", closed: ["L5", "L6"] }).error,
+  "",
+);
+assert.ok(plan({ ...accessible, gate: "B155", closed: ["L7", "L8"] }).error);
 assert.ok(plan({ ...accessible, closed: ["L1", "L2"] }).error);
 assert.ok(plan({ ...accessible, closed: ["L5", "L6"] }).error);
 assert.ok(
@@ -174,7 +204,7 @@ console.log(
     checked +
     " trips and " +
     gates.length +
-    " OSM points.",
+    " boarding positions.",
 );
 const geometry = await build({
   entryPoints: ["src/indoor/terminal.ts"],
@@ -185,11 +215,12 @@ const geometry = await build({
 });
 const {
   stands,
-  outline,
   floorOutline,
-  local,
+  floorHoles,
+  inFloor,
+  airsideArea,
+  corridorsFor,
   dist,
-  corridors,
   mix,
   projection,
   walk,
@@ -197,7 +228,7 @@ const {
   "data:text/javascript;base64," +
     Buffer.from(geometry.outputFiles[0].contents).toString("base64")
 );
-function inside([x, z], polygon = outline) {
+function inside([x, z], polygon) {
   let yes = false;
   for (let i = 1; i < polygon.length; i++) {
     const a = polygon[i - 1],
@@ -215,9 +246,12 @@ function inside([x, z], polygon = outline) {
       .some((b, i) => dist(projection(polygon[i], b, [x, z]), [x, z]) < 0.001)
   );
 }
-function within(a, b, polygon = outline) {
+function within(a, b, floor) {
   for (let j = 0; j <= 100; j++)
-    assert.ok(inside(mix(a, b, j / 100), polygon), JSON.stringify([a, b]));
+    assert.ok(
+      inFloor(mix(a, b, j / 100), floor),
+      JSON.stringify([floor, a, b]),
+    );
 }
 const model = plan(defaults);
 assert.equal(floors.length, 6);
@@ -236,7 +270,7 @@ for (const f of floors) {
       onFloor.some((p) => p.kind === kind),
       f + " " + kind,
     );
-  for (const p of onFloor) assert.ok(inside([p.x, p.z], floorOutline(f)), p.id);
+  for (const p of onFloor) assert.ok(inFloor([p.x, p.z], f), p.id);
 }
 console.log(model.points.length, "points on", floors.length, "floors");
 for (const a of model.areas) {
@@ -248,31 +282,51 @@ for (const a of model.areas) {
     [x + w / 2, z + d / 2],
     [x - w / 2, z + d / 2],
   ];
-  corners.forEach((a, i) =>
-    within(a, corners[(i + 1) % 4], floorOutline(aFloor)),
-  );
+  corners.forEach((a, i) => within(a, corners[(i + 1) % 4], aFloor));
 }
-for (const [a, b] of corridors) within(a, b);
-for (const g of stands) {
-  const p = model.points.find((p) => p.id === "board" + g.ref);
-  assert.deepEqual([p.x, p.z], local(g.xy));
-  within(g.foot, g.pos);
-}
-for (const f of ["4F", "2F"]) {
-  const ends = model.points.filter(
-    (p) =>
-      p.f === f &&
-      (p.optional ||
-        p.kind === "wait" ||
-        p.kind === "lift" ||
-        p.kind === "escalator"),
-  );
-  for (const p of ends) {
-    const a = [p.x, p.z];
-    const line = walk(a, [0, -32]);
-    within(a, line[0]);
+assert.notDeepEqual(floorOutline("2F"), floorOutline("4F"));
+assert.deepEqual(
+  ["2F", "3F", "4F"].map((f) => floorHoles(f).length),
+  [3, 0, 1],
+);
+for (const f of floors) {
+  for (const [a, b] of corridorsFor(f)) within(a, b, f);
+  for (const hole of floorHoles(f)) {
+    for (const p of hole) assert.ok(inside(p, floorOutline(f)));
+    assert.equal(inFloor(mix(hole[0], hole[2], 0.5), f), false);
   }
 }
+for (const g of stands) {
+  const p = model.points.find((p) => p.id === "board" + g.ref);
+  assert.equal(p.f, g.floor);
+  assert.deepEqual([p.x, p.z], g.pos);
+  assert.equal(airsideArea(g.floor, p.x, p.z), g.ref[0], g.ref);
+  within(g.foot, g.pos, g.floor);
+}
+for (const f of ["1F", "2F", "3F", "4F"]) {
+  for (const p of model.points.filter((p) => p.f === f)) {
+    const a = [p.x, p.z],
+      area = airsideArea(f, ...a);
+    if (!area) continue;
+    const line = walk(f, area, a, a);
+    within(a, line[0], f);
+  }
+}
+for (const routes of [graph.procedures, graph.piers]) {
+  const unique = new Set();
+  for (const steps of Object.values(routes))
+    for (const { path, poi } of steps) {
+      const { f } = graph.instructions[poi];
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1],
+          b = path[i];
+        const key = [f, ...a, ...b].join("/");
+        if (unique.has(key)) continue;
+        unique.add(key);
+        within(a, b, f);
+      }
+    }
+}
 console.log(
-  "Verified terminal boundary, pier connections, room edges and original OSM gate coordinates.",
+  "Verified Walk bindings, accessible transfers, floor silhouettes, atrium openings and route segments.",
 );

@@ -181,8 +181,11 @@ def _flight(query, requested):
         return {}
     entry = {"flight": number, "source": "passenger_input", "live": False}
     if trip:
+        from .t2 import graph
+
         entry.update(
             gate=trip.gate,
+            gate_floor=graph()["gate_floors"].get(trip.gate),
             cutoff=trip.cutoff_at.astimezone(advisor.CHINA).isoformat(),
             flight_type="international" if trip.gate.startswith("A") else "domestic",
         )

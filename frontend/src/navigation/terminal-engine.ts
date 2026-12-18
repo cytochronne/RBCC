@@ -5,6 +5,7 @@ import { makeFloor } from "../indoor/architecture";
 import { mapLabels } from "./map-labels";
 import { equipmentLayer } from "./equipment";
 import type { Floor } from "../indoor/plan";
+import { floorOutline, type P } from "../indoor/terminal";
 
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
@@ -132,8 +133,8 @@ export async function mount(
   }
 
   const scene = new T.Scene();
-  const light = new T.DirectionalLight(0xfff7e7, 1.78);
-  scene.add(model, new T.HemisphereLight(0xf9fcff, 0xc0d9fa, 1.85), light);
+  const light = new T.DirectionalLight(0xfff7e7, 1.86);
+  scene.add(model, new T.HemisphereLight(0xf9fcff, 0xc0d9fa, 1.69), light);
   {
     // The supplied architecture is static. Bake its shadows once per floor.
     renderer.shadowMap.enabled = true;
@@ -161,7 +162,7 @@ export async function mount(
     light.shadow.normalBias = 0.1;
     const ground = new T.Mesh(
       new T.PlaneGeometry(scale * 1.5, scale * 1.5),
-      new T.ShadowMaterial({ color: 0x365c89, opacity: 0.19 }),
+      new T.ShadowMaterial({ color: 0x365c89, opacity: 0.24 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(center.x, bounds.min.y - 5, center.z);
@@ -190,7 +191,7 @@ export async function mount(
   const cursor = new T.Vector2();
   const ground = new T.Plane(new T.Vector3(0, 1, 0));
   const landing = new T.Vector3();
-  const oblique = new T.Vector3(0.2, 1.23, 1).normalize();
+  const oblique = new T.Vector3(0.16, 1.14, 1).normalize();
   camera.position.copy(center).addScaledVector(oblique, scale * 3);
   const controls = new OrbitControls(camera, canvas);
   controls.target.copy(center);
@@ -275,21 +276,39 @@ export async function mount(
     controls.update();
     invalidate();
   }
-  // Project all eight corners, using the current camera's right and up axes.
-  // One world unit projects to camera.zoom CSS pixels, including on HiDPI.
-  function fitZoom(box: T.Box3) {
-    const size = box.getSize(new T.Vector3());
-    const basis = new T.Matrix4().makeRotationFromQuaternion(
-      camera.quaternion,
-    ).elements;
-    const extent = (i: number) =>
-      Math.abs(basis[i]) * size.x +
-      Math.abs(basis[i + 1]) * size.y +
-      Math.abs(basis[i + 2]) * size.z;
+  // Fit the silhouette, including occupied stands. A rectangular bounding
+  // box would leave a large empty corner opposite the eastern piers on 3F.
+  const outline = floorOutline(view.floor);
+  const apron: { pos: P; radius: number }[] = model.userData.apron ?? [];
+  function projectFrame(box: T.Box3) {
+    const inverse = camera.quaternion.clone().invert();
+    if (box !== bounds)
+      return box
+        .clone()
+        .applyMatrix4(new T.Matrix4().makeRotationFromQuaternion(inverse));
+    const frame = new T.Box3();
+    const p = new T.Vector3();
+    for (const [x, z] of outline) {
+      frame.expandByPoint(p.set(x, box.min.y, z).applyQuaternion(inverse));
+      frame.expandByPoint(p.set(x, box.max.y, z).applyQuaternion(inverse));
+    }
+    for (const {
+      pos: [x, z],
+      radius,
+    } of apron) {
+      p.set(x, 3, z).applyQuaternion(inverse);
+      frame.expandByPoint(p.addScalar(radius));
+      frame.expandByPoint(p.subScalar(2 * radius));
+    }
+    return frame;
+  }
+  function fitZoom(box: T.Box3, frame = projectFrame(box)) {
+    const size = frame.getSize(new T.Vector3());
     return Math.min(
       Math.max(1, width - (box === bounds ? 34 : 82)) /
-        Math.max(scale * 0.06, extent(0)),
-      Math.max(1, height - 128) / Math.max(scale * 0.06, extent(4)),
+        Math.max(scale * 0.06, size.x),
+      Math.max(1, height - (box === bounds ? 112 : 128)) /
+        Math.max(scale * 0.06, size.y),
     );
   }
   function setZoom(value: number) {
@@ -300,8 +319,11 @@ export async function mount(
   function frameBox(box: T.Box3) {
     destination = null;
     fit = box;
-    centerOn(box.getCenter(new T.Vector3()));
-    setZoom(fitZoom(box));
+    const frame = projectFrame(box);
+    centerOn(
+      frame.getCenter(new T.Vector3()).applyQuaternion(camera.quaternion),
+    );
+    setZoom(fitZoom(box, frame));
   }
   function resize() {
     width = el.clientWidth;

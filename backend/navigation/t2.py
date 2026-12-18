@@ -89,6 +89,13 @@ class Trip(Data):
     shops: list[Selection] = Field(default_factory=list, max_length=5)
     stops: list[Stop] = Field(default_factory=list, max_length=6)
 
+    @field_validator("gate")
+    @classmethod
+    def shared_stand(cls, value):
+        # A boarding pass or a voice request can specify one number of a
+        # shared stand. Keep a single canonical gate in signed route state.
+        return gate_ref(value) or value
+
     @field_validator("start_at", "cutoff_at", mode="before")
     @classmethod
     def iso_time(cls, value):
@@ -161,6 +168,18 @@ def version():
     return "T2-" + graph()["source_sha256"][:16]
 
 
+def gate_ref(value: str) -> str | None:
+    gates = graph()["gate_floors"]
+    if value in gates:
+        return value
+    for ref in gates:
+        if "," in ref and value in {
+            part if part[0].isalpha() else ref[0] + part for part in ref.split(",")
+        }:
+            return ref
+    return None
+
+
 def xyz(point):
     return [point[0] / SCALE, 0.0, point[1] / SCALE]
 
@@ -168,6 +187,9 @@ def xyz(point):
 def corridor(q, *, lifts_only=False):
     """Build a directed corridor through mandatory controls with a shopping alternative."""
     data = graph()
+    gate_floor = data["gate_floors"].get(q.gate)
+    if not gate_floor:
+        raise HTTPException(422, "登机口不在当前 T2 模型中。")
     key = f"{q.gate[0]}/{q.origin}/{int(q.step_free)}/{int(q.bag)}/{int(q.online)}"
     # Account-level step-free constraints always take precedence, including
     # when an itinerary was first submitted from a guest session.
@@ -180,7 +202,7 @@ def corridor(q, *, lifts_only=False):
         island = data["gate_islands"].get(q.gate)
     if island:
         key += "/" + island
-    prefix = data["procedures"].get(key)
+    prefix = data["procedures"].get(f"{key}/{gate_floor}")
     if not prefix:
         # The exported combinations only include islands in the correct area
         # and omit desk selection for online domestic trips without baggage.
@@ -216,15 +238,16 @@ def corridor(q, *, lifts_only=False):
         if len(path) > 1 or (not transfer and step["service"]):
             dest = node(f"p{index}", floor, path[-1])
             connect(previous, dest, path, step, service=0 if transfer else step["service"])
-            if transfer == "4F" and q.shops:
-                # The same corridor can be traversed directly or via the zone.
-                # On an accessible itinerary the nearest lift can require a detour.
+            if q.shops and steps[index - 1]["kind"] == "security":
+                # All international departures pass the same airside aisle.
+                # Keep the entire onward pier on 3F, including its bends.
                 zone = node("duty", floor, ZONE)
+                onward = path[2:] if len(path) > 2 and path[2][1] == ZONE[1] else path[1:]
                 connect(previous, zone, [*path[:2], ZONE], {
                     "name": "国际出发免税集中区", "kind": "duty",
                     "desc": "通过国际查验后进入免税区。区域示意，具体店面请看现场导视。",
                 })
-                connect(zone, dest, [ZONE, *path[-2:]], step)
+                connect(zone, dest, [ZONE, *onward], step)
             previous = dest
         if transfer:
             dest = node(f"landing{index}", transfer, path[-1])

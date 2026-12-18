@@ -39,7 +39,7 @@ def check(page, width):
     expect(steps).to_have_count(0)
     expect(page.locator(".t2-timeline")).to_have_count(0)
     expect(button("下一步 · 前往机场")).to_be_disabled()
-    page.get_by_role("combobox", name="登机口").select_option("A152")
+    page.get_by_role("combobox", name="登机口").select_option("A168")
     # With the entrance check and longer walk, leave a 45-minute window
     # after the delay so the direct route fits but misses the 10-minute buffer.
     page.get_by_label("登机截止").fill("2026-12-18T11:45")
@@ -54,7 +54,7 @@ def check(page, width):
     assert guest.value.ok
     expect(button("3F")).to_have_attribute("aria-pressed", "true")
     expect(canvas).to_be_visible()
-    expect(steps).to_contain_text("A152")
+    expect(steps).to_contain_text("A168")
     expect(page.locator(".scene-traveler")).to_be_visible()
     expect(page.locator(".scene-pin", has_text="免税集中区")).to_be_visible()
     capture("terminal")

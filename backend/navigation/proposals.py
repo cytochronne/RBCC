@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from . import advisor
 from .agent_tools import Changes
-from .t2 import Cursor, Question, Result, Stage, Stop, Trip, graph, version
+from .t2 import Cursor, Question, Result, Stage, Stop, Trip, gate_ref, graph, version
 
 # Ephemeral and local to the single-process desktop demo. No stored conversations,
 # credentials, addresses or positions. Restarting invalidates outstanding previews.
@@ -32,11 +32,7 @@ def change(trip: Trip, edit: Changes) -> Trip:
     data = trip.model_dump()
     values = edit.model_dump(exclude_none=True, exclude={"add_stops", "remove_stops", "clear_stops"})
     if "gate" in values:
-        requested = values["gate"].strip().upper()
-        options = graph()["gate_islands"]
-        gate = next((key for key in options if requested == key or requested in {
-            part if part[0].isalpha() else key[0] + part for part in key.split(",")
-        }), None)
+        gate = gate_ref(values["gate"].strip().upper())
         if not gate:
             raise HTTPException(422, "这个登机口不在当前 T2 模型中，请核对编号。")
         if gate[0] != trip.gate[0]:
@@ -202,7 +198,7 @@ def describe(base, trip):
             labels.append(f"{label} {item.minutes} 分钟" if item.minutes else f"途经{label}")
     labels.extend("取消" + STOPS[k][0] for k in old if k not in new)
     if trip.gate != base.gate:
-        labels.append(f"改到 {trip.gate}")
+        labels.append(f"改到 {trip.gate} · {graph()['gate_floors'][trip.gate]}")
     if trip.island != base.island:
         labels.append(f"改走 {trip.island} 岛" if trip.island else "自动选岛")
     if trip.online != base.online:

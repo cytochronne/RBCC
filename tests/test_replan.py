@@ -8,7 +8,7 @@ from itertools import pairwise
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from backend.navigation import replan, t2
+from backend.navigation import paths, replan, t2
 
 
 def trip(**changes):
@@ -143,6 +143,105 @@ class ReplanTest(unittest.TestCase):
             for control in ("checkin", "customs", "border", "security"):
                 self.assertEqual(stage_of(plan, control).name, stage_of(result, control).name)
                 self.assertEqual(sum(s.kind == control for s in result.stages), 1)
+
+    def test_gate_changes_from_airside_rejoin_without_repeating_controls(self):
+        for before, after, levels in (
+            ("A50", "A152", ["3F"]),
+            ("A173", "A50", ["1F"]),
+            ("A152", "A173", ["4F"]),
+            ("B50", "B251", ["2F"]),
+            ("B251", "B155", ["3F", "4F"]),
+            ("B155", "B52", ["3F", "1F"]),
+            ("B155", "B167", []),
+            ("B156", "B166", []),
+        ):
+            with self.subTest(before=before, after=after):
+                plan = replan.build(trip(gate=before))
+                spent = reached(plan, "wait") - 2
+                q = trip(gate=after, step_free=True)
+                result = replan.build(q, progress=cursor(plan, spent, delay_s=41))
+                self.check_result(q, result, delay=41)
+                self.assertEqual(result.stages[-1].floor, t2.graph()["gate_floors"][after])
+                active = next(i for i, s in enumerate(result.stages) if s.kind == "walk")
+                self.assertEqual(duration(result.stages[:active + 1]), spent)
+                new = result.stages[active + 1:]
+                self.assertEqual([s.next_floor for s in new if s.next_floor], levels)
+                region = "international" if before.startswith("A") else "domestic"
+                for stage in new:
+                    self.assertNotIn(stage.kind, {"screen", "security", "border", "customs", "checkin"})
+                    if stage.next_floor:
+                        self.assertEqual(stage.kind, "lift")
+                    for point in stage.path_xz:
+                        self.assertEqual(paths.zone(stage.floor, *point), region)
+
+    def test_changing_gates_twice_allows_reusing_the_same_airside_shaft(self):
+        original = replan.build(trip(gate="B251"))
+        q = trip(gate="B155", stairs=True)
+        first = replan.build(q, progress=cursor(original, reached(original, "wait") - 2))
+        second = replan.build(trip(gate="B251"), progress=cursor(first, reached(first, "wait") - 2))
+        self.check_result(trip(gate="B251"), second)
+        transfers = [(s.kind, s.next_floor) for s in second.stages if s.next_floor]
+        self.assertEqual(transfers, [
+            ("escalator", "2F"), ("stairs", "3F"), ("stairs", "4F"),
+            ("escalator", "3F"), ("escalator", "2F"),
+        ])
+
+    def test_remote_gate_and_public_landing_do_not_share_a_route(self):
+        plan = replan.build(trip(origin="B1", gate="B50"))
+        first = stage_of(plan, "escalator")
+        spent = reached(plan, first.kind) + first.service_s
+        q = trip(origin="B1", gate="B51", step_free=True)
+        result = replan.build(q, progress=cursor(plan, spent))
+        self.check_result(q, result)
+        self.assertEqual([s.next_floor for s in result.stages if s.next_floor], ["1F", "3F", "1F"])
+        for gate, site, kind in (("B51", "1F-lost", "bag"), ("A152", "3F-wc", "wc")):
+            current = replan.build(trip(gate=gate))
+            request = trip(gate=gate, stops=[{"id": site, "kind": kind, "minutes": 3}])
+            with self.assertRaises(HTTPException):
+                replan.build(request, progress=cursor(current, reached(current, "wait") - 1))
+
+    def test_no_crossing_between_domestic_and_international_on_the_same_floor(self):
+        for before, after in (("B50", "A50"), ("A152", "B156"), ("A173", "B155")):
+            plan = replan.build(trip(gate=before))
+            with self.assertRaises(HTTPException):
+                replan.build(trip(gate=after), progress=cursor(plan, reached(plan, "wait") - 1))
+
+    def test_completed_duty_free_visit_is_not_repeated_after_a_gate_change(self):
+        shops = [{"id": "general", "minutes": 5}]
+        plan = replan.build(trip(gate="A50", shops=shops))
+        q = trip(gate="A173", shops=shops)
+        result = replan.build(q, progress=cursor(plan, reached(plan, "wait") - 1))
+        self.check_result(q, result)
+        self.assertEqual([s.kind for s in result.stages].count("duty"), 1)
+        self.assertEqual([v.id for v in result.schedule.visits], ["general"])
+
+    def test_expired_duty_free_diversion_does_not_leave_a_round_trip_to_3f(self):
+        plan = replan.build(trip(gate="A50"))
+        spent = reached(plan, "wait") - 5
+        q = trip(gate="A50", shops=[{"id": "general", "minutes": 4}])
+        changed = replan.build(q, progress=cursor(plan, spent))
+        self.check_result(q, changed)
+        self.assertEqual([s.next_floor for s in changed.stages if s.next_floor], ["1F", "3F", "1F"])
+        self.assertEqual([v.id for v in changed.schedule.visits], ["general"])
+        late = replan.build(q, progress=cursor(plan, spent, delay_s=14400))
+        self.check_result(q, late, delay=14400)
+        self.assertEqual([s.next_floor for s in late.stages if s.next_floor], ["1F"])
+        self.assertEqual([e.id for e in late.schedule.excluded], ["general"])
+        self.assertFalse(late.schedule.visits)
+
+    def test_airside_detour_never_shortcuts_a_pier_or_changes_area(self):
+        for gate in ("A50", "A152", "A173", "B251", "B155", "B156"):
+            with self.subTest(gate=gate):
+                plan = replan.build(trip(gate=gate))
+                spent = reached(plan, "security") + stage_of(plan, "security").service_s + 1
+                q = trip(gate=gate, stops=[{"kind": "cafe", "minutes": 4}])
+                changed = replan.build(q, progress=cursor(plan, spent))
+                self.check_result(q, changed)
+                self.assertGreaterEqual(changed.distance_m, plan.distance_m)
+                self.assertGreaterEqual(changed.schedule.elapsed_s, plan.schedule.elapsed_s + 240)
+                cafe = stage_of(changed, "cafe")
+                region = "international" if gate.startswith("A") else "domestic"
+                self.assertEqual(paths.zone(cafe.floor, *cafe.path_xz[-1]), region)
 
     def test_baggage_cannot_be_silently_skipped_after_checkin(self):
         plan = replan.build(trip(bag=False))

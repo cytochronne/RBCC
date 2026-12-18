@@ -1,7 +1,7 @@
 import osm from "./osm.json";
 export { osm };
-export { floorOutline } from "./terminal";
-import { stands, walk, unitsPerMetre, type P } from "./terminal";
+export { floorOutline, floorHoles } from "./terminal";
+import { stands, airsideArea, walk, unitsPerMetre, type P } from "./terminal";
 export type { P } from "./terminal";
 export const floors = ["B2", "B1", "1F", "2F", "3F", "4F"] as const;
 export type Floor = (typeof floors)[number];
@@ -9,25 +9,30 @@ export type View = Floor | "stack";
 export const titles: Record<View, string> = {
   B2: "停车与换乘 · 示意层",
   B1: "机场北站 · 交通中心",
-  "1F": "到达与地面接驳",
-  "2F": "国内候机厅",
-  "3F": "出发 · 值机与安检",
-  "4F": "国际候机厅",
+  "1F": "到达 · 接驳与远机位",
+  "2F": "候机与中转",
+  "3F": "出发大厅 · 值机与东指廊",
+  "4F": "餐饮与候机",
   stack: "分层总览",
 };
-export type Gate = (typeof osm.gates)[number];
-export const gates = [...osm.gates].sort((a, b) =>
+export type Gate = (typeof stands)[number];
+export const gates = [...stands].sort((a, b) =>
   a.ref.localeCompare(b.ref, "en", { numeric: true }),
 );
+const byCode = new Map<string, Gate>();
+for (const gate of gates) {
+  byCode.set(gate.ref, gate);
+  for (const part of gate.ref.split(",")) {
+    byCode.set(/^\d/.test(part) ? gate.ref[0] + part : part, gate);
+  }
+}
 export function lookup(query: string) {
-  const q = query.trim().toUpperCase();
-  return gates.find(
-    (g) =>
-      g.ref
-        .split(",")
-        .map((t) => (/^\d/.test(t) ? g.ref[0] + t : t))
-        .includes(q) || g.ref === q,
-  );
+  return byCode.get(query.trim().toUpperCase());
+}
+export function gateFloor(ref: string) {
+  const gate = lookup(ref);
+  if (!gate) throw new Error("Unknown T2 gate " + ref);
+  return gate.floor;
 }
 export type Kind =
   | "parking"
@@ -139,11 +144,33 @@ export const departureIslands = (international: boolean) =>
 // The graph exporter publishes this same lookup to the server.
 export const gateIslands: Record<string, string> = {};
 for (const area of ["A", "B"]) {
-  const stands = gates.filter((gate) => gate.ref.startsWith(area));
+  // Preserve the islands on existing tickets when the Walk catalogue expands.
+  const stands = gates.filter(
+    (gate) =>
+      gate.ref.startsWith(area) && osm.gates.some((g) => g.ref === gate.ref),
+  );
   const banks = departureIslands(area === "A");
   stands.forEach(({ ref }, i) => {
     gateIslands[ref] = banks[Math.floor((i * banks.length) / stands.length)];
   });
+}
+for (const { ref } of gates) {
+  if (gateIslands[ref]) continue;
+  const n = Number(ref.slice(1));
+  if (ref.startsWith("A")) gateIslands[ref] = n < 140 ? "K" : "L";
+  else
+    gateIslands[ref] =
+      n < 100
+        ? "C"
+        : n < 160
+          ? "D"
+          : n < 168
+            ? "E"
+            : n < 200
+              ? "C"
+              : n < 244
+                ? "H"
+                : "J";
 }
 export const departureDoor = (international: boolean) =>
   international ? 48 : 42;
@@ -157,7 +184,7 @@ export function addStop(s: Prefs, id: string) {
   };
 }
 // All levels share the same horizontal coordinate system.
-export function layout(ref: string) {
+export function layout() {
   const points: Location[] = [],
     areas: Area[] = [];
   function add(
@@ -614,8 +641,14 @@ export function layout(ref: string) {
       const gate = intl ? "I" : "D";
       const lane = gate + (j + 1);
       // Return bays start empty. Park beside the approach, before the first control.
-      equipment("3F", x - 8, intl ? -4 : -24, "trolley",
-        (intl ? "国际联检前 " : "国内安检前 ") + lane, true);
+      equipment(
+        "3F",
+        x - 8,
+        intl ? -4 : -24,
+        "trolley",
+        (intl ? "国际联检前 " : "国内安检前 ") + lane,
+        true,
+      );
       if (intl) {
         add(
           "3F",
@@ -658,7 +691,7 @@ export function layout(ref: string) {
       const code =
         k < 2 ? "L" + (3 + i * 2 + k) : (k === 2 ? "S" : "T") + (i + 3);
       const title = ["直梯", "直梯", "扶梯", "楼梯"][k];
-      for (const l of ["3F", f] as const) {
+      for (const l of ["1F", "3F", f] as const) {
         add(
           l,
           code + l,
@@ -668,7 +701,7 @@ export function layout(ref: string) {
           -40,
           "安检后专用" +
             title +
-            "，连接 3F 与 " +
+            "，连接 1F 远机位、3F 出发层与 " +
             f +
             "。" +
             (k < 2 ? "设无台阶入口。" : "如需无台阶通行，请使用直梯。"),
@@ -678,468 +711,152 @@ export function layout(ref: string) {
       }
     }
     equipment(f, 23, 18, "wheelchair", "候机厅");
-    for (const dir of [-1, 1]) {
-      for (const z of [132, 176, 253]) {
-        const x = dir < 0 ? (z > 200 ? -119 : -122) : 122;
-        add(
-          f,
-          f + "-moving-" + x + "-" + z,
-          (dir < 0 ? "西" : "东") + "指廊自动步道",
-          "walkway",
-          x,
-          z,
-          "步道旁保留普通步行通道。使用轮椅或推车请遵守现场标识。",
-          0,
-          { label: "自动步道" },
-        );
-      }
-    }
-    // The main hall has two parallel concourses. Entrances face the nearest
-    // aisle. Smaller kiosks follow the actual east and west pier branches.
-    function sideShop(
-      key: string,
-      name: string,
-      kind: Kind,
-      east: boolean,
-      z: number,
-      minutes: number,
-      note: string,
-    ) {
-      const x = east ? 129.1 : -114.6,
-        id = f + "-" + key,
-        entry = -1;
-      areas.push({ f, id, name, kind, x, z, w: 3.9, d: 9, entry, side: true });
-      add(f, id, name, kind, x + entry * 3.1, z, note, minutes, {
-        optional: true,
-        label: name,
-      });
-    }
-    sideShop(
-      "east-charge",
-      "东廊充电角",
-      "charge",
-      true,
-      141,
-      5,
-      "靠近自动步道末端，设坐席和低位插座。",
-    );
-    sideShop(
-      "west-aid",
-      "西廊急救 · AED",
-      "pharmacy",
-      false,
-      129,
-      3,
-      "急救设备与紧急呼叫点。",
-    );
-    sideShop(
-      "east-assist",
-      "东廊协助点",
-      "access",
-      true,
-      183,
-      4,
-      "无障碍登机与电瓶车接驳咨询。",
-    );
-    sideShop(
-      "west-mart",
-      "西廊便利店",
-      "shop",
-      false,
-      169,
-      3,
-      "步道旁的饮料与旅行用品。",
-    );
-    sideShop(
-      "west-care",
-      "亲子护理室",
-      "family",
-      false,
-      250,
-      6,
-      "护理台和母婴休憩空间。",
-    );
-    sideShop(
-      "east-water",
-      "南端饮水点",
-      "water",
-      true,
-      265,
-      1,
-      "远端候机区的高低位饮水机。",
-    );
-    amenity(
-      f,
-      "south-east",
-      "岭南面馆",
-      "food",
-      190,
-      226,
-      20,
-      9,
-      14,
-      "东南指廊休息区，设宽通道座位。",
-      -1,
-    );
-    amenity(
-      f,
-      "south-west",
-      "书店与文创",
-      "shop",
-      -198,
-      210,
-      16,
-      8,
-      6,
-      "西南转角书店，销售本地文创与旅行读物。",
-    );
-    amenity(
-      f,
-      "nw-shop",
-      "西北手信店",
-      "shop",
-      -181,
-      -120,
-      9,
-      5,
-      4,
-      "指廊末端，提供点心和伴手礼。",
-    );
-    amenity(
-      f,
-      "ne-info",
-      "东北中转服务",
-      "info",
-      181,
-      -105,
-      12,
-      6,
-      3,
-      "问询换口与陪同服务。",
-      -1,
-    );
-    amenity(
-      f,
-      "book",
-      "书报旅行店",
-      "shop",
-      -94,
-      -21,
-      14,
-      9,
-      5,
-      "随身旅行用品、书刊和充电线。",
-      -1,
-    );
-    amenity(
-      f,
-      "cafe",
-      "云朵咖啡",
-      "cafe",
-      35,
-      -17,
-      20,
-      13,
-      8,
-      "北侧步道旁，可外带，设低位取餐台。",
-      -1,
-    );
-    amenity(
-      f,
-      "main",
-      intl ? "国际免税店" : "岭南手信",
-      intl ? "duty" : "shop",
-      -52,
-      9,
-      28,
-      15,
-      12,
-      intl
-        ? "国际隔离区内，购物资格与提货方式以现场规定为准。"
-        : "广式点心与本地礼品。",
-    );
-    amenity(
-      f,
-      "food",
-      "粤式茶餐厅",
-      "food",
-      60,
-      8,
-      23,
-      12,
-      18,
-      "主厅东侧，提供热食、茶点与简餐。",
-    );
-    amenity(
-      f,
-      "lounge",
-      "贵宾休息室",
-      "lounge",
-      -58,
-      -18,
-      24,
-      15,
-      15,
-      "独立座席、充电及茶点。使用资格需现场确认。",
-      -1,
-    );
-    amenity(
-      f,
-      "wc",
-      "无障碍卫生间",
-      "wc",
-      -17,
-      -20,
-      12,
-      8,
-      4,
-      "靠近换层直梯，设轮椅回转空间、扶手和紧急按钮。",
-      -1,
-    );
-    amenity(
-      f,
-      "water",
-      "茶水间",
-      "water",
-      94,
-      -20,
-      10,
-      8,
-      2,
-      "提供低位饮水口、热水与直饮水。",
-      -1,
-    );
-    amenity(
-      f,
-      "charge",
-      "充电区",
-      "charge",
-      -16,
-      36,
-      15,
-      7,
-      6,
-      "带插座的共享桌台，预留轮椅席位。",
-      -1,
-    );
-    amenity(
-      f,
-      "baby",
-      "母婴室",
-      "family",
-      -94,
-      11,
-      12,
-      10,
-      10,
-      "独立哺乳间、护理台和洗手池。",
-    );
-    amenity(
-      f,
-      "mobility",
-      "轮椅协助",
-      "access",
-      15,
-      13,
-      14,
-      8,
-      4,
-      "申请优先登机、登机窄椅或远机位升降车协助。",
-    );
-    amenity(
-      f,
-      "aid",
-      "急救站 · AED",
-      "pharmacy",
-      65,
-      36,
-      13,
-      8,
-      3,
-      "医务服务与自动体外除颤器示意点。",
-      -1,
-    );
-    amenity(
-      f,
-      "quiet",
-      "安静休息区",
-      "lounge",
-      -59,
-      38,
-      21,
-      10,
-      10,
-      "低刺激等候空间，设陪护座位及轮椅停靠位。",
-      -1,
-    );
-    amenity(
-      f,
-      "help",
-      "低位问询台",
-      "info",
-      96,
-      9,
-      13,
-      8,
-      2,
-      "提供书写板、助听服务与登机协助预约。",
-    );
-    amenity(
-      f,
-      "kiosk",
-      "自助查询",
-      "kiosk",
-      14,
-      49,
-      10,
-      6,
-      1,
-      "查询航班动态与登机口。",
-      -1,
-    );
-    amenity(
-      f,
-      "e-cafe",
-      "东指廊咖啡",
-      "cafe",
-      172,
-      -121,
-      11,
-      6,
-      6,
-      "东侧远端指廊的外带咖啡窗口。",
-    );
-    amenity(
-      f,
-      "e-water",
-      "东廊饮水点",
-      "water",
-      143,
-      73,
-      9,
-      5,
-      1,
-      "沿东侧指廊设置的低位饮水器。",
-    );
-    amenity(
-      f,
-      "e-store",
-      "旅行便利店",
-      "shop",
-      177,
-      87,
-      11,
-      5,
-      3,
-      "行李用品与便携食品。",
-      -1,
-    );
-    amenity(
-      f,
-      "w-water",
-      "西廊饮水点",
-      "water",
-      -168,
-      -107,
-      9,
-      4,
-      1,
-      "西北指廊饮水与热水服务。",
-      -1,
-    );
-    amenity(
-      f,
-      "w-cafe",
-      "西廊茶点",
-      "food",
-      -146,
-      87,
-      12,
-      5,
-      7,
-      "近西侧指廊，提供饮品和茶点。",
-      -1,
-    );
-    amenity(
-      f,
-      "w-wc",
-      "西廊无障碍卫生间",
-      "wc",
-      -149,
-      74,
-      8,
-      4,
-      4,
-      "设辅助扶手和紧急呼叫。",
-    );
-    amenity(
-      f,
-      "e-wc",
-      "东廊无障碍卫生间",
-      "wc",
-      155,
-      226,
-      12,
-      6,
-      4,
-      "靠近东南步道，含无障碍厕位。",
-      -1,
-    );
-    amenity(
-      f,
-      "w-quiet",
-      "西廊休息区",
-      "lounge",
-      -170,
-      210,
-      14,
-      5,
-      8,
-      "带充电插座和轮椅位。",
-    );
-    for (const { ref: r, wait, check, pos, bus } of stands.filter(
-      (g) => g.ref[0] === (intl ? "A" : "B"),
-    )) {
+  }
+  // This short upper branch boards domestic flights. It uses the East 6
+  // landing on 3F, not the international elevators in the main hall.
+  for (const [i, code] of ["L7", "L8", "S5", "T5"].entries()) {
+    const name = ["直梯", "直梯", "扶梯", "楼梯"][i];
+    for (const level of ["3F", "4F"] as const) {
       add(
-        f,
-        "wait" + r,
-        r + " 候机区",
-        "wait",
-        ...wait,
-        "在登机口前的候机座席等候广播，留意电子屏与分组通知。",
-        10,
-        { ref: r },
-      );
-      add(
-        f,
-        "gate" + r,
-        r + " 登机核验",
-        "gate",
-        ...check,
-        "按分组排队，出示登机牌及所需证件。",
-        3,
-        { label: r, ref: r },
-      );
-      add(
-        f,
-        "board" + r,
-        bus ? "摆渡车登机" : "经廊桥登机",
-        "board",
-        ...pos,
-        bus
-          ? "跟随工作人员乘摆渡车前往远机位。"
-          : "通过廊桥，按机组指引进入客舱。",
-        bus ? 7 : 3,
-        { ref: r },
+        level,
+        code + level,
+        "东六指廊" + name + " " + code,
+        i < 2 ? "lift" : i === 2 ? "escalator" : "stairs",
+        146 + i * 10,
+        -100,
+        "连接东六指廊与 4F 国内候机区 B155、B167。",
+        i === 2 ? 0.7 : 1.4,
+        { group: code, label: code + " " + name },
       );
     }
+  }
+  equipment("3F", 91, -77, "wheelchair", "北连廊");
+  equipment("3F", 161, 110, "wheelchair", "东五指廊");
+  for (const [f, x] of [
+    ["2F", -119],
+    ["2F", 125],
+    ["3F", 166],
+  ] as const) {
+    for (const z of [124, 159, 190]) {
+      add(
+        f,
+        f + "-moving-" + x + "-" + z,
+        (x < 0 ? "西" : "东") + "指廊自动步道",
+        "walkway",
+        x,
+        z,
+        "步道旁保留普通步行通道，使用轮椅或推车请遵守现场标识。",
+        0,
+        { label: "自动步道" },
+      );
+    }
+  }
+  // Entrances face a particular side of the corridor. Leave both atriums
+  // open and the approach to every airside landing clear.
+  function shop(
+    f: Floor,
+    key: string,
+    name: string,
+    kind: Kind,
+    x: number,
+    z: number,
+    mins: number,
+    entry: 1 | -1 = 1,
+    w = 11,
+    d = 6,
+  ) {
+    amenity(
+      f,
+      key,
+      name,
+      kind,
+      x,
+      z,
+      w,
+      d,
+      mins,
+      "候机区示意设施，请以现场服务和开放情况为准。",
+      entry,
+    );
+  }
+  for (const floor of ["2F", "4F"] as const) {
+    const north = floor === "2F" ? -22 : -29,
+      south = floor === "2F" ? 10 : 12;
+    shop(floor, "book", "书与旅行", "shop", -76, north, 5, -1);
+    shop(floor, "lounge", "贵宾休息室", "lounge", -51, north, 15, -1, 20);
+    shop(floor, "wc", "无障碍卫生间", "wc", -20, north, 4, -1);
+    shop(floor, "cafe", "云间咖啡", "cafe", 35, north, 8, -1, 18);
+    shop(floor, "water", "茶水间", "water", 72, north, 2, -1);
+    shop(floor, "baby", "母婴室", "family", -77, south, 8);
+    shop(floor, "main", "岭南手信", "shop", -47, south, 6, 1, 18);
+    shop(floor, "charge", "充电区", "charge", -21, south, 6);
+    shop(floor, "mobility", "轮椅协助", "access", 15, south, 4);
+    shop(floor, "food", "粤式茶餐厅", "food", 51, south, 16, 1, 20);
+    shop(floor, "help", "低位问询台", "info", 79, south, 2);
+  }
+  shop("2F", "kiosk", "中转自助查询", "kiosk", 0, 62, 1, -1, 12, 4);
+  shop("2F", "ne-info", "东北中转服务", "info", 188, -106, 3, -1);
+  shop("2F", "e-cafe", "东六咖啡", "cafe", 182, -124, 7);
+  shop("2F", "e-store", "东五便利店", "shop", 182, 90, 3, -1);
+  shop("2F", "e-water", "东廊饮水点", "water", 148, 74, 1);
+  shop("2F", "w-wc", "西廊无障碍卫生间", "wc", -144, 74, 4, 1, 7, 4);
+  shop("2F", "w-cafe", "西廊茶点", "food", -145, 88, 6, -1, 10, 5);
+  shop("2F", "south-east", "岭南面馆", "food", 190, 227, 14, -1, 20);
+  shop("2F", "e-wc", "东廊卫生间", "wc", 155, 226, 4, -1);
+  shop("2F", "e-aid", "西北急救站", "pharmacy", -171, -123, 3);
+  shop("2F", "west-shop", "西四便利店", "shop", -154, 227, 3, -1, 7);
+  shop("3F", "north-wc", "北连廊卫生间", "wc", -43, -88, 4);
+  shop("3F", "north-cafe", "北连廊咖啡", "cafe", 48, -88, 8);
+  shop("3F", "north-store", "北连廊商店", "shop", 90, -88, 6);
+  shop("3F", "east-water", "东五饮水点", "water", 191, 74, 1, 1, 7, 4);
+  shop("3F", "east-cafe", "东四咖啡", "cafe", 188, 224, 6, -1, 7, 4);
+  shop("3F", "east-wc", "东四卫生间", "wc", 188, 212, 5, 1, 7, 4);
+  shop("4F", "quiet", "中庭休息区", "lounge", -77, 34, 10, -1, 20);
+  shop("4F", "dining", "南风餐厅", "food", -39, 34, 14, -1, 18);
+  shop("4F", "kiosk", "自助查询", "kiosk", 0, 34, 1, -1);
+  shop("4F", "bakery", "清晨面包房", "food", 38, 34, 6, -1, 17);
+  shop("4F", "aid", "急救站 · AED", "pharmacy", 78, 34, 3, -1);
+  for (const { floor: f, ref: r, wait, check, pos, bus } of stands) {
+    add(
+      f,
+      "wait" + r,
+      r + " 候机区",
+      "wait",
+      ...wait,
+      "在登机口前的候机座席等候广播，留意电子屏与分组通知。",
+      10,
+      { ref: r },
+    );
+    add(
+      f,
+      "gate" + r,
+      r + " 登机核验",
+      "gate",
+      ...check,
+      "按分组排队，出示登机牌及所需证件。",
+      3,
+      { label: r, ref: r },
+    );
+    add(
+      f,
+      "board" + r,
+      bus ? "摆渡车登机" : "经廊桥登机",
+      "board",
+      ...pos,
+      bus
+        ? "跟随工作人员乘摆渡车前往远机位。"
+        : "通过廊桥，按机组指引进入客舱。",
+      bus ? 7 : 3,
+      { ref: r },
+    );
   }
   return { points, areas };
 }
 export function plan(pref: Prefs) {
-  const { points, areas } = layout(pref.gate),
+  const { points, areas } = layout(),
     intl = pref.gate.startsWith("A"),
-    air: Floor = intl ? "4F" : "2F";
+    air = gateFloor(pref.gate),
+    area = intl ? "A" : "B";
   const byId = (id: string) => points.find((p) => p.id === id)!;
   const steps: Step[] = [];
   let elapsed = 0,
@@ -1159,7 +876,9 @@ export function plan(pref: Prefs) {
     )
     .sort((a, b) => b.z - a.z || a.minutes - b.minutes);
   // A manual choice overrides the demo assignment, including for low desks.
-  const bank = banks.includes(pref.counter) ? pref.counter : gateIslands[pref.gate];
+  const bank = banks.includes(pref.counter)
+    ? pref.counter
+    : gateIslands[pref.gate];
   const counter =
     counters.find((p) => p.id === pref.counter) ??
     counters.find(
@@ -1176,11 +895,13 @@ export function plan(pref: Prefs) {
     0,
   );
   const lane = side * lanes[channel];
+  const secure = (p: Location) => airsideArea(p.f, p.x, p.z);
   const possible = (p: Location) =>
-    p.f === "3F" ||
-    p.f === air ||
-    p.f === pref.origin ||
-    (p.f === "1F" && (pref.origin === "B1" || pref.origin === "B2"));
+    secure(p)
+      ? p.f === air && secure(p) === area
+      : p.f === "3F" ||
+        p.f === pref.origin ||
+        (p.f === "1F" && (pref.origin === "B1" || pref.origin === "B2"));
   function stops(f: Floor) {
     return pref.stops
       .map(byId)
@@ -1235,7 +956,9 @@ export function plan(pref: Prefs) {
     return true;
   }
   function visit(f: Floor, aisle: number) {
-    for (const p of stops(f).filter((p) => f !== "3F" || p.z > 0))
+    for (const p of stops(f).filter(
+      (p) => !secure(p) && (f !== "3F" || p.z > 0),
+    ))
       add(p, [
         [at![0], aisle],
         [p.x, aisle],
@@ -1340,7 +1063,7 @@ export function plan(pref: Prefs) {
     [split, 11],
     [split, 0],
   ];
-  for (const shop of stops("3F").filter((p) => p.z < 0)) {
+  for (const shop of stops("3F").filter((p) => !secure(p) && p.z < 0)) {
     add(shop, [...aisle, [shop.x, 0]]);
     aisle.splice(0, aisle.length, [shop.x, 0]);
   }
@@ -1359,12 +1082,27 @@ export function plan(pref: Prefs) {
       ? "请在宽通道入口示意工作人员，按现场指引完成检查。"
       : screening.note,
   );
-  const lifts = intl ? ["L5", "L6"] : ["L3", "L4"];
-  if (channel) lifts.reverse();
-  const mover = (pref.stairs ? "T" : "S") + (intl ? "4" : "3");
-  if (!transfer("3F", air, [mover, ...lifts], -37)) return result(blocked);
+  const eastSix = !intl && air === "4F";
+  if (eastSix) {
+    const options = [pref.stairs ? "T5" : "S5", "L7", "L8"]
+      .map((g) => byId(g + "3F"))
+      .filter(
+        (p) =>
+          !pref.closed.includes(p.group!) &&
+          (!(pref.accessible || pref.liftsOnly) || p.kind === "lift"),
+      );
+    const up = options[0];
+    if (!up) return result(blocked);
+    add(up, walk("3F", "B", [lane, -37], [up.x, -96]), up.name + " → 4F", "4F");
+  } else if (air !== "3F") {
+    const lifts = intl ? ["L5", "L6"] : ["L3", "L4"];
+    if (channel) lifts.reverse();
+    const mover = (pref.stairs ? "T" : "S") + (intl ? "4" : "3");
+    if (!transfer("3F", air, [mover, ...lifts], -37)) return result(blocked);
+  }
   function via(p: Location) {
-    add(p, walk(at!, [p.x, p.z]));
+    const start: P = steps.at(-1)?.poi.kind === "security" ? [lane, -37] : at!;
+    add(p, walk(air, area, start, [p.x, p.z]));
     const step = steps.at(-1)!;
     const branch =
       Math.abs(p.x) > 110
@@ -1375,7 +1113,7 @@ export function plan(pref: Prefs) {
     step.desc =
       "沿" + branch + "指引步行约 " + Math.round(step.m) + " 米。" + step.desc;
   }
-  for (const p of stops(air)) via(p);
+  for (const p of stops(air).filter(secure)) via(p);
   const wait = byId("wait" + pref.gate);
   via(wait);
   add(byId("gate" + pref.gate));

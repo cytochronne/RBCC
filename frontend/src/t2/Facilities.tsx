@@ -28,6 +28,7 @@ import {
   type Kind,
   type Location,
 } from "../indoor/plan";
+import { airsideArea } from "../indoor/terminal";
 import { icons } from "../navigation/MapSymbols";
 import type { Equipment } from "./equipment";
 import "./facilities.css";
@@ -122,8 +123,17 @@ function isDesk(p: Location) {
 // Give repeated facilities distinct locations using the same public / airside
 // boundaries as the T2 scene, without suggesting measured distances.
 function zone(p: Location) {
+  if (p.kind === "gate" && p.ref) {
+    const area = p.ref.startsWith("A") ? "国际" : "国内";
+    return area + (p.f === "1F" ? " · 远机位摆渡车" : "候机区");
+  }
+  const area = airsideArea(p.f, p.x, p.z);
+  if (area)
+    return (
+      (area === "A" ? "国际" : "国内") +
+      (p.f === "1F" ? "摆渡候机区" : "安检后")
+    );
   if (p.f !== "3F") return titles[p.f];
-  if (p.z < -32) return "安检后 · 换层区";
   if (p.z <= 5)
     return p.x < 0 ? "国内安检区" : p.x > 0 ? "国际联检区" : "中央大厅";
   if (p.z >= 111) return "出发车道 · 下客区";
@@ -186,7 +196,9 @@ export function FacilitySearch({
     if (list.current) list.current.scrollTop = 0;
   }, [term, group, level]);
   const results = useMemo(() => {
-    const exactGate = term && lookup(term)?.ref;
+    const exactGate =
+      term &&
+      lookup(term.replace(/^(?:登机口|GATE)|(?:登机口|GATE)$/g, ""))?.ref;
     const result: { p: Location; rank: number; name: string }[] = [];
     for (const p of points) {
       if ((level && p.f !== level) || ["board", "wait"].includes(p.kind))
@@ -220,6 +232,7 @@ export function FacilitySearch({
         p.label || "",
         aliases[p.kind] ?? "",
         p.f,
+        ...(p.kind === "gate" ? [zone(p), p.f + " 登机口"] : []),
         low ? "无障碍" : "",
       ];
       if (
@@ -463,7 +476,7 @@ export function FacilityPreview({
     >
       <div className="t2-row">
         <Icon />
-        <b>{p.name}</b>
+        <b>{p.kind === "gate" ? p.ref + " 登机口" : p.name}</b>
         <small>{p.f}</small>
         <button
           type="button"
@@ -474,7 +487,14 @@ export function FacilityPreview({
           <X />
         </button>
       </div>
-      {station ? <Station point={p} equipment={equipment} /> : <p>{p.note}</p>}
+      {station ? (
+        <Station point={p} equipment={equipment} />
+      ) : (
+        <p>
+          {p.kind === "gate" && zone(p) + " · "}
+          {p.note}
+        </p>
+      )}
       {bank && chooseIsland && (
         <button className="apply-bank" onClick={() => chooseIsland(bank)}>
           改走 {bank} 岛，重新规划 <ChevronRight />

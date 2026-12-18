@@ -37,6 +37,7 @@ import {
 import {
   layout,
   departureDoor,
+  gateFloor,
   floors,
   titles,
   osm,
@@ -213,6 +214,7 @@ export function T2App() {
     buffer_min,
   } = settings;
   const island = assignedIsland(settings);
+  const gateLevel = gate && gateFloor(gate);
   const intl = gate.startsWith("A"),
     city = (tab === "out" && !peek) || (tab === "overview" && !!leg);
   const start =
@@ -252,26 +254,10 @@ export function T2App() {
     walking,
   );
   const accessible = result?.step_free ?? step_free;
-  const model = useMemo(() => {
-    const original = layout(gate);
-    // Use the same T2 footprint. Its illustrative 4F duty-free sign
-    // must not compete with the sourced, post-control 3F catalog.
-    original.areas = original.areas.map((a) =>
-      a.kind === "duty" ? { ...a, kind: "shop", name: "商店" } : a,
-    );
-    original.points = original.points.map((p) =>
-      p.kind === "duty"
-        ? {
-            ...p,
-            kind: "shop",
-            name: "旅行商店",
-            label: "旅行商店",
-            note: "候机区示意商店。免税店请查看 3F 免税集中区。",
-          }
-        : p,
-    );
-    return original;
-  }, [gate]);
+  // All gates share one layout. Only the boarding floor needs a different
+  // 3D stand when a ticket changes. Keep the other scenes and camera intact.
+  const model = useMemo(layout, []);
+  const visibleGate = gateLevel === floor ? gate : "";
   const overlay = useMemo(() => {
     const data = stagesOnFloor(floor, stages, index, catalog, intl, tab);
     if (facility?.f === floor)
@@ -385,7 +371,14 @@ export function T2App() {
       track(false);
     }
     warn("");
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(async () => {
+      // A busy WebGL frame can delay this callback. Only count time spent
+      // waiting for the actual request, starting when it is dispatched.
+      timeout = setTimeout(() => {
+        controller.abort();
+        warn("规划等待时间过长，请重试。");
+      }, 20000);
       try {
         const data = await fetchTrip(settings, start, shops, controller.signal);
         if (data.map_version !== catalog.map_version)
@@ -427,10 +420,6 @@ export function T2App() {
         clearTimeout(timeout);
       }
     }, 80);
-    const timeout = setTimeout(() => {
-      controller.abort();
-      warn("规划等待时间过长，请重试。");
-    }, 20000);
     return () => {
       clearTimeout(timer);
       clearTimeout(timeout);
@@ -698,7 +687,7 @@ export function T2App() {
   }
   const map3d = (
     <Scene
-      view={{ floor, t2: model, gate }}
+      view={{ floor, t2: model, gate: visibleGate }}
       overlay={now}
       onPick={pick}
       focusPoint={focus}
@@ -847,7 +836,7 @@ export function T2App() {
                       <strong>
                         {settings.flight_number &&
                           settings.flight_number + " · "}
-                        {gate} · {intl ? "国际" : "国内"}出发
+                        {gate} · {gateLevel} · {intl ? "国际" : "国内"}出发
                       </strong>
                       <small>
                         {cutoff_at.replace("T", " ")} 截止登机
@@ -855,7 +844,7 @@ export function T2App() {
                       </small>
                       {island && (
                         <small>
-                          {online && !intl ? "托运" : "值机"} · {island} 岛
+                          3F {online && !intl ? "托运" : "值机"} · {island} 岛
                           {!settings.island && "（演示分配）"}
                         </small>
                       )}
@@ -932,7 +921,9 @@ export function T2App() {
                       onClick={() => toggle(!fold)}
                       aria-expanded={!fold}
                     >
-                      <b>{gate}</b> {intl ? "国际" : "国内"}出发{" "}
+                      <b>{gate}</b>
+                      <span className="gate-level">{gateLevel}</span>
+                      {intl ? "国际" : "国内"}出发
                       <ChevronRight />
                     </button>
                     <button
@@ -979,7 +970,7 @@ export function T2App() {
                       <div className="t2-ticketnote">
                         {settings.flight_number &&
                           settings.flight_number + " · "}
-                        {island && island + " 岛 · "}
+                        {island && "3F " + island + " 岛 · "}
                         {online ? "已线上值机" : "需值机"} ·{" "}
                         {bag ? "有托运" : "无托运"} · 提前 {buffer_min} 分钟
                       </div>
@@ -1185,11 +1176,7 @@ export function T2App() {
               ) : (
                 <div className="map-floor-name">
                   <strong>{floor}</strong>
-                  {floor === "2F"
-                    ? "B 区 · 国内候机（示意）"
-                    : floor === "4F"
-                      ? "A 区 · 国际候机（示意）"
-                      : titles[floor]}
+                  {titles[floor]}
                 </div>
               )}
               <div className="t2-views">
@@ -1309,18 +1296,14 @@ export function T2App() {
                 个值机岛采用演示编号，实际分配请看现场航班屏。
               </p>
               <p>
-                白云 T2 轻量模型按 A 区国际 4F、B 区国内 2F
-                规划。实际国际出发还包括东五、东六和东连廊
-                3F。请以机场标识和登机牌为准。
+                登机口楼层参考 T2 Walk，另有部分演示点位。1F
+                登机口需乘摆渡车，3F 登机口在安检后同层可达。
+                请按完整编号查找，实际安排以航显和现场导视为准。
               </p>
               <p>
                 高德仅用于室外，换乘时间由你预留。室内采用 PAJP
                 规划，位置、排队和通行时间均为估算。免税店共用 3F
                 查验后区域，无逐店定位与实时库存。
-              </p>
-              <p>
-                本演示用同一外轮廓表示 B 区（2F）和 A
-                区（4F）。登机口字母不能确定实际楼层，请核对航显与现场导视。
               </p>
               <p>© OpenStreetMap contributors · ODbL 1.0</p>
               <a href={dataUrl} download="osm.json">
@@ -1360,7 +1343,7 @@ export function T2App() {
               <div className="t2-guide">
                 <b>
                   {time(start + (active.start + active.walk_s) * 1000, start)}{" "}
-                  <ChevronRight /> {active.name}
+                  <ChevronRight /> {active.floor} · {active.name}
                 </b>
                 <span>{active.desc}</span>
               </div>
@@ -1438,7 +1421,8 @@ export function T2App() {
                   onClick={() => jump(s)}
                 >
                   <small>
-                    {time(start + (s.start + s.walk_s) * 1000, start)}
+                    {time(start + (s.start + s.walk_s) * 1000, start)} ·{" "}
+                    {s.floor}
                   </small>
                   {s.kind === "screen"
                     ? "入楼初检"

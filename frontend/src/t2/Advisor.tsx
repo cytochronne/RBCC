@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Send, Sparkles, Trash2, X } from "lucide-react";
 import { request } from "../model";
+import { gateFloor } from "../indoor/plan";
 import type { AccessLeg } from "./Access";
 import type { Position } from "./equipment";
 import { RouteProposal, Sources, type Source } from "./RouteProposal";
@@ -317,7 +318,10 @@ export function Advisor(props: Props) {
       </header>
       {result && (
         <div className="chat-status" data-tight={margin < settings.buffer_min}>
-          <b>{settings.gate}</b> 预计 {time(eta, start)} 抵达
+          <b>
+            {settings.gate} · {gateFloor(settings.gate)}
+          </b>
+          预计 {time(eta, start)} 抵达
           <strong>
             {margin < 0 ? "预计晚 " + -margin : "距截止余 " + margin} 分钟
           </strong>
