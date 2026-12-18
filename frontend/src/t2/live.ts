@@ -72,6 +72,7 @@ export function initialLive(route: Route, speed = 1) {
     holding: false,
     spent: 0,
     elapsed: 0,
+    seekRevision: 0,
     at: 0,
   };
 }
@@ -121,6 +122,7 @@ export function liveView(state: State) {
     holding,
     blocked,
     spent,
+    seekRevision: state.seekRevision,
     indoor,
     duration,
     speed,
@@ -244,7 +246,13 @@ export function liveReducer(prev: State, action: Action): State {
         0,
         Math.min(action.seconds, route.duration, route.barrier),
       );
-      return locate(state, next, Math.max(0, elapsed + next - spent));
+      // A deliberate time jump invalidates an in-flight question or preview.
+      // Normal clock ticks keep the conversation and recalculate at confirmation.
+      return locate(
+        { ...state, seekRevision: state.seekRevision + 1 },
+        next,
+        Math.max(0, elapsed + next - spent),
+      );
     }
     case "route": {
       const next = action.route;

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-WEB_VERSION = "2.6.1"
+WEB_VERSION = "2.7.0"
 
 
 def load_local_settings(path: Path):
@@ -25,4 +25,5 @@ def load_local_settings(path: Path):
             os.environ.setdefault(key, value.strip())
 
 
-load_local_settings(Path(__file__).resolve().parents[1] / ".env")
+if os.getenv("RBCC_CAMPUS", "0") == "0":
+    load_local_settings(Path(__file__).resolve().parents[1] / ".env")

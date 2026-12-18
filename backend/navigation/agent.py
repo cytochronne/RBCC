@@ -9,7 +9,7 @@ from unicodedata import normalize
 
 import httpx
 
-from .. import deepseek
+from .. import deepseek, usage
 from . import advisor, agent_tools, equipment_advice
 
 if TYPE_CHECKING:
@@ -108,7 +108,14 @@ def _reply(text, pending, question):
     return text if note in text else f"{text}\n{note}"
 
 
-def run(query: "Question", result: "Result | None", config: tuple[str, str, str], session) -> str:
+def run(
+    query: "Question",
+    result: "Result | None",
+    config: tuple[str, str, str],
+    session,
+    *,
+    budget: usage.Budget | None = None,
+) -> str:
     """One opted-in question. The caller owns all candidate state for this request."""
     if not query.share_with_model:
         raise ValueError("Model sharing is disabled")
@@ -127,6 +134,8 @@ def run(query: "Question", result: "Result | None", config: tuple[str, str, str]
         if remaining <= 0:
             raise ValueError("Assistant timed out")
         final = index == MAX_ROUNDS - 1 or used >= MAX_CALLS
+        # Tool results and protocol repairs each require another provider call.
+        usage.reserve("chat", budget)
         response = httpx.post(
             url,
             headers={"Authorization": f"Bearer {key}"},

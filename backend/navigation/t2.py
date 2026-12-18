@@ -18,8 +18,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, ValidationError, field_validator
 
-from .. import accounts, deepseek, equipment, vision
-from . import advisor, amap, equipment_advice
+from .. import accounts, deepseek, equipment, usage, vision
+from . import advisor, amap, equipment_advice, intent
 from .agent_tools import FacilityKind
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
@@ -71,6 +71,9 @@ class Selection(Data):
 
 class Stop(Data):
     kind: FacilityKind
+    after_security: bool = False
+    urgent: bool = False
+    occurrence: int = Field(default=1, ge=1, le=256)
     minutes: int = Field(ge=0, le=120)
     id: str | None = Field(default=None, max_length=100)
 
@@ -87,7 +90,18 @@ class Trip(Data):
     cutoff_at: AwareDatetime
     buffer_min: int = Field(default=10, ge=0, le=120)
     shops: list[Selection] = Field(default_factory=list, max_length=5)
-    stops: list[Stop] = Field(default_factory=list, max_length=6)
+    # A full list of discretionary visits must never crowd out immediate needs.
+    stops: list[Stop] = Field(default_factory=list, max_length=6 + len(intent.URGENT_KINDS))
+
+    @field_validator("stops")
+    @classmethod
+    def stop_limits(cls, stops):
+        urgent = [s.kind for s in stops if s.urgent]
+        if len(stops) - len(urgent) > 6:
+            raise ValueError("Too many stops.")
+        if not set(urgent) <= intent.URGENT_KINDS or len(urgent) != len(set(urgent)):
+            raise ValueError("Invalid immediate stop.")
+        return stops
 
     @field_validator("gate")
     @classmethod
@@ -322,7 +336,7 @@ def plan(q: Trip, *, lifts_only=False) -> Result:
 
 
 def routes(connect):
-    from . import agent, intent, knowledge, proposals
+    from . import agent, knowledge, priority, proposals
 
     api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
 
@@ -338,13 +352,14 @@ def routes(connect):
     def download():
         return FileResponse(GRAPH, filename="t2-graph.json")
 
-    def planner(request, *, asking=False):
+    def planner(request, *, asking=False, immediate=False):
         with closing(connect()) as db:
             owner = accounts.current(db, request)
             if not owner:
                 raise HTTPException(401, "请刷新页面，重新进入行程。")
             if asking:
-                accounts.limit(db, request, "t2-assistant")
+                # Ten ordinary messages must not block an urgent local lookup.
+                accounts.limit(db, request, "t2-immediate" if immediate else "t2-assistant")
             support = accounts.support_for(db, owner)
             carrying = equipment.held_kind(db, owner)
         return proposals.Planner(owner, bool(support and support.wheelchair) or carrying == "wheelchair",
@@ -398,10 +413,11 @@ def routes(connect):
     def ask(request: Request, query: Question) -> dict:
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
-        passenger = planner(request, asking=True)
+        passenger = planner(request, asking=True, immediate=bool(intent.urgent(query.question)))
         proposals.validate(passenger.owner, query.trip, query.progress)
         if query.trip:
-            result = passenger.build(query.trip)
+            baseline = query.trip.model_copy(update={"stops": []}) if query.progress else query.trip
+            result = passenger.build(baseline)
             if query.progress:
                 # Keep the confirmed path; another simulation could move completed visits.
                 result.stages = query.progress.stages
@@ -410,6 +426,10 @@ def routes(connect):
                     seconds=seconds + query.progress.delay_s)
         else:
             result = None
+        session = proposals.Session(query, passenger, result)
+        urgent = priority.respond(session)
+        if urgent:
+            return urgent
         hits = knowledge.search(query.question, query.trip.gate if query.trip else "")
         operation = intent.parse(query.question)
         if knowledge.LIMITS.search(query.question) and not operation:
@@ -429,14 +449,21 @@ def routes(connect):
         target = advisor.facility(query.question)
         action = {"facility": target} if target else {}
         config = deepseek.config() if query.share_with_model else None
-        session = proposals.Session(query, passenger, result)
         session.cite(hits)
-        if config:
+        notice = ""
+        after_security = operation and any(
+            item.get("after_security")
+            for item in operation[1].get("changes", {}).get("add_stops", [])
+        )
+        if config and not after_security:
             try:
-                answer = agent.run(query, result, config, session)
+                budget = usage.Budget(connect, passenger.owner, request)
+                answer = agent.run(query, result, config, session, budget=budget)
                 if not operation or session.changed or session.error:
                     return {"answer": answer, **action, **session.response()}
-            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            except (usage.Blocked, httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+                if isinstance(exc, usage.Blocked):
+                    notice = f"{exc}，已切换到本地助手。\n"
                 # Discard any incomplete provider turn, never apply its partial actions.
                 session = proposals.Session(query, passenger, result)
                 session.cite(hits)
@@ -446,6 +473,6 @@ def routes(connect):
         else:
             answer = (knowledge.local_info(query.question, hits)
                       or advisor.local_answer(query, result, target))
-        return {"answer": answer, "local": True, **action, **session.response()}
+        return {"answer": notice + answer, "local": True, **action, **session.response()}
 
     return api

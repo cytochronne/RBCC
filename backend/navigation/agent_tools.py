@@ -51,6 +51,7 @@ class Policy(Flight):
 
 class Stop(Data):
     kind: StopKind
+    after_security: bool | None = None
     minutes: int | None = Field(default=None, ge=0, le=120)
     id: Label | None = Field(
         default=None, description="Use the directory ID to select a particular service, especially bag or kiosk"

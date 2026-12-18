@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, ScanLine, Undo2, X } from "lucide-react";
 import type { Settings } from "./trip";
+import { campus } from "../model";
 import "./ticket-scan.css";
 
 const maxBytes = 10 * 1024 * 1024;
@@ -153,7 +154,7 @@ export function TicketScan({
       if (request.signal.aborted) return;
       if (!res.ok) {
         warn(
-          (res.status === 429
+          (res.status === 429 && !campus
             ? "请求较多，请稍后重试。"
             : res.status === 404
               ? "当前后端版本不支持识别，请更新并重启。"
@@ -205,6 +206,8 @@ export function TicketScan({
       <section className="ticket-scan" aria-label="机票识别">
         {ready === undefined ? (
           <p role="status">正在连接识别服务…</p>
+        ) : campus ? (
+          <p>暂未开放机票识别，请手动填写行程。</p>
         ) : (
           <details className="ticket-offline">
             <summary>机票识别未启用 · 如何开启</summary>

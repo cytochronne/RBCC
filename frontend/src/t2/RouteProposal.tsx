@@ -6,9 +6,10 @@ import {
   ChevronRight,
   Clock3,
   ExternalLink,
+  MapPin,
   Route,
 } from "lucide-react";
-import type { Proposal } from "./Advisor";
+import type { Priority, Proposal } from "./Advisor";
 import type { SyntheticEvent } from "react";
 import { time } from "./trip";
 
@@ -73,6 +74,50 @@ function duration(seconds: number) {
   return mins + (rest ? " 分 " + rest + " 秒" : " 分钟");
 }
 
+export function PriorityPlace({
+  place,
+  locate,
+  disabled,
+  proposed = false,
+  live = false,
+}: {
+  place: Priority;
+  locate: (id: string, fromAssistant: boolean) => void;
+  disabled: boolean;
+  proposed?: boolean;
+  live?: boolean;
+}) {
+  return (
+    <div className="priority-place" data-poi-id={place.id}>
+      <div>
+        <b>
+          {place.floor} · {place.name}
+        </b>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => locate(place.id, true)}
+        >
+          <MapPin aria-hidden /> 在地图上查看
+        </button>
+      </div>
+      <span>
+        步行约 {Math.round(place.distance_m)} 米 · {duration(place.walk_s)}
+        {proposed && place.minutes > 0 && " · 停留 " + place.minutes + " 分钟"}
+      </span>
+      {place.kind === "pharmacy" && (
+        <strong>身体不适请先联系现场工作人员，紧急时请拨打 120。</strong>
+      )}
+      {proposed && live && (
+        <small>
+          确认时按最新位置重算。
+          {place.minutes > 0 && "停留可提前结束。"}
+        </small>
+      )}
+    </div>
+  );
+}
+
 function difference(delta: number) {
   if (!delta) return "用时不变";
   return (delta > 0 ? "晚 " : "早 ") + duration(delta);
@@ -83,7 +128,7 @@ function arrival(value: string, start: number) {
   return Number.isFinite(ms) ? time(ms, start) : value;
 }
 
-function steps(stages: string[]) {
+function steps(stages: string[], priority: boolean) {
   if (!stages.length) return null;
   const list = (
     <ol className="proposal-stages" aria-label="沿途站点">
@@ -95,7 +140,7 @@ function steps(stages: string[]) {
       ))}
     </ol>
   );
-  if (stages.length <= 6) return list;
+  if (stages.length <= (priority ? 8 : 6)) return list;
   return (
     <details className="proposal-details" onToggle={reveal}>
       <summary>
@@ -117,6 +162,8 @@ export function RouteProposal({
   highlight,
   compared,
   error,
+  locate,
+  live,
   select,
   dismiss,
   confirm,
@@ -131,6 +178,8 @@ export function RouteProposal({
   highlight: boolean;
   compared: boolean;
   error: string;
+  locate: (id: string, fromAssistant: boolean) => void;
+  live: boolean;
   select: (choice: Proposal) => void;
   dismiss: () => void;
   confirm: () => void;
@@ -159,7 +208,7 @@ export function RouteProposal({
     >
       <div className="proposal-heading">
         <Route size={16} />
-        {title}
+        {selected.priority ? "优先前往 · 最近可达" : title}
         <span>{actionable ? "待确认" : "仅预览"}</span>
       </div>
       {choices.length > 1 && (
@@ -188,7 +237,16 @@ export function RouteProposal({
           ))}
         </div>
       )}
-      {!comparing && (
+      {selected.priority && (
+        <PriorityPlace
+          place={selected.priority}
+          locate={locate}
+          disabled={disabled}
+          proposed
+          live={live}
+        />
+      )}
+      {!comparing && !selected.priority && (
         <strong className="proposal-title">{selected.summary}</strong>
       )}
       <div className="proposal-times">
@@ -204,7 +262,7 @@ export function RouteProposal({
           预计抵达<b>{arrival(selected.arrival, start)}</b>
         </span>
       </div>
-      {steps(stages)}
+      {steps(stages, !!selected.priority)}
       <div className="proposal-margin" data-tight={tight}>
         {tight ? <AlertTriangle size={14} /> : <Clock3 size={14} />}
         {margin < 0

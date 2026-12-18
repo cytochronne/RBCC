@@ -64,8 +64,9 @@ def arrival(query: "Question", result: "Result") -> datetime:
 
 
 def is_current(live: Live, stage: "Stage") -> bool:
-    # Journey.tsx includes a floor and, during service, a progress suffix.
-    return live.stage.removesuffix(" · 办理中").removesuffix(" · 停留中") in {stage.name, f"{stage.floor} · {stage.name}"}
+    # Only match a known stage. Never copy a client-supplied label into the prompt.
+    label = re.sub(r" · (?:办理中|停留中|等候中|换层中|步行中|途中停留)$", "", live.stage)
+    return label in {stage.name, f"{stage.floor} · {stage.name}", f"{stage.floor} · 前往 {stage.name}"}
 
 
 def summary(query: "Question", result: "Result | None") -> dict:
@@ -77,11 +78,16 @@ def summary(query: "Question", result: "Result | None") -> dict:
     margin = int((trip.cutoff_at - eta).total_seconds())
     steps = []
     current = None
+    left = query.progress.spent_s if query.progress else None
     for stage in result.stages:
         name = stage.name.removesuffix(" · 无障碍通道").replace("低位值机", "值机")
         steps.append([stage.floor, name, stage.walk_s, stage.service_s])
-        if query.live and is_current(query.live, stage):
-            current = name
+        if left is not None:
+            if 0 <= left < stage.walk_s + stage.service_s:
+                current = f"前往 {name} 途中" if left < stage.walk_s else name
+            left -= stage.walk_s + stage.service_s
+        elif query.live and is_current(query.live, stage):
+            current = f"前往 {name} 途中" if " · 前往 " in query.live.stage else name
     info = {
         "gate": trip.gate,
         "gate_floor": result.stages[-1].floor,
@@ -95,7 +101,10 @@ def summary(query: "Question", result: "Result | None") -> dict:
     }
     if query.live:
         info["demo_clock"] = datetime.fromtimestamp(query.live.clock / 1000, CHINA).isoformat()
-        if query.live.stage == "已到达登机口":
+        if query.progress:
+            if left == 0:
+                current = "已到达登机口"
+        elif query.live.stage == "已到达登机口":
             current = "已到达登机口"
         elif query.live.stage.endswith("前往白云机场 T2"):
             current = "前往机场"
@@ -140,11 +149,32 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
     day = "" if eta.date() == deadline.date() else "%m 月 %d 日 "
     when = eta.strftime(day + "%H:%M")
     timing = f"预计 {when} 到 {trip.gate}，登机截止 {deadline:%H:%M}。"
-    urgent = (
-        "预计晚到，请立即联系航司确认登机或改签。"
-        if margin < 0
-        else "时间紧，建议跳过可选停留，直接前往登机口。"
-    )
+    # Ignore the walked prefix, including any earlier visit to the same
+    # desk. An immediate care stop must not be dropped to save time.
+    steps = result.stages
+    if query.progress:
+        left = query.progress.spent_s
+        for index, step in enumerate(steps):
+            left -= step.walk_s + step.service_s
+            if left < 0:
+                steps = steps[index:]
+                break
+        else:
+            steps = []
+    elif query.live:
+        index = next((i for i, s in enumerate(steps) if is_current(query.live, s)), 0)
+        steps = steps[index:]
+    pending = {s.kind for s in trip.stops if s.urgent}
+    needs_help = any(s.stop_id and s.kind in pending for s in steps)
+    if needs_help:
+        risk = "预计晚到" if margin < 0 else "时间紧"
+        urgent = risk + "，请先处理紧急需求，并请工作人员协助联系航司。"
+    else:
+        urgent = (
+            "预计晚到，请立即联系航司确认登机或改签。"
+            if margin < 0
+            else "时间紧，建议跳过可选停留，直接前往登机口。"
+        )
     if query.live and query.live.stage == "已到达登机口":
         return f"你已到达 {trip.gate}。登机截止 {deadline:%H:%M}。" + (
             urgent if margin < 0 else "请留意登机广播，准备好证件和登机牌。"
@@ -152,7 +182,7 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
     if target:
         stop = 10 if target == "咖啡" else 30
         if spare < stop:
-            return timing + (urgent if spare <= 0 else f"预留后只剩 {spare} 分钟，建议先去登机口。")
+            return timing + (urgent if spare <= 0 or needs_help else f"预留后只剩 {spare} 分钟，建议先去登机口。")
         return (
             timing + f"扣除 {trip.buffer_min} 分钟预留，还剩 {spare} 分钟。"
             f"若停留 {stop} 分钟，绕行和排队合计别超过 {spare - stop} 分钟。"
@@ -160,16 +190,12 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
     if "免税" in text:
         if trip.gate.startswith("B"):
             return "这次是国内出发，路线不经过国际免税区。"
-        shops = "、".join(v.name for v in result.schedule.visits)
+        shops = "、".join(s.name for s in steps if s.kind == "shop" and not s.stop_id)
         return "国际查验后前往 3F 免税区。" + (
             f"行程已安排 {shops}。" if shops else "可在「免税店」选择商店和停留时间试算。"
         )
     if re.search(r"值机|托运|安检|下一步|怎么走|路线|check.?in|security|next", text):
-        steps = result.stages
-        if query.live:
-            index = next((i for i, s in enumerate(steps) if is_current(query.live, s)), 0)
-            steps = steps[index:]
-        route = " → ".join(f"{s.floor} {s.name}" for s in steps)
+        route = " → ".join(f"{s.floor} {s.name}" for s in steps if s.kind not in ("walk", "relocate"))
         return f"按当前路线走：{route}。请以现场指引为准。"
     if spare <= 0:
         return timing + urgent

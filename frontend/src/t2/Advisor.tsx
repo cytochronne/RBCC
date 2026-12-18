@@ -4,7 +4,12 @@ import { request } from "../model";
 import { gateFloor } from "../indoor/plan";
 import type { AccessLeg } from "./Access";
 import type { Position } from "./equipment";
-import { RouteProposal, Sources, type Source } from "./RouteProposal";
+import {
+  PriorityPlace,
+  RouteProposal,
+  Sources,
+  type Source,
+} from "./RouteProposal";
 import {
   type Result,
   type Settings,
@@ -17,6 +22,16 @@ import {
 } from "./trip";
 import "./advisor.css";
 
+export type Priority = {
+  id: string;
+  name: string;
+  floor: string;
+  kind: string;
+  distance_m: number;
+  walk_s: number;
+  minutes: number;
+};
+
 export type Proposal = {
   candidate_id: string;
   summary: string;
@@ -27,13 +42,14 @@ export type Proposal = {
   needs_confirmation: boolean;
   action?: "hold" | "resume" | "route";
   token: string;
+  priority?: Priority;
 };
 
 type Props = {
   open?: boolean;
   position: Position;
   carrying: boolean;
-  locate(id: string): void;
+  locate(id: string, fromAssistant?: boolean): void;
   settings: Settings;
   leg: AccessLeg | null;
   shops: Selection[];
@@ -57,6 +73,8 @@ type Turn = {
   answer: string;
   station_id?: string;
   facility?: string;
+  priority?: Priority;
+  routeKey?: string;
   local?: boolean;
   failed?: boolean;
   sources?: Source[];
@@ -168,7 +186,7 @@ export function Advisor(props: Props) {
     // Equipment answers, private profile data and road addresses stay out.
     const history = cloud
       ? turns
-          .filter((t) => !t.local && !t.station_id && !t.failed)
+          .filter((t) => !t.local && !t.station_id && !t.priority && !t.failed)
           .slice(-4)
           .map((t) => ({
             question: t.question,
@@ -198,7 +216,7 @@ export function Advisor(props: Props) {
         share_with_model: cloud,
       });
       if (current !== revision.current) return;
-      const { answer, station_id, facility, sources } = response;
+      const { answer, station_id, facility, sources, priority } = response;
       update((old) => [
         ...old,
         {
@@ -206,8 +224,10 @@ export function Advisor(props: Props) {
           answer,
           station_id,
           facility,
+          priority: response.proposals?.length ? undefined : priority,
+          routeKey,
           sources,
-          local: !cloud || !!response.local || !!response.kind,
+          local: !cloud || !!response.local || !!response.kind || !!priority,
         },
       ]);
       const choices = response.proposals ?? preview?.choices;
@@ -251,28 +271,40 @@ export function Advisor(props: Props) {
   const margin = result
     ? Math.floor((china(settings.cutoff_at) - eta) / 60000)
     : 0;
-  const prompts = preview
+  const urgent = preview?.chosen.priority;
+  const prompts = urgent
     ? [
-        "比较方案",
-        preview.chosen.stages.some((stage) => stage.includes("咖啡"))
-          ? "取消咖啡"
-          : "加一站咖啡，停留10分钟",
-        "改走直梯",
-        "来得及登机吗？",
+        ...[5, 10, 15]
+          .filter((minutes) => minutes !== urgent.minutes)
+          .map((minutes) => "停留" + minutes + "分钟"),
+        ...(preview && preview.choices.length > 1 ? ["比较方案"] : []),
+        ...(urgent.kind === "pharmacy" ? [] : ["找急救点"]),
       ]
-    : [
-        ...(result
-          ? [
-              "加一站咖啡，停留10分钟",
-              "改走直梯",
-              "来得及登机吗？",
-              "还能喝咖啡吗？",
-            ]
-          : ["打车还是地铁？", "怎么开始规划？"]),
-        ...(leg ? ["路上要多久？"] : []),
-        "找洗手间",
-        ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
-      ];
+    : preview
+      ? [
+          "比较方案",
+          preview.chosen.stages.some((stage) => stage.includes("咖啡"))
+            ? "取消咖啡"
+            : "加一站咖啡，停留10分钟",
+          "改走直梯",
+          "找洗手间",
+          "找急救点",
+          "来得及登机吗？",
+        ]
+      : [
+          ...(result
+            ? [
+                "加一站咖啡，停留10分钟",
+                "改走直梯",
+                "来得及登机吗？",
+                "还能喝咖啡吗？",
+              ]
+            : ["打车还是地铁？", "怎么开始规划？"]),
+          ...(leg ? ["路上要多久？"] : []),
+          "找洗手间",
+          "找急救点",
+          ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
+        ];
   return (
     <section
       hidden={!open}
@@ -343,6 +375,16 @@ export function Advisor(props: Props) {
             <div className="chat-turn" key={i}>
               <p className="chat-mine">{turn.question}</p>
               <p className="chat-reply">{turn.answer}</p>
+              {i === turns.length - 1 &&
+                turn.priority &&
+                turn.routeKey === routeKey &&
+                !urgent && (
+                  <PriorityPlace
+                    place={turn.priority}
+                    locate={locate}
+                    disabled={disabled}
+                  />
+                )}
               {!!turn.sources?.length && <Sources items={turn.sources} />}
               {cloud && turn.local && !turn.station_id && (
                 <small>本地参考</small>
@@ -389,6 +431,8 @@ export function Advisor(props: Props) {
               disabled={disabled}
               confirming={confirming}
               error={error}
+              locate={locate}
+              live={!!progress}
               select={(chosen) => {
                 warn("");
                 show({ ...preview, chosen, highlight: false });

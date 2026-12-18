@@ -46,7 +46,13 @@ export function useRecalculate(
   const [busy, wait] = useState(false);
   const [notice, announce] = useState("");
   const initialHold = useRef(false);
-  const key = [result?.route_sig, live.active, device].join(":");
+  const key = [
+    result?.route_sig,
+    live.active,
+    live.seekRevision,
+    live.phase === "arrived",
+    device,
+  ].join(":");
   const latest = useRef(key);
   latest.current = key;
   const lock = useRef(false);

@@ -187,7 +187,7 @@ def limit(db, request, operation):
         raise HTTPException(429, "Too many attempts. Try again in a minute.")
 
 
-def routes(connect):
+def routes(connect, *, staff_enabled=True):
     api = APIRouter(prefix="/api")
 
     @api.get("/account")
@@ -206,7 +206,7 @@ def routes(connect):
             limit(db, request, "register")
             owner, salt = secrets.token_hex(16), secrets.token_bytes(16)
             key = key_file(db, "profiles", create=True)
-            if not os.getenv("RBCC_STAFF_KEY", "").strip():
+            if staff_enabled and not os.getenv("RBCC_STAFF_KEY", "").strip():
                 staff_key(db, create=True)
             encrypted = Fernet(key).encrypt(body.support.model_dump_json().encode())
             try:
@@ -255,6 +255,9 @@ def routes(connect):
             ).rowcount:
                 raise HTTPException(403, "Sign in with a passenger account.")
             return who(db, owner)
+
+    if not staff_enabled:
+        return api
 
     @api.post("/account/staff")
     def staff(body: Unlock, request: Request):

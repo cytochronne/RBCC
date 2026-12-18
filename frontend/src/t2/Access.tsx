@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { china, entrances, local, type Settings } from "./trip";
 import { demoRoutes, landmarks } from "./accessDemo";
+import { campus } from "../model";
 import "./access.css";
 
 export type Point = { lng: number; lat: number };
@@ -503,7 +504,7 @@ export function Access({
               高德按所选时间查询公交。驾车耗时以查询时的路况估算。
             </p>
           )}
-          {!ready && (
+          {!ready && !campus && (
             <details className="access-offline">
               <summary>高德路线查询未启用 · 如何开启</summary>
               <p>

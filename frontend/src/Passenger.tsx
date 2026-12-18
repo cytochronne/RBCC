@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { Settings } from "./t2/trip";
-import { request } from "./model";
+import { campus, request } from "./model";
 import "./passenger.css";
 
 interface Preferences {
@@ -129,7 +129,11 @@ function SupportForm({
         <ChevronDown />
       </summary>
       <p>
-        仅填写演示数据。提交后需工作人员密钥才能查看。选择需要轮椅协助后，系统会安排无台阶路线。
+        仅填写演示数据。
+        {campus
+          ? "校内试用期间不提供档案查看入口。"
+          : "提交后需工作人员密钥才能查看。"}
+        选择需要轮椅协助后，系统会安排无台阶路线。
       </p>
       <div className="support-fields">
         <label>
@@ -427,10 +431,12 @@ function Profile({ passenger, setPassenger, startNew }: SessionProps) {
               <PlaneTakeoff />
               新行程
             </button>
-            <button onClick={() => review(true)}>
-              <ShieldCheck />
-              工作人员
-            </button>
+            {!campus && (
+              <button onClick={() => review(true)}>
+                <ShieldCheck />
+                工作人员
+              </button>
+            )}
             <button
               onClick={async () => {
                 try {
@@ -442,7 +448,7 @@ function Profile({ passenger, setPassenger, startNew }: SessionProps) {
               }}
             >
               <LogOut />
-              退出登录
+              {campus ? "退出校内试用" : "退出登录"}
             </button>
           </div>
         </>
@@ -477,6 +483,7 @@ export function AccountDialog(props: AccountProps) {
   const { settings, locked, apply, passenger, close } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const [account, openAccount] = useState(false);
+  const [exitError, setExitError] = useState("");
   const [patch, change] = useState<Partial<Settings>>({});
   const draft = { ...settings, ...patch };
   const mode =
@@ -606,6 +613,26 @@ export function AccountDialog(props: AccountProps) {
             <ArrowRight />
           </button>
         </form>
+      )}
+      {campus && passenger.guest && (
+        <>
+          <button
+            className="plain entry-back"
+            type="button"
+            onClick={async () => {
+              try {
+                await request("auth/logout", {});
+                props.setPassenger(null);
+              } catch (e) {
+                setExitError(errText(e));
+              }
+            }}
+          >
+            <LogOut />
+            退出校内试用
+          </button>
+          {exitError && <p role="alert">{exitError}</p>}
+        </>
       )}
     </dialog>
   );

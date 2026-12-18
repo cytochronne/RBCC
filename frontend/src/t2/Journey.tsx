@@ -144,9 +144,11 @@ export function Overview({
         <p className="t2-warn">
           {late
             ? "预计赶不上登机，请尽快联系航司确认改签。"
-            : live
-              ? "时间紧张，请优先前往登机口。"
-              : "剩余时间不足预留目标，建议提前出发。"}
+            : !live
+              ? "剩余时间不足预留目标，建议提前出发。"
+              : settings.stops?.some((stop) => stop.urgent)
+                ? "时间紧张，请联系航司说明情况。"
+                : "时间紧张，请优先前往登机口。"}
         </p>
       )}
       <div className="journey-actions">
@@ -299,16 +301,19 @@ export function liveStage(
   if (live.phase === "arrived") return "已到达登机口";
   if (live.blocked) return "请先归还行李车";
   if (!active) return "准备出发";
-  return (
-    active.floor +
-    " · " +
-    active.name +
-    (active.service_s > 0 && live.progress >= 1
-      ? active.stop_id || active.kind === "shop"
-        ? " · 停留中"
-        : " · 办理中"
-      : "")
-  );
+  // A stage includes the walk to its destination. Reaching the named
+  // counter or checkpoint is a different event from starting that walk.
+  const floor = active.floor + " · ";
+  if (live.progress < 1) {
+    const target = active.kind === "walk" ? "" : "前往 " + active.name + " · ";
+    return floor + target + (live.holding ? "途中停留" : "步行中");
+  }
+  const here = floor + active.name;
+  if (!active.service_s) return here;
+  if (active.stop_id || active.kind === "shop") return here + " · 停留中";
+  if (active.next_floor) return here + " · 换层中";
+  if (active.kind === "wait") return here + " · 等候中";
+  return here + " · 办理中";
 }
 
 const clock = new Intl.DateTimeFormat("zh-CN", {
@@ -466,7 +471,9 @@ export function LiveBar({
           {late
             ? "晚 " + mins(-margin / 1000) + " · 咨询改签"
             : tight
-              ? "时间紧张 · 优先登机"
+              ? settings.stops?.some((stop) => stop.urgent)
+                ? "时间紧张 · 联系航司"
+                : "时间紧张 · 优先登机"
               : (live.holding ? "停留中 · " : "") +
                 "余 " +
                 Math.floor(margin / 60000) +

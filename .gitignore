@@ -29,3 +29,10 @@ Desktop.ini
 # Local sessions and browser checks
 /.rbcc/
 *.sqlite.keys/
+
+# Pilot server data, TLS and signing keys
+*.sqlite
+*.key
+*.pem
+*.cer
+*.p12

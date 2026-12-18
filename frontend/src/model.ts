@@ -1,3 +1,7 @@
+export const campus =
+  typeof document !== "undefined" &&
+  document.documentElement.hasAttribute("data-campus");
+
 export async function request(path: string, body?: object) {
   const res = await fetch(
     "/api/" + path,

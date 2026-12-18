@@ -29,7 +29,14 @@ export const entrances: Record<Origin, string> = {
   "1F": "1F 巴士 · 接驳下客点",
   B2: "B2 自驾 · 停车区（示意）",
 };
-export type Stop = { kind: string; minutes: number; id?: string | null };
+export type Stop = {
+  kind: string;
+  minutes: number;
+  id?: string | null;
+  urgent?: boolean;
+  occurrence?: number;
+  after_security?: boolean;
+};
 export type Settings = {
   stops?: Stop[];
   flight_number?: string;

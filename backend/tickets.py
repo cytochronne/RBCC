@@ -4,10 +4,11 @@ from contextlib import closing
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from python_multipart.exceptions import FormParserError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from . import accounts, vision
+from . import accounts, usage, vision
 from .navigation.t2 import graph
 from .ticket_fields import ScanResult, review
 
@@ -97,7 +98,8 @@ def routes(connect):
     ):
         """Share one ticket with OpenAI for extraction, then review before planning."""
         with closing(connect()) as db:
-            if not accounts.current(db, request):
+            owner = accounts.current(db, request)
+            if not owner:
                 raise HTTPException(401, "会话已过期，请刷新后再试。")
             if consent != "true":
                 raise HTTPException(403, "请先确认同意将本张机票图片发送给 OpenAI。")
@@ -108,7 +110,16 @@ def routes(connect):
                 )
             accounts.limit(db, request, "ticket-scan")
         image = await read_image(request)
-        reading = await vision.extract(image, image_type(image), key)
+        media_type = image_type(image)
+        try:
+            await run_in_threadpool(usage.reserve, "ticket", usage.Budget(connect, owner, request))
+        except usage.Blocked as exc:
+            raise HTTPException(
+                429 if exc.retry_after else 503,
+                f"{exc}，请稍后重试或手动填写。",
+                headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None,
+            ) from None
+        reading = await vision.extract(image, media_type, key)
         result = review(reading, graph()["gate_floors"])
         if result is None:
             raise HTTPException(

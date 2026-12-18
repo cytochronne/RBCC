@@ -460,11 +460,13 @@ export function FacilityPreview({
   equipment,
   close,
   chooseIsland,
+  returnToAdvisor,
 }: {
   location: Location;
   equipment: Equipment;
   close: () => void;
   chooseIsland?: (island: string) => void;
+  returnToAdvisor?: () => void;
 }) {
   const Icon = icons[p.kind] ?? MapPin;
   const bank = isDesk(p) && p.group;
@@ -473,6 +475,7 @@ export function FacilityPreview({
     <section
       className={station ? "t2-preview-poi poi-equipment" : "t2-preview-poi"}
       aria-label="设施详情"
+      data-poi-id={p.id}
     >
       <div className="t2-row">
         <Icon />
@@ -498,6 +501,11 @@ export function FacilityPreview({
       {bank && chooseIsland && (
         <button className="apply-bank" onClick={() => chooseIsland(bank)}>
           改走 {bank} 岛，重新规划 <ChevronRight />
+        </button>
+      )}
+      {returnToAdvisor && (
+        <button className="apply-bank" onClick={returnToAdvisor}>
+          返回行程助手 <ChevronRight />
         </button>
       )}
     </section>

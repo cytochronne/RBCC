@@ -60,6 +60,8 @@
 }
 .gm-chat .chat-status small {
   width: 100%;
+  color: #435c7d;
+  font-size: 12px;
 }
 .gm-chat .t2-question {
   display: block;
@@ -295,6 +297,55 @@
   font-size: 11px;
   background: #e2edff;
   border-radius: 6px;
+}
+.gm-chat .priority-place {
+  display: grid;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #e6f6f4;
+  color: #12564f;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-turn .priority-place {
+  margin-bottom: 8px;
+}
+.priority-place > div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.priority-place b {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.gm-chat .priority-place button {
+  flex: none;
+  gap: 3px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid #b4ded9;
+  background: white;
+  border-radius: 9px;
+  color: #12625b;
+  font-size: 12px;
+}
+.priority-place button svg {
+  width: 15px;
+  height: 15px;
+}
+.priority-place strong {
+  color: #903d1b;
+}
+.gm-chat .priority-place small {
+  color: #415f63;
+  font-size: 12px;
+}
+.gm-chat .chat-proposal:has(.priority-place) {
+  gap: 7px;
+  padding: 10px;
 }
 .proposal-title {
   font-size: 14px;

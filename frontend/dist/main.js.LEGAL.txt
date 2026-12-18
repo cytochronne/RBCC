@@ -73,7 +73,9 @@ lucide-react/dist/esm/icons/concierge-bell.js:
 lucide-react/dist/esm/icons/cross.js:
 lucide-react/dist/esm/icons/crosshair.js:
 lucide-react/dist/esm/icons/door-open.js:
+lucide-react/dist/esm/icons/download.js:
 lucide-react/dist/esm/icons/droplet.js:
+lucide-react/dist/esm/icons/ellipsis-vertical.js:
 lucide-react/dist/esm/icons/external-link.js:
 lucide-react/dist/esm/icons/eye-off.js:
 lucide-react/dist/esm/icons/eye.js:
@@ -111,6 +113,7 @@ lucide-react/dist/esm/icons/search-x.js:
 lucide-react/dist/esm/icons/search.js:
 lucide-react/dist/esm/icons/send.js:
 lucide-react/dist/esm/icons/settings-2.js:
+lucide-react/dist/esm/icons/share.js:
 lucide-react/dist/esm/icons/shield-check.js:
 lucide-react/dist/esm/icons/shopping-bag.js:
 lucide-react/dist/esm/icons/shopping-cart.js:

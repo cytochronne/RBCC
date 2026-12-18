@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from . import advisor
+from . import advisor, priority
 from .agent_tools import Changes
 from .t2 import Cursor, Question, Result, Stage, Stop, Trip, gate_ref, graph, version
 
@@ -63,7 +63,13 @@ def change(trip: Trip, edit: Changes) -> Trip:
             raise HTTPException(422, "请指定要调整的停留点，例如咖啡店或洗手间。")
         before = stops.get(kind)
         minutes = item.minutes if item.minutes is not None else STOPS[kind][1]
-        stops[kind] = Stop(kind=kind, minutes=minutes, id=item.id or (before.id if before else None))
+        # Editing a duration must not move an immediate stop behind an existing meal.
+        stop = before or Stop(kind=kind, minutes=minutes)
+        stops[kind] = stop.model_copy(update={
+            "minutes": minutes, "id": item.id or stop.id,
+            "after_security": stop.after_security if item.after_security is None else item.after_security,
+            "urgent": stop.urgent and not item.after_security,
+        })
     data["stops"] = list(stops.values())
     return Trip.model_validate(data)
 
@@ -283,6 +289,8 @@ class Session:
             "delta_s": delta, "stages": stages, "needs_confirmation": True,
             "action": candidate["action"],
         }
+        if candidate.get("priority_kind"):
+            card["priority"] = priority.destination(result, start, candidate["priority_kind"])
         if len(self.choices) >= 4 and key not in self.choices:
             first = next(iter(self.choices))
             del self.choices[first], self.cards[first]
@@ -358,10 +366,13 @@ class Session:
             label = describe(saved, q)
         else:
             raise HTTPException(422, "暂不支持此操作。")
+        return self.propose(fields, label, action, **queue)
+
+    def propose(self, fields, label, action="route", **extra):
         current = max((int(k[1:]) for k in self.choices), default=0)
         new_key = "p" + str(current + 1)
         card = self._preview({"candidate_id": new_key, "fields": fields, "action": action,
-                              "summary": label, **queue})
+                              "summary": label, **extra})
         self.selected = new_key
         self.dismissed = False
         return card

@@ -47,7 +47,8 @@ _REMOVE = (
     r"\b(?:remove|skip|cancel|drop|no|don't want)\b"
 )
 _VISIT = (
-    r"我(?:想|需要|要|得)|带我|顺路|顺便|(?:^|先|再|想|要)去|安排|加(?:上|入|个|一)|增加|"
+    r"我(?:现在)?(?:想|需要|要|得)|带我|顺路|顺便|(?:^|先|再|想|要)去|安检[之以]?后\s*(?:去|上|吃|喝)|"
+    r"安排|加(?:上|入|个|一)|增加|"
     r"(?:喝|买)(?:一?杯)?咖啡|上(?:一?下|个)?(?:厕所|洗手间|卫生间)|"
     r"改(?:为|成|到)|停留|逛(?:一?下)?(?:店|街|免税)|"
     r"\b(?:add|include|insert|take me|stop (?:by|at|for)|want|need|let's|visit|go to|grab|change|update|set)\b"
@@ -94,6 +95,152 @@ def _minutes(match: re.Match) -> int:
     else:
         return -1
     return n * 60 if hours else n
+
+
+# Immediate needs use the nearest reachable facility. Keep the general stop
+# parser independent so planned visits and removals retain their usual meaning.
+URGENT_KINDS = {"wc", "pharmacy", "family", "water", "access", "charge", "info"}
+_AFTER_SECURITY = re.compile(
+    r"安检(?:完|结束)?[以之]?后|(?:过完?|过了|通过)安检\s*(?=再|才)|"
+    r"\b(?:(?:after|past) (?:going through |passing |clearing )?(?:the )?security|"
+    r"once i (?:pass|clear) security|post[ -]security|airside)\b"
+)
+_TOILET = re.compile(
+    r"内急|尿急|憋不住|上个?[大小]号|公厕|男厕|女厕|廁所|洗手間|衛生間|"
+    r"\b(?:toilets|restrooms|washrooms|bathrooms|loo|pee|poop)\b"
+)
+_MEDICAL = re.compile(
+    r"急救|急诊|医务(?:室|站|处|点)|医疗(?:室|站|处|点|中心|救助|帮助|援助)|"
+    r"救护(?:车|站)|医护人员|(?:找|需要)(?:个|位)?医生|受伤了?|我伤了|摔伤了?|扭伤了?|晕倒|呼吸困难|"
+    r"\b(?:first[ -]aid|clinic|medical (?:emergency|help|care|attention|assistance|station|center|centre)|"
+    r"ambulance|injured|(?:need|find) a doctor|(?:i'm|i am|got) hurt|can't breathe)\b"
+)
+_IMMEDIATE = re.compile(
+    r"立刻|立即|现在|马上|赶紧|紧急|急需|急着|很急|最近的?|就近|附近|"
+    r"\b(?:now|immediately|right away|urgent(?:ly)?|asap|nearest|closest|nearby|near me)\b"
+)
+_OTHER_TASK = re.compile(
+    r"别(?:去|找|带|加|上)|不打算|无需|算了|不必|没受伤|买药|购药|"
+    r"稍后|过一会儿?|待会|等会|等下|明天|以后|之后|然后|顺路|顺便|"
+    r"(?:值机|托运|登机|下机|下飞机|过关)(?:完|结束)?后|"
+    r"还剩|规定|政策|开放|几点|营业|收费|免费|多少钱|多久|几个|几间|多少个|"
+    r"如果|假如|允许|开门|吸烟|抽烟|来得及|赶得上|改签|登机口改|"
+    r"换登机口|取行李|取消停留|\b(?:change|switch) (?:my |the )?gate\b|"
+    r"\b(?:don't|do not|never|not (?:now|injured|a medical emergency)|no longer|"
+    r"later|after|once|then|tomorrow|on the way|wait time|time left|policy|rules|allowed|"
+    r"open|hours of operation|fee|free$|cost|how many|how long|if|what time|will i make)\b"
+)
+_MORE_TIME = re.compile(
+    r"不(?:太|大|怎么|一定)?够|太短|(?:拉|上|尿|做|办|用餐)不完|没(?:拉|上)完|多给(?:我)?点时间|"
+    r"\b(?:not enough|isn't enough|aren't enough|too short|more time|can't finish|"
+    r"cannot finish|isn't long enough|aren't long enough|won't be enough)\b"
+)
+
+
+def urgent(text: str, context: str | None = None) -> tuple[str, int | None] | None:
+    """Return a facility and total stay. -1 means more time, with no new total.
+
+    Only pass a topic recovered from a verified proposal as context. Never
+    infer a previous need from chat history, a profile or the person's location.
+    """
+    text = " ".join(unicodedata.normalize("NFKC", text).casefold().replace("’", "'").split())
+    text = text.strip(" 。.!~?")
+    if not text or len(text) > 600 or _AFTER_SECURITY.search(text):
+        return None
+    # “Now the bathroom, then check in” describes the next mandatory step,
+    # not a reason to delay. Likewise being in a queue is not a wait report.
+    text = re.sub(
+        r"(?:之后|然后|接着)(?:再)?(?:去|办|过)?(?:值机|安检|托运|登机)$|"
+        r"\bthen (?:i will )?(?:check in|board|go through security)$",
+        "",
+        text,
+    )
+    duration_text = _TIME.sub("#", text)
+    more = _MORE_TIME.search(text)
+    if re.search(_REMOVE, text) or _OTHER_TASK.search(text):
+        return None
+    if re.search(
+        r"(?:排队|排了|等了|等待|步行|走路|走|等)\s*(?:还要|要|了|需要)?\s*#|"
+        r"#\s*(?:后|的队|排队|queue|wait)|\b(?:wait(?:ing)?(?: for)?|queue(?: for)?) #",
+        duration_text,
+    ):
+        return None
+    if not more and re.search(r"\bin #|(?:只剩|只有|还有)\s*#", duration_text):
+        return None
+    if re.search(r"[-−负]\s*\d|\d\s*(?:[.~至到–]|to|or)\s*\d", text):
+        return None
+    # “I'm at the coffee shop, find a restroom” is a single request.
+    location = re.match(
+        r"^(?:我(?:现在)?在|i(?:'m| am) at (?:the )?)([^,;]{1,32})[,;]\s*(.+)", text
+    )
+    if location and _TARGET.fullmatch(location[1]) and not more:
+        text = location[2]
+    kinds = {m.lastgroup for m in _TARGET.finditer(text)}
+    if _TOILET.search(text):
+        kinds.add("wc")
+    if _MEDICAL.search(text):
+        # A location like “我在厕所摔伤了” is not a second request.
+        kinds = {"pharmacy"}
+    elif "pharmacy" in kinds:
+        return None  # Buying medicine is an ordinary visit.
+    if re.search(r"换尿布|喂奶|哺乳|\b(?:nursing room|baby changing room)\b", text):
+        kinds.add("family")
+    if re.search(
+        r"无障碍(?:服务|协助)|特殊协助|协助台|\b(?:special assistance|accessibility desk)\b", text
+    ):
+        kinds.add("access")
+    if re.search(r"饮用水|喝一?[口点]水|补水", text):
+        kinds.add("water")
+    if len(kinds) > 1 or not kinds.issubset(URGENT_KINDS):
+        return None
+
+    # In “5 minutes isn't enough, make it 15 minutes” only the replacement
+    # is a requested duration. Never reinterpret the rejected number as a stay.
+    tail = text[more.end() :] if more else text
+    times = list(_TIME.finditer(tail))
+    if len(times) > 1:
+        return None
+    minutes = _minutes(times[0]) if times else None
+    if minutes is not None and not 0 <= minutes <= 120:
+        return None
+    if more and (
+        not times or not re.search(r"改[到为成]|需要|我要|至少|给我|留|make|change|need|give", tail)
+    ):
+        minutes = -1
+
+    if not kinds:
+        if context not in URGENT_KINDS:
+            return None
+        if more and re.search(
+            r"钱|预算|登机|航班|安检|赶路|缓冲|\b(?:flight|board|boarding|buffer|money)\b", text
+        ):
+            return None
+        followup = re.fullmatch(
+            r"(?:我)?(?:现在|马上|立刻)(?:就)?(?:想|要|得|需要)(?:去|上|用|去上)了?|"
+            r"(?:i )?(?:need|have|want) to (?:go|use it) (?:right )?now|"
+            r"(?:请|请帮我|帮我|我想|我要|我需要|给我)?把?(?:这次|当前|本次)?"
+            r"(?:停留(?:时间|时长)?|时长)?(?:改成|改为|改到|调整为|留)?\s*#(?:吧|就好)?|"
+            r"(?:(?:please )?(?:make it|change (?:it |the stay )?to|set it to|i need|give me) )?#(?: please)?",
+            duration_text,
+        )
+        if not followup and not more:
+            return None
+        return context, minutes
+
+    kind = kinds.pop()
+    if (
+        kind == "wc"
+        and not more
+        and re.search(
+            r"(?:去|上)(?:过|完)了?|(?:我|已)在(?:厕所|卫生间|洗手间)|\balready (?:went|used)",
+            text,
+        )
+        and not re.search(r"还想|又|再|仍|现在(?:想|要|就|需要)|again|still", text)
+    ):
+        return None
+    if kind not in ("wc", "pharmacy") and not _IMMEDIATE.search(text):
+        return None
+    return kind, minutes
 
 
 def _preferences(text: str) -> dict:
@@ -155,11 +302,16 @@ def _preferences(text: str) -> dict:
 def _stops(text: str, changes: dict) -> bool:
     """Treat punctuation and sequencing words as duration/negation boundaries."""
     remove = False
+    # A single stop can also carry a trailing qualifier (“吃个饭，安检后”).
+    text = _AFTER_SECURITY.sub("安检后", text)
+    after_security = "安检后" in text and len(list(_TARGET.finditer(text))) == 1
     # A comma before "stay 10 min" belongs to the preceding visit.
     text = re.sub(r",\s*(?=先?停留|停\d|待|逗留|stay|for|\d+\s*(?:分钟|mins?))", " ", text)
     for phrase in re.split(
         r"[,、;]|然后|再(?=去|买|喝|上|到)|接着|之后|最后|\b(?:and|then|next)\b", text
     ):
+        if "安检后" in phrase:
+            after_security = True
         targets = [m.lastgroup for m in _TARGET.finditer(phrase)]
         if not targets:
             continue
@@ -182,6 +334,8 @@ def _stops(text: str, changes: dict) -> bool:
                 changes.setdefault("remove_stops", []).append(kind)
             else:
                 stop = {"kind": kind}
+                if after_security:
+                    stop["after_security"] = True
                 if minutes is not None:
                     stop["minutes"] = minutes
                 changes.setdefault("add_stops", []).append(stop)

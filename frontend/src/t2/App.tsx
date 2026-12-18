@@ -50,6 +50,7 @@ import { AccountDialog, type Passenger } from "../Passenger";
 import { Access, type AccessLeg, type Place } from "./Access";
 import { FacilitySearch, FacilityPreview } from "./Facilities";
 import { FloorMap } from "./FloorMap";
+import { InstallApp } from "./InstallApp";
 import { Ticket, Shops } from "./Ticket";
 import {
   availableIslands,
@@ -197,6 +198,7 @@ export function T2App() {
   );
   const { held } = equipment;
   const [facility, highlight] = useState<Location>();
+  const [fromAdvisor, markAdvisor] = useState(false);
   const [view, show] = useState<Floor>(),
     [focus, aim] = useState<number[]>(),
     [flat, project] = useState(false);
@@ -541,6 +543,7 @@ export function T2App() {
     track(true);
   }
   function jump(stage: Timed, atStart = false) {
+    if (replan.busy) return;
     backToRoute();
     if (live.active) {
       live.seek(
@@ -553,7 +556,7 @@ export function T2App() {
     if (motion.goTo(stages.indexOf(stage), atStart ? 0 : 1))
       aim(point(atStart ? stage.path_xz[0] : stage.path_xz.at(-1)!));
   }
-  function inspect(p: Location) {
+  function inspect(p: Location, fromAssistant = false) {
     if (city) {
       if (planned) select("in");
       else peekIndoor(true);
@@ -565,13 +568,14 @@ export function T2App() {
     explain(false);
     ask(false);
     highlight(p);
+    markAdvisor(fromAssistant);
     if (window.matchMedia("(max-width:780px)").matches) collapse(true);
     show(p.f);
     aim(point([p.x, p.z]));
   }
-  function locateStation(id: string) {
+  function locateStation(id: string, fromAssistant = false) {
     const p = model.points.find((p) => p.id === id);
-    if (p) inspect(p);
+    if (p) inspect(p, fromAssistant);
   }
   function pick(id: string) {
     if (id.startsWith("poi:")) {
@@ -690,7 +694,7 @@ export function T2App() {
       overlay={now}
       onPick={pick}
       focusPoint={focus}
-      walking={walking}
+      walking={walking && !facility}
       back={() => project(true)}
     />
   );
@@ -824,6 +828,7 @@ export function T2App() {
                 locked={false}
               />
             )}
+            <InstallApp visible={tab === "ticket"} />
             <div hidden={tab !== "out"}>
               {tab === "out" && !catalog && !error && (
                 <p role="status">正在连接行程服务…</p>
@@ -1003,7 +1008,9 @@ export function T2App() {
                       <p className="t2-warn" role="status">
                         {margin < 0
                           ? "预计晚到，请立即联系航司。"
-                          : "剩余时间不足预留目标，请优先前往登机口。"}
+                          : settings.stops?.some((stop) => stop.urgent)
+                            ? "剩余时间不足预留目标，请联系航司说明情况。"
+                            : "剩余时间不足预留目标，请优先前往登机口。"}
                       </p>
                     )}
                     {(schedule.excluded.length > 0 ||
@@ -1123,7 +1130,7 @@ export function T2App() {
                   overlay={now}
                   onPick={pick}
                   focusPoint={focus}
-                  walking={walking}
+                  walking={walking && !facility}
                 />
               ) : (
                 map3d
@@ -1160,6 +1167,7 @@ export function T2App() {
                 <FacilityPreview
                   equipment={equipment}
                   location={facility}
+                  returnToAdvisor={fromAdvisor ? toggleAdvisor : undefined}
                   close={() => {
                     highlight(undefined);
                     aim(undefined);

@@ -1,6 +1,7 @@
 """Preserve a played T2 route, then join its current position to a new PAJP itinerary."""
 
 import math
+from collections import Counter
 from datetime import UTC, timedelta, timezone
 from itertools import pairwise
 from typing import Annotated
@@ -86,6 +87,29 @@ def _history(floor, path, walk, service=0, *, drag=False):
     )
 
 
+def _pending(stops, prefix):
+    # A second explicit request can follow a completed visit. An unrelated
+    # change to the route must not send the passenger back there again.
+    counts = Counter(s.kind for s in prefix if s.stop_id)
+    return [s for s in stops if counts[s.kind] < s.occurrence]
+
+
+def _paused(prefix, stage):
+    """Time already spent at this specific unfinished desk or facility."""
+    used = 0
+    for s in reversed(prefix):
+        if (s.floor, s.name, s.path_xz[-1]) != (stage.floor, stage.name, stage.path_xz[-1]):
+            continue
+        if s.kind != "walk":
+            break
+        used += s.service_s
+    return used
+
+
+def _medical(name):
+    return "急救" in name or "AED" in name.upper()
+
+
 def _played(progress, stops, shops):
     """Return the fixed prefix and any unwalked tail of the interrupted stage."""
     prefix = []
@@ -112,8 +136,22 @@ def _played(progress, stops, shops):
             anchor = stage.path_xz[-1]
             used = seconds - stage.walk_s
             service = stage.service_s
+            urgent = next((s for s in _pending(stops.values(), prefix) if s.urgent), None)
+            at_target = (urgent and stage.stop_id and urgent.kind == stage.kind
+                         and (urgent.kind != "pharmacy" or _medical(stage.name)))
+            if (urgent and not at_target and not stage.next_floor and stage.kind != "screen"
+                    and not progress.drop and progress.queue_s is None):
+                # Only the elapsed portion is history. Retain the name and
+                # endpoint to credit it on this and subsequent replans, but
+                # never mark an interrupted check as cleared.
+                partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
+                partial.name = stage.name
+                partial.desc = "已暂停，完成紧急停留后继续。"
+                prefix.append(partial)
+                return prefix, None
             if stage.stop_id:
-                service = max(used, stops[stage.kind].minutes * 60) if stage.kind in stops else used
+                requested = 60 * stops[stage.kind].minutes if stage.kind in stops else 0
+                service = max(used, requested - _paused(prefix, stage))
             elif stage.kind == "shop" and stage.name not in shops:
                 service = used
             if progress.queue_s is not None:
@@ -293,6 +331,131 @@ def _turns(path, via):
             yield cut, [a[0] + dx * dot / length2, a[1] + dz * dot / length2]
 
 
+def nearest(floor: str, start: list, stop: t2.Stop, *, region=None) -> tuple[dict, list] | None:
+    """Closest reachable entrance now. Straight lines are only lower bounds."""
+    if not region and any(p["floor"] == floor and p["kind"] == "screen"
+                          and [p["x"], p["z"]] == start for p in t2.graph()["walk_points"]):
+        # Without a signed route we cannot infer completion at an entrance.
+        return None
+    region = region or paths.zone(floor, *start)
+    candidates = []
+    for p in t2.graph()["amenities"]:
+        if p["floor"] != floor or p["kind"] != stop.kind:
+            continue
+        if stop.urgent and stop.kind == "pharmacy" and not _medical(p["name"]):
+            continue
+        if not stop.urgent and stop.id and stop.id != p["id"]:
+            continue
+        via = [p["x"], p["z"]]
+        if paths.zone(floor, *via) == region:
+            candidates.append((math.dist(start, via), p["id"], via, p))
+    best = None
+    for bound, code, via, point in sorted(candidates):
+        if best and bound > best[0]:
+            break
+        try:
+            route = paths.walk(floor, start, via)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            continue
+        key = (_length(route) * t2.SCALE, code)
+        if not best or key < best[:2]:
+            best = (*key, point, route)
+    return best[2:] if best else None
+
+
+def _visit(point, stop, path, speed):
+    visit = t2.Stage(
+        stop_id=point["id"], kind=point["kind"], name=point["name"], floor=point["floor"],
+        desc=f"在此停留 {stop.minutes} 分钟。", path_xz=path, walk_s=0,
+        service_s=stop.minutes * 60, distance_m=0,
+    )
+    return _leg(visit, path, speed)
+
+
+def _other_floor(q, floor, start, stop, speed, region, lifts_only):
+    """An airside pier may have no aid station. Use only its own bank of shafts."""
+    targets = {
+        p["floor"] for p in t2.graph()["amenities"] if p["kind"] == stop.kind
+        and p["floor"] != floor and paths.zone(p["floor"], p["x"], p["z"]) == region
+    }
+    best = None
+    for target in sorted(targets):
+        direct = _transfer(q, floor, target, start, lifts_only)
+        if direct:
+            outbound = [direct]
+        elif "3F" not in (floor, target):
+            to_hub = _transfer(q, floor, "3F", start, lifts_only)
+            onward = to_hub and _transfer(q, "3F", target, to_hub.path_xz[-1], lifts_only)
+            if not onward:
+                continue
+            outbound = [to_hub, onward]
+        else:
+            continue
+        found = nearest(target, outbound[-1].path_xz[-1], stop, region=region)
+        if not found:
+            continue
+        point, route = found
+        visit = _visit(point, stop, route, speed)
+        eta = sum(s.walk_s + s.service_s for s in outbound) + visit.walk_s
+        if best and eta >= best[0]:
+            continue
+        back = []
+        current = visit.path_xz[-1]
+        for leg in reversed(outbound):
+            step = _transfer(q, leg.next_floor, leg.floor, current, lifts_only)
+            if not step:
+                break
+            back.append(step)
+            current = step.path_xz[-1]
+        else:
+            best = eta, [*outbound, visit, *back], len(outbound) + 1
+    return best[1:] if best else None
+
+
+def _urgent(q, stages, stop, speed, index, prefix, lifts_only):
+    """Divert from the live cursor, never a future point after a queue."""
+    done = {s.kind for s in prefix if not s.stop_id}
+    region = "public"
+    if "security" in done:
+        region = "international" if q.gate.startswith("A") else "domestic"
+    elif "customs" in done:
+        raise HTTPException(422, "正在查验通道内，不能越过检查点。请立即向现场工作人员求助。")
+    while index < len(stages):
+        stage = stages[index]
+        floor, start = stage.floor, stage.path_xz[0]
+        if stage.kind == "screen" and start == stage.path_xz[-1]:
+            # A subsecond marker can reach the scanner before the rounded
+            # clock. Its endpoint admits both sides, but service is pending.
+            index += 1
+            continue
+        found = nearest(floor, start, stop, region=region)
+        if found:
+            point, route = found
+            detour, advance = [_visit(point, stop, route, speed)], 1
+        elif region == "public" and (stage.kind in {"door", "screen"} or stage.next_floor):
+            # Never clear a desk or security to reach a facility.
+            index += 1
+            continue
+        elif region != "public":
+            if stage.next_floor and nearest(stage.next_floor, stage.path_xz[-1], stop, region=region):
+                index += 1
+                continue
+            other = _other_floor(q, floor, start, stop, speed, region, lifts_only)
+            if not other:
+                break
+            detour, advance = other
+        else:
+            break
+        # Rejoin the unfinished task directly, not via the old cursor.
+        resume = paths.walk(floor, detour[-1].path_xz[-1], stage.path_xz[-1])
+        stages[index:index + 1] = [*detour, _leg(stage, resume, speed)]
+        return index + advance
+    label = {"wc": "卫生间", "pharmacy": "急救点或 AED"}.get(stop.kind, "该类设施")
+    raise HTTPException(422, f"当前区域没有可达的{label}，不能绕过查验。请立即向现场工作人员求助。")
+
+
 def _insert(stages, stop, speed, earliest, start_index):
     """Branch off a reachable aisle and return to it, preserving the original pier."""
     points = [
@@ -310,6 +473,8 @@ def _insert(stages, stop, speed, earliest, start_index):
         if stage.kind == "security" and stage.path_xz[-1][0] > 0:
             continue  # International: the public side ends at customs, not security.
         region = paths.zone(stage.floor, *stage.path_xz[-1])
+        if stop.after_security and region == "public":
+            continue
         # Public requests can be fulfilled before joining a queue. Once
         # airside, compare the entire onward trip. Selecting the first 3F
         # cafe could take a west-pier passenger to the opposite concourse.
@@ -344,12 +509,7 @@ def _insert(stages, stop, speed, earliest, start_index):
     left, right = path[:cut], path[cut:]
     before = [*left, *(detour[1:] if left and left[-1] == detour[0] else detour)]
     after = [*reversed(detour), *(right[1:] if right and right[0] == detour[0] else right)]
-    visit = t2.Stage(
-        stop_id=code, kind=point["kind"], name=point["name"], floor=point["floor"],
-        desc=f"在此停留 {stop.minutes} 分钟。", path_xz=before, walk_s=0,
-        service_s=stop.minutes * 60, distance_m=0,
-    )
-    stages[index:index + 1] = [_leg(visit, before, speed), _leg(stages[index], after, speed)]
+    stages[index:index + 1] = [_visit(point, stop, before, speed), _leg(stages[index], after, speed)]
     return index + 1
 
 
@@ -384,7 +544,7 @@ def _retime_shops(q, prefix, stages, delay):
         elapsed += stage.walk_s
         if stage.kind == "shop" and not stage.stop_id:
             shop = SHOPS[stage.name]
-            duration = selections[shop.id]
+            duration = max(0, selections[shop.id] - _paused(prefix, stage))
             wait = _opening_wait(shop, q.start_at.astimezone(UTC) + timedelta(seconds=elapsed), duration)
             projected = gate_eta + wait + duration
             if projected > deadline - q.buffer_min * 60:
@@ -463,16 +623,29 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None) -> 
             prefix = [_history(s.floor, s.path_xz, s.walk_s, s.service_s)
                       if s.kind in ("wait", "gate") else s for s in prefix]
     speed = 48 if q.step_free else 68
-    done = {s.kind for s in prefix if s.stop_id}
+    pending = _pending(q.stops, prefix)
 
     def onward(plan):
         stages = _remaining(q, plan, prefix, lifts_only, previous)
         if prefix:
             _join(stages, prefix[-1].path_xz[-1], speed, tail)
         index = 0
-        for stop in q.stops:
-            if stop.kind not in done:
-                index = _insert(stages, stop, speed, bool(progress) or len(q.stops) > 1, index)
+        for stop in sorted(pending, key=lambda s: not s.urgent):
+            if stop.urgent:
+                index = _urgent(q, stages, stop, speed, index, prefix, lifts_only)
+                continue
+            # Resume an interrupted stay at the same entrance.
+            prior = next((s for s in previous if s.stop_id and s.kind == stop.kind
+                          and _paused(prefix, s)), None)
+            if prior and not stop.id:
+                stop = stop.model_copy(update={"id": prior.stop_id})
+            index = _insert(stages, stop, speed, bool(progress) or len(q.stops) > 1, index)
+        for i, stage in enumerate(stages):
+            if (stage.stop_id or stage.kind in CONTROLS) and (used := _paused(prefix, stage)):
+                remaining = max(0, stage.service_s - used)
+                stages[i] = stage.model_copy(update={
+                    "service_s": remaining, "desc": f"继续办理或停留，剩余 {remaining} 秒。",
+                })
         return stages
 
     stages = onward(base)
