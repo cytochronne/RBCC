@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-WEB_VERSION = "2.4.0"
+WEB_VERSION = "2.5.0"
 
 
 def load_local_settings(path: Path):

@@ -65,7 +65,7 @@ def arrival(query: "Question", result: "Result") -> datetime:
 
 def is_current(live: Live, stage: "Stage") -> bool:
     # Journey.tsx includes a floor and, during service, a progress suffix.
-    return live.stage.removesuffix(" · 办理中") in {stage.name, f"{stage.floor} · {stage.name}"}
+    return live.stage.removesuffix(" · 办理中").removesuffix(" · 停留中") in {stage.name, f"{stage.floor} · {stage.name}"}
 
 
 def summary(query: "Question", result: "Result | None") -> dict:

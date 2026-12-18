@@ -635,3 +635,56 @@
     height: 100%;
   }
 }
+
+.live-message {
+  position: absolute;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  background: #142d52;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 14px;
+  box-shadow: 0 5px 24px #092c6124;
+  font-size: 13px;
+  z-index: 4;
+  pointer-events: none;
+}
+.live-break {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fff4df;
+  color: #844910;
+  padding: 5px 10px;
+  font-size: 13px;
+  border-radius: 12px;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.live-break b {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.live-break span {
+  white-space: nowrap;
+}
+.live-break button {
+  margin-left: auto;
+  background: white;
+  color: #783608;
+  border: 1px solid #ffdaab;
+}
+@media (max-width: 460px) {
+  .live-break {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .live-break button {
+    font-size: 12px;
+    padding: 5px;
+  }
+}

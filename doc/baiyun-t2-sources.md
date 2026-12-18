@@ -32,6 +32,8 @@ Web 版目前按 A 区 4F、B 区 2F 选择候机层。3F 包含值机与安检�
 
 修正时应按登机口核实指廊、楼层和可通行的安检出口，再分别连接同层通道、直梯和扶梯。当前 OSM 快照没有 `level:ref`，单凭 `level` 数字不能确定机场楼层标识。切换楼层还会影响设备推荐的通行分区、到达时间和归还点，需要一起复核。
 
+[T2 Walk 登机口索引](../backend/navigation/t2-reference-gates.json)仅提取项目提供的 `assets/reference.json` 中的编号和楼层。[Web 路网](../backend/navigation/t2-graph.json)仍作为路线计算依据。Web 的 2F 和 4F 在 [terminal.ts](../frontend/src/indoor/terminal.ts) 中共用指廊外轮廓，不能由此推断真实航站楼两层完全相同。[本地知识库](../backend/navigation/t2-guide.json)将这些差异作为查询依据保留。更新参考文件后运行 `python -m unittest tests.test_knowledge` 核对。
+
 ## 需要现场确认的设计
 
 - **交通中心与停车**。项目原有流程在 B1 接入机场北站和综合交通中心（GTC）。地下站台层、停车分区、步行连廊和接驳点之间的相对位置、停车楼编号及开放状态均按示意处理。停车后步行、出租车落客、地铁出站各自有独立的进入过程。

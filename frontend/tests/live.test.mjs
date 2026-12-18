@@ -178,6 +178,40 @@ for (const control of ["customs", "security"]) {
     false,
   );
 }
+// A draft made 15 seconds ago must not rewind the traveler. While accepting
+// a different gate the dot stays fixed, a running clock is never reset.
+{
+  const act = run(liveRoute(null, epoch, standard, false));
+  act("begin", 0);
+  act("tick", 25);
+  act("holding", 25, { hold: true });
+  const changed = liveRoute(
+    null,
+    epoch,
+    stages(
+      ["screen", 10, 5],
+      ["walk", 10, 0],
+      ["cafe", 30, 600],
+      ["security", 10, 40],
+      ["gate", 60, 0, "3F", null, "B253"],
+    ),
+    false,
+  );
+  const applied = act("anchor", 27, { route: changed, spent: 25, hold: false });
+  assert.equal(applied.clock, epoch + 27000);
+  assert.equal(applied.spent, 25);
+  assert.equal(applied.stageIndex, 2);
+  assert.equal(applied.active, true);
+  assert.equal(act("tick", 28).spent, 26);
+  act("pause", 29);
+  const dropped = act("anchor", 30, { route: changed, spent: 27, hold: true });
+  assert.equal(dropped.running, false);
+  assert.equal(dropped.holding, true);
+  act("pause", 31);
+  assert.equal(act("tick", 40).spent, 27);
+  act("hold", 40);
+  assert.equal(act("tick", 41).spent, 28);
+}
 console.log(
   "Live trip clock, handoffs, controls and equipment replanning passed.",
 );

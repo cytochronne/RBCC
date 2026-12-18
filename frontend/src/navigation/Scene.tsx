@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import type { layout } from "../indoor/plan";
 import { MapSymbols } from "./MapSymbols";
+import { Traveler } from "./Traveler";
+import type { P } from "../indoor/terminal";
 import "./camera.css";
 
 export type Pin = {
@@ -24,6 +26,9 @@ export type Overlay = {
   highlighted: number[][];
   pins: Pin[];
   traveler?: number[];
+  onDragStart?: () => void;
+  onDrop?: (x: number, z: number) => void;
+  onDragCancel?: () => void;
   equipment?: {
     counts: Record<string, number>;
     carrying?: "wheelchair" | "trolley";
@@ -43,6 +48,7 @@ export type Engine = {
   top: (enabled: boolean) => void;
   mode: (value: Mode) => void;
   focus: (point: number[]) => void;
+  ground: (x: number, y: number) => P | undefined;
 };
 
 export function Scene({
@@ -61,6 +67,7 @@ export function Scene({
   walking?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const dot = useRef<HTMLSpanElement>(null);
   const engine = useRef<Engine>();
   const opening = "正在打开白云 T2 楼层…";
   const [status, setStatus] = useState(opening);
@@ -90,6 +97,7 @@ export function Scene({
       if (abort.signal.aborted) return;
       const instance = await mount(
         host.current!,
+        dot.current!,
         { floor, t2, gate },
         abort.signal,
         (id) => latest.current.onPick?.(id),
@@ -144,7 +152,20 @@ export function Scene({
   return (
     <>
       <MapSymbols />
-      <div ref={host} className="scene-host" aria-label="3D terminal model" />
+      <div
+        ref={host}
+        className="scene-host"
+        aria-label="3D terminal model"
+        style={error || status ? { visibility: "hidden" } : undefined}
+      >
+        <Traveler
+          marker={dot}
+          overlay={overlay}
+          floor={floor}
+          takeOver={() => changeMode("free")}
+          ground={(x, y) => engine.current?.ground(x, y)}
+        />
+      </div>
       {error || status ? (
         <div className="scene-status" role="status">
           {!error && (

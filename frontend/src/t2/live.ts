@@ -78,6 +78,8 @@ export function initialLive(route: Route, speed = 1) {
 type State = ReturnType<typeof initialLive>;
 type Action = (
   | { type: "route"; route: Route }
+  | { type: "anchor"; route: Route; spent: number; hold: boolean }
+  | { type: "holding"; hold: boolean }
   | { type: "seek"; seconds: number }
   | { type: "speed"; speed: number }
   | { type: "begin" | "pause" | "hold" | "tick" | "end" }
@@ -119,6 +121,7 @@ export function liveView(state: State) {
     holding,
     blocked,
     spent,
+    indoor,
     duration,
     speed,
     stageIndex,
@@ -191,6 +194,22 @@ function advance(state: State, at: number) {
 
 export function liveReducer(prev: State, action: Action): State {
   const { at } = action;
+  if (action.type === "holding") {
+    // Lock the dot at the visible frame during a drag or confirmation.
+    if (!prev.active || prev.spent >= prev.route.duration) return prev;
+    return { ...prev, holding: action.hold, at };
+  }
+  if (action.type === "anchor") {
+    // The server has kept the walked prefix. Never rematch by a station
+    // name or restart at the entrance on a confirmed change of gate.
+    const { route, spent, hold } = action;
+    const state = advance(prev, at);
+    return locate(
+      { ...state, route, holding: hold, at },
+      Math.min(spent, route.duration, route.barrier),
+      state.elapsed,
+    );
+  }
   if (
     action.type === "route" &&
     prev.route.trip === action.route.trip &&
@@ -264,12 +283,22 @@ export function useLive(
       end: () => dispatch({ type: "end", at: performance.now() }),
       togglePause: () => dispatch({ type: "pause", at: performance.now() }),
       toggleHold: () => dispatch({ type: "hold", at: performance.now() }),
+      setHolding: (hold: boolean) =>
+        dispatch({ type: "holding", hold, at: performance.now() }),
+      anchor: (stages: Timed[], spent: number, hold: boolean) =>
+        dispatch({
+          type: "anchor",
+          route: liveRoute(leg, start, stages, trolley),
+          spent,
+          hold,
+          at: performance.now(),
+        }),
       seek: (seconds: number) =>
         dispatch({ type: "seek", seconds, at: performance.now() }),
       setSpeed: (speed: number) =>
         dispatch({ type: "speed", speed, at: performance.now() }),
     }),
-    [],
+    [leg, start, trolley],
   );
   // Keep the index valid during the render which replaces the stage list,
   // even before the layout effect settles the old monotonic clock.

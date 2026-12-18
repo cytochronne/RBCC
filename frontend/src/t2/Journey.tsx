@@ -297,7 +297,11 @@ export function liveStage(
     active.floor +
     " · " +
     active.name +
-    (active.service_s > 0 && live.progress >= 1 ? " · 办理中" : "")
+    (active.service_s > 0 && live.progress >= 1
+      ? active.stop_id || active.kind === "shop"
+        ? " · 停留中"
+        : " · 办理中"
+      : "")
   );
 }
 
@@ -310,6 +314,8 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
 });
 
 export function LiveBar({
+  finish,
+  busy,
   live,
   leg,
   start,
@@ -319,6 +325,8 @@ export function LiveBar({
   close,
   ask,
 }: {
+  finish: () => void;
+  busy: boolean;
   live: Live;
   leg: AccessLeg | null;
   start: number;
@@ -334,13 +342,35 @@ export function LiveBar({
   const late = margin < 0,
     tight = margin < settings.buffer_min * 60000;
   const label = liveStage(live, leg, current);
+  const atStop =
+    live.phase === "indoor" &&
+    live.progress >= 1 &&
+    current?.service_s > 0 &&
+    (!!current.stop_id || current.kind === "shop");
+  const remaining = atStop
+    ? Math.ceil(current.end - (live.spent - live.indoor))
+    : 0;
   const depart = leg ? Date.parse(leg.departure_at) : start;
   function seek(value: number) {
+    if (busy) return;
     live.seek(value);
     follow();
   }
   return (
-    <footer className="journey-live" aria-label="Live 行程">
+    <footer className="journey-live" aria-label="Live 行程" aria-busy={busy}>
+      {atStop && (
+        <div className="live-break">
+          <b>{current.name}</b>
+          <span>
+            {live.holding ? "停留计时已暂停" : "剩余"}{" "}
+            {Math.floor(remaining / 60)}:
+            {String(remaining % 60).padStart(2, "0")}
+          </span>
+          <button disabled={busy} onClick={finish}>
+            结束停留
+          </button>
+        </div>
+      )}
       <div className="live-readout">
         <span className="live-label">
           <Radio />
@@ -361,6 +391,7 @@ export function LiveBar({
       <div className="live-lower">
         <div className="live-controls">
           <button
+            disabled={busy}
             className="run"
             onClick={
               done
@@ -375,7 +406,7 @@ export function LiveBar({
             {done ? "重播" : live.running ? "暂停时间" : "继续时间"}
           </button>
           <button
-            disabled={done || live.blocked}
+            disabled={busy || done || live.blocked}
             onClick={live.toggleHold}
             aria-pressed={live.holding}
             title="时间继续流动"
@@ -397,6 +428,7 @@ export function LiveBar({
         </div>
         <div className="live-seek">
           <input
+            disabled={busy}
             type="range"
             aria-label="全程进度"
             min="0"

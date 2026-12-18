@@ -29,7 +29,9 @@ export const entrances: Record<Origin, string> = {
   "1F": "1F 巴士 · 接驳下客点",
   B2: "B2 自驾 · 停车区（示意）",
 };
+export type Stop = { kind: string; minutes: number; id?: string | null };
 export type Settings = {
+  stops?: Stop[];
   flight_number?: string;
   island?: string;
   stairs?: boolean;
@@ -54,6 +56,7 @@ export function assignedIsland(s: Settings) {
   return s.island && banks.includes(s.island) ? s.island : gateIslands[s.gate];
 }
 export type Stage = {
+  stop_id?: string | null;
   kind: string;
   name: string;
   desc: string;
@@ -66,6 +69,7 @@ export type Stage = {
 };
 export type Timed = Stage & { start: number; end: number };
 export type Result = {
+  route_sig: string;
   map_version: string;
   step_free: boolean;
   distance_m: number;
@@ -144,6 +148,7 @@ export function tripInput(
     cutoff_at: cutoff_at + "+08:00",
     start_at: new Date(start).toISOString(),
     buffer_min,
+    ...(settings.stops?.length && { stops: settings.stops }),
     shops,
   };
 }

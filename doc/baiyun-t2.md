@@ -11,6 +11,16 @@
 5. Live 通过模拟时钟串联在途、换乘和每个室内步骤的步行及服务时长。旅客停留会延后 ETA，暂停时间则冻结演示。拖动进度条跳转模拟位置，仍受行李车归还规则限制。尚未接入实际定位、真实队列或航班动态。
 6. 国际出发最多可选 5 项免税区停留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，确认后才会应用。打开助手或查询设施不会暂停 Live。
 
+## 行程助手与 Live 改道
+
+在「试跑全程」启动 Live，快进到 T2，拖动地图上的红点模拟临时偏离。松手后旅客停下，时钟继续。落点须在同一楼层的可通行区域，不能穿墙、绕过检查点或在办理必经手续时换位置。点「继续赶路」沿新路线走。也可以打开助手说「加一站咖啡，停留 10 分钟」，接着说「改成五分钟」或「比较方案」。方案卡展示预计抵达、耗时变化、剩余时间和途经点。
+
+- 助手沿用 main 的原生工具调用流程，查询旅客提供的机票、设施、行程与资料，在白云路网上试算、比较和选择方案。调整偏好只影响本次行程。查询航班仅返回旅客输入的航段，无法查询真实班次或办理改签。
+- 即使在聊天中说「确认」，也须点击方案卡的「确认更新」。确认时以当下进度为准，保留已走路段、办完的手续和已过时间，重算剩余路径。不可再执行的操作会被拒绝。选择「保持原路线」会放弃候选。
+- 可在同一出发分区改口，增加咖啡、洗手间、用餐、饮水等最多 6 类可选停留，每类保留一处。优先选剩余路程上可达的位置。到店后显示倒计时，点「结束停留」可提前出发。排队时可以说「安检还要排队 8 分钟」，只调整正在进行的步骤。
+- 本地问答按关键词识别常见改道要求。允许使用云端模型后，可由模型调用工具。失败时退回本地规则。设备库存由本地库单独查询。
+- [白云 T2 知识库](../backend/navigation/t2-guide.json)用中英文别名、相邻字词和出发区筛选资料，最多展示三条依据。查询具体登机口楼层时另行核对[两份模型](baiyun-t2-sources.md#登机口楼层核对)。知识库不收录旅客资料，不提供未经核实的航司限额或实时状态。
+
 ## 机票识别
 
 在服务端的 `.env` 设置 `OPENAI_API_KEY`，关闭离线模式并重启服务。默认使用 `gpt-4.1-mini`，可通过 `OPENAI_VISION_MODEL` 指定兼容 OpenAI Responses API 图片输入和严格 JSON Schema 的模型。行程助手可共用 OpenAI 密钥，模型由 `OPENAI_CHAT_MODEL` 单独控制。
@@ -38,7 +48,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 - 接口只接收单张 JPG、PNG 或 WebP，最大 10 MB。浏览器原生支持 HEIC / HEIF 时，网页可先转为 JPEG。否则请用 Mac 的「预览」导出 JPG 或改用截图。
 - 未建立会话返回 401，未确认发送图片返回 403，图片过大返回 413，格式不支持返回 415，无法获取有效字段返回 422。每个 IP 每分钟最多 10 次请求。限流或上游额度不足返回 429，未启用识别返回 503，服务调用失败和超时分别返回 502、504。可随时改为手动填写。
 - GateMate 仅在内存中处理上传文件。确认后，图片内容会发送到 OpenAI，包括图片上可见的个人信息。请先遮挡姓名、证件、票号和条码。后端请求指定 `store: false`，不附加账号、档案、文件名或室外路线。服务商的数据处理以其[数据政策](https://platform.openai.com/docs/guides/your-data)为准。取消操作可停止回填，已经发出的请求无法撤回。
-- 服务端只接收限定的行程字段，校验日期、时间和登机口映射后返回。机票图片和原始模型响应均不写入应用数据库。航班号仅用于页面显示，行程计算使用核对后的登机口和时间。
+- 服务端只接收限定的行程字段，校验日期、时间和登机口映射后返回。机票图片和原始模型响应均不写入应用数据库。行程计算使用核对后的登机口和时间。旅客启用云端问答时，查票工具可能向模型发送航班号。
 
 ## 地图和动线
 
@@ -92,7 +102,8 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | POST /api/v2/t2/equipment/move | 提交 `loan_id`、`floor`、`x`、`z` 更新 T2 模型内的位置。 |
 | POST /api/v2/t2/equipment/return | 提交 `loan_id` 和同类取还点的 `station_id`，返回库存快照。 |
 | POST /api/v2/t2/equipment/nearest | 提交 `position`（含 `floor`、`x`、`z`）及 `kind`（`trolley` 或 `wheelchair`）。按借用状态推荐领取或归还点。 |
-| POST /api/v2/t2/ask | 必填 `question`，可带 `trip`（同 plan）、`position`、`road`（方式和时长）、`live`（模拟时钟与预计到达的毫秒时间戳、当前阶段）和最多四轮 `history`。设备查询在本地处理。仅当 `share_with_model: true` 且模型可用时可向模型发送问题、对话上下文及行程摘要。 |
+| POST /api/v2/t2/ask | 必填 `question`，可带 `trip`（同 plan）、`position`、`road`（方式和时长）、`live`（模拟时钟与预计到达的毫秒时间戳、当前阶段）和最多四轮 `history`。设备查询在本地处理。仅当 `share_with_model: true` 且模型可用时可向模型发送问题、对话上下文、行程摘要及工具结果。可带 `flight_number`、`progress`、`candidates` 和 `selected`，返回 `answer` 及可选的 `sources`、`proposals` 等。 |
+| POST /api/v2/t2/recalculate | 传入 `trip` 与当前 `progress`，用 `drop` 模拟移动、`finish_stop` 提前结束停留或 `proposal` 确认路线方案。规划阶段确认时无需 `progress`。返回新 `trip` 和 `result`。 |
 | GET /api/v2/t2/graph | 下载版本化的 T2 派生路网。 |
 
 ```json
@@ -113,6 +124,8 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 `origin` 接受 B2、B1、1F、3F。`island` 省略时，按图中的 `gate_islands` 自动选岛。A 区（国际）按登机口编号顺序分配到 K、L、M、N、P、Q，B 区（国内）分配到 C、D、E、F、G、H、J。各区按登机点数量均分，共用位置的登机口使用同一值机岛。例如 B268 默认分到 G 岛。分配仅供演示，实际以航司安排为准。国内线上值机且无托运时不传岛号。`stairs: true` 优先楼梯，无台阶偏好或账号限制始终改走直梯。入口检查 `screen` 和出发安检 `security` 分别计时。
 
+室内 Live 的 `progress` 包含服务端发出的 `stages`、`route_sig`、已播放秒数 `spent_s`、额外停留秒数 `delay_s` 与场景坐标 `position`。路线签名绑定会话和行程条件。候选只保留改动参数，同时绑定设备及通行条件，最多四个，有效期 30 分钟。演示服务使用单进程内存签名密钥，重启后须刷新并重新生成行程。
+
 调用方用高德到达时间加换乘预留得到 `start_at`。室内接口只接收入口、时间及选项，拒绝任意路网或店面坐标。时间须带时区，起点与登机截止相差不超过 24 小时。室外查询不保存到行程库，限流按 IP 和接口各 10 次/分钟。401 表示会话失效，422 表示输入或路线不可用，429 表示请求过快或配额受限，502/503/504 分别提示上游响应、配置或超时问题。
 
 `frontend/tools/export-t2.mjs` 从 `plan.ts` 导出 736 组公共区流程（含行李车直梯路线）、设备站点与楼层边界、272 条从换层点到机位的路径。每米为 0.4 场景单位。`backend/navigation/t2.py` 组合定向走廊、必经检查点和可选免税区路径。`backend/navigation/itinerary.py` 调用原 `algorithms.handoff.solve` 做 PAJP 时间窗与停留决策，保留每条边的路径与耗时。客户端将该结果用于时间线与地图高亮。室内图标记为 training，非实测数据。
@@ -131,4 +144,4 @@ pnpm build
 cd ..
 ```
 
-修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应。用 `python tests/browser_journey.py` 检查本地演示全程、Live 和移动端交互。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标比较各交通方式，再核对真实下客点与现场接驳。
+修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_replan.py` 检查桌面和触屏拖动、咖啡改道、提前离开与最终到达。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应。用 `python tests/browser_journey.py` 检查本地演示全程、Live 和移动端交互。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标比较各交通方式，再核对真实下客点与现场接驳。

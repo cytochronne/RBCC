@@ -1,0 +1,75 @@
+.t2-floor-map .fm-traveler.traveler-drag-handle,
+.scene-host .scene-traveler.traveler-drag-handle {
+  touch-action: none;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  -webkit-touch-callout: none;
+  z-index: 1;
+}
+.traveler-drag-handle::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+@media (pointer: coarse) {
+  .traveler-drag-handle::after {
+    inset: -15px;
+  }
+}
+.traveler-drag-handle:focus-visible,
+.traveler-drag-handle:hover {
+  outline: 2px solid #b9451d;
+  outline-offset: 3px;
+}
+.traveler-drag-handle[aria-pressed="true"] {
+  cursor: grabbing;
+  opacity: 0.63;
+}
+.traveler-drag-layer {
+  --mark: #e34e22;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  cursor: grabbing;
+  touch-action: none;
+  user-select: none;
+}
+.traveler-drag-layer[data-valid="false"] {
+  --mark: #61708a;
+  cursor: not-allowed;
+}
+.traveler-drag-link {
+  position: absolute;
+  height: 0;
+  border-top: 2px dashed var(--mark);
+  filter: drop-shadow(0 1px 1px white);
+  transform-origin: left center;
+}
+.traveler-drag-ghost {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 21px;
+  height: 21px;
+  background: var(--mark);
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px var(--mark),
+    0 2px 12px #1738584a;
+}
+.traveler-drag-hint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: white;
+  background: #1b3655;
+  white-space: nowrap;
+  box-shadow: 0 2px 12px #17375830;
+}

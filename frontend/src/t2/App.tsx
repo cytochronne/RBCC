@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Coffee,
+  Utensils,
+  Bath,
   Sparkles,
   Radio,
   Map,
@@ -73,6 +76,7 @@ import { CityMap } from "./CityMap";
 import { demoRoutes, landmarks } from "./accessDemo";
 import { LiveBar, Overview, liveStage } from "./Journey";
 import { useLive } from "./live";
+import { useRecalculate } from "./recalculate";
 import "./t2.css";
 import "./equipment.css";
 import "./journey.css";
@@ -86,6 +90,9 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number][0];
 const icons: Record<string, typeof Navigation> = {
+  cafe: Coffee,
+  wc: Bath,
+  food: Utensils,
   screen: ScanLine,
   stairs: Footprints,
   door: MapPinned,
@@ -115,7 +122,7 @@ function stagesOnFloor(
   const pins: Pin[] = [],
     lines: number[][][] = [];
   stages.forEach((s, i) => {
-    if (s.floor !== floor) return;
+    if (s.floor !== floor || s.kind === "relocate") return;
     if (s.path_xz.length > 1) lines.push(s.path_xz.map(point));
     if (i === 0 || stages[i - 1].floor !== floor)
       pins.push({
@@ -124,7 +131,11 @@ function stagesOnFloor(
         priority: 1,
         id: "start-" + i,
       });
-    if (s.kind !== "shop" && s.kind !== "duty")
+    if (
+      (s.kind !== "shop" || s.stop_id) &&
+      s.kind !== "duty" &&
+      s.kind !== "walk"
+    )
       pins.push({
         name: s.name,
         id: String(i),
@@ -284,8 +295,38 @@ export function T2App() {
   const position = where
     ? { floor: where.floor, x: where.x, z: where.z }
     : { floor, x: reference.x, z: reference.z };
+  // A confirmed result is already anchored to the current Live frame.
+  // Adopt it once without issuing a second entrance-based /plan request.
+  const adopted = useRef<Settings>();
+  const changedInLive = useRef(false);
+  const replan = useRecalculate(
+    settings,
+    start,
+    shops,
+    result,
+    live,
+    traveler,
+    held?.kind,
+    (next, visits, route) => {
+      adopted.current = next;
+      previousTrip.current = { settings: next, shops: visits, start };
+      set(next);
+      choose(visits);
+      receive(route);
+      ask(false);
+      warn("");
+      if (live.active) {
+        changedInLive.current = true;
+        followLive();
+      } else {
+        motion.goTo(0, 0, route.stages);
+        pickTab("in");
+      }
+    },
+  );
   const now: Overlay = {
     ...overlay,
+    ...(where?.floor === floor && !city ? replan.drag : {}),
     traveler: where?.floor === floor ? point([where.x, where.z]) : undefined,
     equipment: {
       counts: equipment.counts,
@@ -325,6 +366,10 @@ export function T2App() {
   }>();
   useEffect(() => {
     if (!catalog || !planned || !gate) return;
+    if (adopted.current === settings) {
+      adopted.current = undefined;
+      return;
+    }
     const controller = new AbortController();
     const prev = previousTrip.current;
     const replan =
@@ -620,6 +665,7 @@ export function T2App() {
   }
   function beginLive() {
     if (!result) return;
+    changedInLive.current = false;
     motion.pause();
     closeGear();
     ask(false);
@@ -630,6 +676,9 @@ export function T2App() {
   }
   function endLive() {
     live.end();
+    // Preserve confirmed preferences for a new trip, not the previous
+    // passenger trace, queue progress or time already spent in a cafe.
+    if (changedInLive.current) set({ ...settings });
     pickTab(leg ? "overview" : "in");
     motion.goTo(0, 0);
     track(true);
@@ -1003,6 +1052,8 @@ export function T2App() {
                         </button>
                       </li>
                       {stages.map((s, i) => {
+                        if (s.kind === "walk" || s.kind === "relocate")
+                          return null;
                         const Icon = icons[s.kind] || Footprints;
                         return (
                           <li key={i}>
@@ -1024,14 +1075,16 @@ export function T2App() {
                                     : ""}
                                   {s.service_s > 0
                                     ? " · " +
-                                      (s.kind === "shop"
-                                        ? s.service_s >
-                                          (schedule.visits.find(
-                                            (v) => v.name === s.name,
-                                          )?.duration_s ?? 0)
-                                          ? "含等候 "
-                                          : "停留 "
-                                        : "用时 ") +
+                                      (s.stop_id
+                                        ? "停留 "
+                                        : s.kind === "shop"
+                                          ? s.service_s >
+                                            (schedule.visits.find(
+                                              (v) => v.name === s.name,
+                                            )?.duration_s ?? 0)
+                                            ? "含等候 "
+                                            : "停留 "
+                                          : "用时 ") +
                                       mins(s.service_s)
                                     : ""}
                                 </small>
@@ -1132,7 +1185,11 @@ export function T2App() {
               ) : (
                 <div className="map-floor-name">
                   <strong>{floor}</strong>
-                  {titles[floor]}
+                  {floor === "2F"
+                    ? "B 区 · 国内候机（示意）"
+                    : floor === "4F"
+                      ? "A 区 · 国际候机（示意）"
+                      : titles[floor]}
                 </div>
               )}
               <div className="t2-views">
@@ -1190,12 +1247,21 @@ export function T2App() {
               locate={locateStation}
             />
           )}
+          {(replan.busy || replan.notice) && !advisor && (
+            <div className="live-message" role="status">
+              {replan.busy ? "正在重算剩余路线…" : replan.notice}
+            </div>
+          )}
           <div hidden={!advisor}>
             <Advisor
               key={
                 passenger?.guest ? "guest" : (passenger?.user_id ?? "anonymous")
               }
               open={advisor}
+              busy={replan.busy}
+              progress={replan.progress}
+              routeKey={replan.key}
+              onConfirm={replan.confirm}
               findFacility={(query) => openDirectory(false, query)}
               live={
                 live.active
@@ -1252,6 +1318,10 @@ export function T2App() {
                 规划，位置、排队和通行时间均为估算。免税店共用 3F
                 查验后区域，无逐店定位与实时库存。
               </p>
+              <p>
+                本演示用同一外轮廓表示 B 区（2F）和 A
+                区（4F）。登机口字母不能确定实际楼层，请核对航显与现场导视。
+              </p>
               <p>© OpenStreetMap contributors · ODbL 1.0</p>
               <a href={dataUrl} download="osm.json">
                 下载原始点位
@@ -1273,6 +1343,8 @@ export function T2App() {
           stages={stages}
           follow={followLive}
           close={endLive}
+          busy={replan.busy}
+          finish={replan.finish}
           ask={() => {
             if (!advisor) toggleAdvisor();
           }}

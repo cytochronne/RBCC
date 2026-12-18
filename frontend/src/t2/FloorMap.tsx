@@ -14,6 +14,7 @@ import {
 } from "../indoor/plan";
 import { stands, corridors, floorOutline } from "../indoor/terminal";
 import type { Overlay, Pin } from "../navigation/Scene";
+import { Traveler } from "../navigation/Traveler";
 import "./floor-map.css";
 
 type Props = {
@@ -1247,11 +1248,16 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
       {dots}
       {labels}
       {traveler && (
-        <span
-          className="fm-traveler"
-          aria-label={carrying ? "旅客当前位置" : "所选路段起点"}
-          role="img"
-          style={{ left: tx, top: ty }}
+        <Traveler
+          floor={floor}
+          overlay={overlay}
+          screen={[tx, ty]}
+          takeOver={() => {
+            cancelAnimationFrame(frame.current);
+            pointers.current.clear();
+            tap.current = undefined;
+          }}
+          ground={(x, y) => [(x - offsetX) / scale, (y - offsetY) / scale]}
         />
       )}
       {traveler && carrying && companion(tx, ty, carrying, blocked, occupied, symbols, width, height)}

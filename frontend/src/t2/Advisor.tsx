@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Send, Sparkles, Trash2, X } from "lucide-react";
 import { request } from "../model";
 import type { AccessLeg } from "./Access";
 import type { Position } from "./equipment";
+import { RouteProposal, Sources, type Source } from "./RouteProposal";
 import {
   type Result,
   type Settings,
@@ -14,6 +15,18 @@ import {
   mins,
 } from "./trip";
 import "./advisor.css";
+
+export type Proposal = {
+  candidate_id: string;
+  summary: string;
+  arrival: string;
+  margin_s: number;
+  delta_s: number;
+  stages: string[];
+  needs_confirmation: boolean;
+  action?: "hold" | "resume" | "route";
+  token: string;
+};
 
 type Props = {
   open?: boolean;
@@ -32,6 +45,10 @@ type Props = {
   openShops: () => void;
   live?: { clock: number; eta: number; stage: string };
   findFacility?: (query: string) => void;
+  progress?: unknown;
+  routeKey: string;
+  onConfirm: (proposal: Proposal) => Promise<void>;
+  busy?: boolean;
 };
 
 type Turn = {
@@ -41,6 +58,22 @@ type Turn = {
   facility?: string;
   local?: boolean;
   failed?: boolean;
+  sources?: Source[];
+};
+
+type Reply = Omit<Turn, "question" | "failed"> & {
+  kind?: string;
+  proposals?: Proposal[];
+  selected?: string;
+  dismissed?: boolean;
+  compared?: boolean;
+};
+
+type Preview = {
+  choices: Proposal[];
+  chosen: Proposal;
+  compared: boolean;
+  highlight: boolean;
 };
 
 export function Advisor(props: Props) {
@@ -58,25 +91,77 @@ export function Advisor(props: Props) {
     close,
     live,
     findFacility,
+    progress,
+    routeKey,
+    onConfirm,
+    busy,
   } = props;
   const [question, write] = useState("");
   const [turns, update] = useState<Turn[]>([]);
   const [pending, wait] = useState("");
   const [offline, setOffline] = useState(false);
   const [trial, toggle] = useState(true);
+  const [preview, show] = useState<Preview>();
+  const [confirming, confirmBusy] = useState(false);
+  const [error, warn] = useState("");
+  const [notice, notify] = useState("");
   const log = useRef<HTMLDivElement>(null);
+  const revision = useRef(0);
   const cloud = enabled && !offline;
+  const disabled = !!pending || confirming || !!busy;
+
+  // The conversation survives closing the panel. A candidate belongs only to
+  // the journey it was computed for, including the original live position.
+  useLayoutEffect(() => {
+    show(undefined);
+    warn("");
+    notify("");
+    wait("");
+    confirmBusy(false);
+    return () => {
+      revision.current++;
+    };
+  }, [routeKey]);
 
   useEffect(() => {
     if (open && log.current && (turns.length || pending))
       log.current.scrollTop = log.current.scrollHeight;
-  }, [open, turns, pending]);
+  }, [open, turns, pending, preview, error, notice]);
+
+  function dismiss(message: string) {
+    show(undefined);
+    warn("");
+    notify(message);
+  }
+
+  async function confirm() {
+    if (disabled || !preview?.chosen.needs_confirmation) return;
+    const current = revision.current;
+    confirmBusy(true);
+    warn("");
+    try {
+      await onConfirm(preview.chosen);
+      if (revision.current === current) dismiss("已更新行程。");
+    } catch (e) {
+      if (revision.current === current)
+        warn(
+          e instanceof Error && !(e instanceof TypeError)
+            ? e.message
+            : "更新失败，请稍后重试。",
+        );
+    } finally {
+      if (revision.current === current) confirmBusy(false);
+    }
+  }
 
   async function send(text: string) {
     const prompt = text.trim();
-    if (!prompt || pending) return;
+    if (!prompt || disabled) return;
+    const current = revision.current;
     write("");
     wait(prompt);
+    warn("");
+    notify("");
     toggle(false);
     // Only the last four opted-in model exchanges can become model context.
     // Equipment answers, private profile data and road addresses stay out.
@@ -90,8 +175,12 @@ export function Advisor(props: Props) {
           }))
       : [];
     try {
-      const response = await request("v2/t2/ask", {
+      const response: Reply = await request("v2/t2/ask", {
         ...(result && { trip: tripInput(settings, start, shops) }),
+        flight_number: settings.flight_number || undefined,
+        progress,
+        candidates: preview?.choices.map((p) => p.token) ?? [],
+        selected: preview?.chosen.candidate_id,
         ...(result &&
           live && {
             live: { clock: live.clock, eta: live.eta, stage: live.stage },
@@ -107,15 +196,38 @@ export function Advisor(props: Props) {
         position: { floor: position.floor, x: position.x, z: position.z },
         share_with_model: cloud,
       });
+      if (current !== revision.current) return;
+      const { answer, station_id, facility, sources } = response;
       update((old) => [
         ...old,
         {
-          ...response,
           question: prompt,
-          local: !!response.local || !!response.kind,
+          answer,
+          station_id,
+          facility,
+          sources,
+          local: !cloud || !!response.local || !!response.kind,
         },
       ]);
+      const choices = response.proposals ?? preview?.choices;
+      if (response.dismissed || !choices?.length) {
+        show(undefined);
+      } else {
+        const selected = response.selected ?? preview?.chosen.candidate_id;
+        show({
+          choices,
+          chosen:
+            choices.find((choice) => choice.candidate_id === selected) ??
+            choices[0],
+          compared: !!response.compared,
+          // A message can select or highlight a candidate but never apply it.
+          highlight: /^(确认|采用|同意|就用|好的|应用|可以|yes|ok)/i.test(
+            prompt,
+          ),
+        });
+      }
     } catch (e) {
+      if (current !== revision.current) return;
       const detail =
         e instanceof Error && !(e instanceof TypeError) ? e.message : "";
       update((old) => [
@@ -129,7 +241,7 @@ export function Advisor(props: Props) {
         },
       ]);
     } finally {
-      wait("");
+      if (current === revision.current) wait("");
     }
   }
 
@@ -138,14 +250,28 @@ export function Advisor(props: Props) {
   const margin = result
     ? Math.floor((china(settings.cutoff_at) - eta) / 60000)
     : 0;
-  const prompts = [
-    ...(result
-      ? ["来得及登机吗？", "还能喝咖啡吗？"]
-      : ["打车还是地铁？", "怎么开始规划？"]),
-    ...(leg ? ["路上要多久？"] : []),
-    "找洗手间",
-    ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
-  ];
+  const prompts = preview
+    ? [
+        "比较方案",
+        preview.chosen.stages.some((stage) => stage.includes("咖啡"))
+          ? "取消咖啡"
+          : "加一站咖啡，停留10分钟",
+        "改走直梯",
+        "来得及登机吗？",
+      ]
+    : [
+        ...(result
+          ? [
+              "加一站咖啡，停留10分钟",
+              "改走直梯",
+              "来得及登机吗？",
+              "还能喝咖啡吗？",
+            ]
+          : ["打车还是地铁？", "怎么开始规划？"]),
+        ...(leg ? ["路上要多久？"] : []),
+        "找洗手间",
+        ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
+      ];
   return (
     <section
       hidden={!open}
@@ -169,10 +295,11 @@ export function Advisor(props: Props) {
             type="button"
             aria-label="清空对话"
             title="清空对话"
-            disabled={!!pending}
+            disabled={disabled}
             onClick={() => {
               update([]);
               write("");
+              dismiss("");
               toggle(true);
             }}
           >
@@ -204,7 +331,7 @@ export function Advisor(props: Props) {
               {result
                 ? margin < 0
                   ? "时间很紧，请先联系航司确认登机或改签。"
-                  : "我可以帮你算算还剩多少时间，也可以在地图上找设施。"
+                  : "想加一站或换条路线？先看看抵达时间的变化，确认后再更新行程。"
                 : "你好，准备去白云机场吗？可以先聊聊怎么去 T2，或问我在哪里找设施。"}
             </div>
           )}
@@ -212,10 +339,11 @@ export function Advisor(props: Props) {
             <div className="chat-turn" key={i}>
               <p className="chat-mine">{turn.question}</p>
               <p className="chat-reply">{turn.answer}</p>
+              {!!turn.sources?.length && <Sources items={turn.sources} />}
               {cloud && turn.local && !turn.station_id && (
                 <small>本地参考</small>
               )}
-              {i === turns.length - 1 && !pending && (
+              {i === turns.length - 1 && !disabled && (
                 <>
                   {turn.station_id && (
                     <button
@@ -245,6 +373,31 @@ export function Advisor(props: Props) {
               )}
             </div>
           ))}
+          {preview && (
+            <RouteProposal
+              choices={preview.choices}
+              selected={preview.chosen}
+              compared={preview.compared}
+              highlight={preview.highlight}
+              eta={eta}
+              start={start}
+              buffer={settings.buffer_min}
+              disabled={disabled}
+              confirming={confirming}
+              error={error}
+              select={(chosen) => {
+                warn("");
+                show({ ...preview, chosen, highlight: false });
+              }}
+              dismiss={() => dismiss("已保留原路线。")}
+              confirm={confirm}
+            />
+          )}
+          {notice && (
+            <div className="chat-notice" role="status">
+              {notice}
+            </div>
+          )}
           {pending && (
             <div className="chat-turn">
               <p className="chat-mine">{pending}</p>
@@ -253,7 +406,7 @@ export function Advisor(props: Props) {
           )}
         </div>
       </div>
-      {result && (
+      {result && !live && !preview && !pending && (
         <div className="chat-trial">
           <button
             className="t2-quiet"
@@ -268,7 +421,7 @@ export function Advisor(props: Props) {
       )}
       <div className="chat-prompts">
         {prompts.map((q) => (
-          <button key={q} disabled={!!pending} onClick={() => send(q)}>
+          <button key={q} disabled={disabled} onClick={() => send(q)}>
             {q}
           </button>
         ))}
@@ -283,11 +436,13 @@ export function Advisor(props: Props) {
         <input
           maxLength={600}
           aria-label="询问行程"
-          placeholder="问路线、时间或附近设施…"
+          placeholder={
+            preview ? "继续调整或比较方案…" : "问路线、时间或附近设施…"
+          }
           value={question}
           onChange={(e) => write(e.target.value)}
         />
-        <button aria-label="发送" disabled={!!pending || !question.trim()}>
+        <button aria-label="发送" disabled={disabled || !question.trim()}>
           <Send size={16} />
         </button>
       </form>
@@ -304,7 +459,7 @@ export function Advisor(props: Props) {
         )}
         <small>
           {cloud
-            ? "发送问题、近 4 轮 AI 对话与行程摘要。请勿输入隐私信息。"
+            ? "发送问题、近 4 轮 AI 对话与行程摘要。查询机票时可能发送航班号。请勿输入隐私信息。"
             : "本地估算，不含实时航班和排队信息。"}
         </small>
       </footer>

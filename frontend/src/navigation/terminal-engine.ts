@@ -108,6 +108,7 @@ function routeLayer(scene: T.Scene, highlight = false) {
 
 export async function mount(
   el: HTMLDivElement,
+  dot: HTMLSpanElement,
   view: View,
   signal: AbortSignal,
   pick: (id: string) => void,
@@ -171,9 +172,6 @@ export async function mount(
   const selected = routeLayer(scene, true);
   const equipment = equipmentLayer(scene, view);
   const traveler = new T.Vector3();
-  const dot = document.createElement("span");
-  dot.className = "scene-traveler";
-  dot.setAttribute("aria-hidden", "true");
   dot.hidden = true;
 
   const canvas = renderer.domElement;
@@ -184,10 +182,14 @@ export async function mount(
   );
   const labels = document.createElement("div");
   labels.className = "scene-labels";
-  el.append(canvas, labels, dot);
+  el.append(canvas, labels);
   const markers = mapLabels(labels, view, pick);
 
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, scale * 10);
+  const ray = new T.Raycaster();
+  const cursor = new T.Vector2();
+  const ground = new T.Plane(new T.Vector3(0, 1, 0));
+  const landing = new T.Vector3();
   const oblique = new T.Vector3(0.2, 1.23, 1).normalize();
   camera.position.copy(center).addScaledVector(oblique, scale * 3);
   const controls = new OrbitControls(camera, canvas);
@@ -421,6 +423,14 @@ export async function mount(
     pan,
     top,
     focus,
+    ground(x, y) {
+      if (!width || !height) return;
+      // Intersect the floor at y=0, even when the view is rotated or tilted.
+      cursor.set((2 * x) / width - 1, 1 - (2 * y) / height);
+      ray.setFromCamera(cursor, camera);
+      const hit = ray.ray.intersectPlane(ground, landing);
+      if (hit) return [hit.x, hit.z];
+    },
     mode(value) {
       destination = null;
       follow = false;
@@ -446,7 +456,7 @@ export async function mount(
       renderer.forceContextLoss();
       canvas.remove();
       labels.remove();
-      dot.remove();
+      dot.hidden = true;
     },
   };
 }

@@ -7,19 +7,20 @@ geographic coordinate is projected onto the unsurveyed model.
 import json
 import math
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import AwareDatetime, Field, field_validator
+from pydantic import AwareDatetime, Field, ValidationError, field_validator
 
 from .. import accounts, deepseek, equipment, vision
 from . import advisor, amap, equipment_advice
+from .agent_tools import FacilityKind
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
 
@@ -68,6 +69,12 @@ class Selection(Data):
     minutes: int = Field(ge=1, le=60)
 
 
+class Stop(Data):
+    kind: FacilityKind
+    minutes: int = Field(ge=0, le=120)
+    id: str | None = Field(default=None, max_length=100)
+
+
 class Trip(Data):
     gate: str = Field(pattern=r"^[AB][0-9]{2,3}(?:,[AB]?[0-9]{2,3})?$")
     origin: Literal["B2", "B1", "1F", "3F"]
@@ -80,6 +87,7 @@ class Trip(Data):
     cutoff_at: AwareDatetime
     buffer_min: int = Field(default=10, ge=0, le=120)
     shops: list[Selection] = Field(default_factory=list, max_length=5)
+    stops: list[Stop] = Field(default_factory=list, max_length=6)
 
     @field_validator("start_at", "cutoff_at", mode="before")
     @classmethod
@@ -91,17 +99,8 @@ class Trip(Data):
         return value
 
 
-class Question(Data):
-    trip: Trip | None = None
-    question: str = Field(min_length=1, max_length=600)
-    share_with_model: bool = False
-    live: advisor.Live | None = None
-    road: advisor.Road | None = None
-    history: list[advisor.Turn] = Field(default_factory=list, max_length=4)
-    position: equipment_advice.Position | None = None
-
-
 class Stage(Data):
+    stop_id: str | None = None
     name: str
     desc: str
     kind: str
@@ -113,12 +112,44 @@ class Stage(Data):
     service_s: int
 
 
+class Cursor(Data):
+    # Only the server may set service progress or a new anchor.
+    stages: list[Stage] = Field(min_length=1, max_length=256)
+    route_sig: str = Field(pattern=r"^[a-f0-9]{64}$")
+    spent_s: int = Field(ge=0, le=604800)
+    delay_s: int = Field(default=0, ge=0, le=604800)
+    position: list[float] | None = Field(default=None, min_length=2, max_length=2)
+
+
+class Question(Data):
+    trip: Trip | None = None
+    question: str = Field(min_length=1, max_length=600)
+    share_with_model: bool = False
+    live: advisor.Live | None = None
+    road: advisor.Road | None = None
+    history: list[advisor.Turn] = Field(default_factory=list, max_length=4)
+    position: equipment_advice.Position | None = None
+    flight_number: str | None = Field(default=None, max_length=32)
+    progress: Cursor | None = None
+    candidates: list[Annotated[str, Field(max_length=8192)]] = Field(default_factory=list, max_length=4)
+    selected: str | None = Field(default=None, max_length=64)
+
+
+class Recalculate(Data):
+    trip: Trip
+    progress: Cursor | None = None
+    proposal: str | None = Field(default=None, max_length=8192)
+    drop: list[float] | None = Field(default=None, min_length=2, max_length=2)
+    finish_stop: bool = False
+
+
 class Result(Data):
     schedule: Schedule
     map_version: str
     step_free: bool
     distance_m: float
     stages: list[Stage]
+    route_sig: str = ""
 
 
 @lru_cache(maxsize=1)
@@ -267,39 +298,9 @@ def plan(q: Trip, *, lifts_only=False) -> Result:
     )
 
 
-def explain(query: Question, result: Result | None, config: tuple[str, str, str]) -> str:
-    """Only send opted-in conversation and a reduced, server-generated journey summary."""
-    url, model, key = config
-    context = advisor.summary(query, result)
-    instructions = (
-        "你是 GateMate 白云机场 T2 行程助手。用旅客的语言简洁、友好地回答。"
-        "未规划时可解释登机口、登机截止、地铁从 B1 进楼、打车到 3F、手动设置到达时间。"
-        "有行程时只按最新数据估算。steps 是楼层、阶段、步行秒数、办理或停留秒数。"
-        "demo_clock 是演示时间，gate_arrival 已含走动延误，计算可用时间要扣除提前预留。"
-        "不要猜测旅客身份、健康、位置或机场政策。没有实时航班、排队或路况信息，"
-        "不能办理业务、改路线或保证赶上航班。若晚到建议尽快联系航司。限 120 字。"
-        + json.dumps(context, ensure_ascii=False)
-    )
-    messages = [{"role": "system", "content": instructions}]
-    for turn in query.history:
-        if not equipment_advice.is_equipment_question(turn.question):
-            messages.extend([{"role": "user", "content": turn.question},
-                             {"role": "assistant", "content": turn.answer}])
-    messages.append({"role": "user", "content": query.question.strip()})
-    limit = "max_completion_tokens" if url == deepseek.OPENAI else "max_tokens"
-    options = {"store": False} if url == deepseek.OPENAI else {}
-    response = httpx.post(
-        url, headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, timeout=18,
-        json={"model": model, limit: 512, "messages": messages, **options},
-    )
-    response.raise_for_status()
-    answer = response.json()["choices"][0]["message"]["content"]
-    if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("Empty response")
-    return answer.strip()
-
-
 def routes(connect):
+    from . import agent, intent, knowledge, proposals
+
     api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
 
     @api.get("/catalog")
@@ -314,28 +315,50 @@ def routes(connect):
     def download():
         return FileResponse(GRAPH, filename="t2-graph.json")
 
-    def passenger_plan(request: Request, query: Trip | None, *, asking=False) -> Result | None:
+    def planner(request, *, asking=False):
         with closing(connect()) as db:
             owner = accounts.current(db, request)
             if not owner:
                 raise HTTPException(401, "请刷新页面，重新进入行程。")
             if asking:
                 accounts.limit(db, request, "t2-assistant")
-            if query is None:
-                return None
             support = accounts.support_for(db, owner)
             carrying = equipment.held_kind(db, owner)
-        if (support and support.wheelchair) or carrying == "wheelchair":
-            query.step_free = True
-        # A trolley by itself only requires lifts, not low counters or assistance.
-        lifts_only = carrying == "trolley" and not query.step_free
-        if lifts_only:
-            query.step_free = True
-        return plan(query, lifts_only=lifts_only)
+        return proposals.Planner(owner, bool(support and support.wheelchair) or carrying == "wheelchair",
+                                 carrying == "trolley")
 
     @api.post("/plan")
     def itinerary(request: Request, query: Trip) -> Result:
-        return passenger_plan(request, query)
+        return planner(request).build(query)
+
+    @api.post("/recalculate")
+    def recalculate(request: Request, query: Recalculate):
+        # One atomic snapshot taken on confirmation, never the position from the model turn.
+        session = planner(request)
+        trip, cursor = query.trip, query.progress
+        proposals.validate(session.owner, trip, cursor)
+        if query.drop and (not cursor or query.proposal or query.finish_stop):
+            raise HTTPException(422, "请在 Live 室内行走时拖动位置。")
+        try:
+            if query.proposal:
+                candidate = session.decode(trip, query.proposal)
+                if candidate["action"] != "route":
+                    raise HTTPException(422, "停留和继续步行无需修改路线。")
+                trip, result = session.calculate(trip, cursor, candidate)
+            elif cursor:
+                queue_s = None
+                if query.finish_stop:
+                    index = proposals.service(cursor)[1]
+                    stage = cursor.stages[index]
+                    if not stage.stop_id and stage.kind != "shop":
+                        raise HTTPException(422, "只能提前结束可选停留。")
+                    queue_s = 0
+                result = session.build(trip, cursor, drop=query.drop, queue_s=queue_s)
+            else:
+                raise HTTPException(422, "缺少待确认的方案或当前位置。")
+        except ValidationError:
+            raise HTTPException(422, "行程进度无效，请重新规划。") from None
+        return {"result": result, "trip": trip}
 
     def recommend(request: Request, position, **kwargs):
         with closing(connect()) as db, db:
@@ -352,24 +375,54 @@ def routes(connect):
     def ask(request: Request, query: Question) -> dict:
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
-        result = passenger_plan(request, query.trip, asking=True)
+        passenger = planner(request, asking=True)
+        proposals.validate(passenger.owner, query.trip, query.progress)
+        if query.trip:
+            result = passenger.build(query.trip)
+            if query.progress:
+                # Keep the confirmed path; another simulation could move completed visits.
+                result.stages = query.progress.stages
+                seconds = sum(stage.walk_s + stage.service_s for stage in result.stages)
+                result.schedule.arrival_at = query.trip.start_at + timedelta(
+                    seconds=seconds + query.progress.delay_s)
+        else:
+            result = None
+        hits = knowledge.search(query.question, query.trip.gate if query.trip else "")
+        operation = intent.parse(query.question)
+        if knowledge.LIMITS.search(query.question) and not operation:
+            return {"answer": knowledge.local_info(query.question, []), "local": True}
         if equipment_advice.is_equipment_question(query.question):
+            if not query.position and not result and hits:
+                return {"answer": hits[0]["excerpt"] + " 选择起点后可查询附近库存。",
+                        "sources": hits, "local": True}
             entry = None
             if result:
                 first = result.stages[0]
                 x, z = first.path_xz[0]
                 entry = equipment_advice.Position(floor=first.floor, x=x, z=z)
             answer = recommend(request, query.position, question=query.question, entry=entry)
-            return {**answer, "local": True}
+            return {**answer, "local": True, **({"sources": hits} if hits else {})}
+
         target = advisor.facility(query.question)
         action = {"facility": target} if target else {}
         config = deepseek.config() if query.share_with_model else None
+        session = proposals.Session(query, passenger, result)
+        session.cite(hits)
         if config:
             try:
-                return {"answer": explain(query, result, config), **action}
+                answer = agent.run(query, result, config, session)
+                if not operation or session.changed or session.error:
+                    return {"answer": answer, **action, **session.response()}
             except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-                # Do not expose upstream errors, prompts or keys in the response.
-                pass
-        return {"answer": advisor.local_answer(query, result, target), "local": True, **action}
+                # Discard any incomplete provider turn, never apply its partial actions.
+                session = proposals.Session(query, passenger, result)
+                session.cite(hits)
+        if operation:
+            session.call(*operation)
+            answer = session.reply()
+        else:
+            answer = (knowledge.local_info(query.question, hits)
+                      or advisor.local_answer(query, result, target))
+        return {"answer": answer, "local": True, **action, **session.response()}
 
     return api

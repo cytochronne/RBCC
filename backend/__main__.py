@@ -21,7 +21,7 @@ def ready(url):
             schema = json.load(response)
             endpoints = (
                 "/api/v2/t2/plan", "/api/v2/t2/ask", "/api/v2/t2/ticket/scan",
-                "/api/v2/access/compare",
+                "/api/v2/access/compare", "/api/v2/t2/recalculate",
             )
             return schema["info"]["version"] == WEB_VERSION and all(
                 path in schema["paths"] for path in endpoints

@@ -6,7 +6,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const dir = "src/indoor/";
 const bundle = await build({
-  entryPoints: [dir + "plan.ts"],
+  stdin: {
+    contents:
+      'export * from "./src/indoor/plan"; export { corridors } from "./src/indoor/terminal";',
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   write: false,
   platform: "node",
@@ -23,6 +27,11 @@ const {
   splitXs,
   floors,
   floorOutline,
+  corridors,
+  islands,
+  islandX,
+  lanes,
+  publicAisle,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].contents).toString("base64")
@@ -121,7 +130,33 @@ for (const area of ["A", "B"]) {
         throw Error("Inconsistent landing for " + gate);
 }
 // Use the same station IDs and transfer banks as both maps.
-const { points } = layout(defaults.gate);
+const { points, areas } = layout(defaults.gate);
+// Service positions are at the entrances. The footprint of the shop itself
+// is an obstacle, never the destination of a walking instruction.
+const location = ({ id, name, kind, f: floor, x, z, minutes, group }) => ({
+  id,
+  name,
+  kind,
+  floor,
+  x: round(x),
+  z: round(z),
+  minutes,
+  group,
+});
+const amenities = points
+  .filter((p) => p.optional)
+  .map((p) => ({
+    ...location(p),
+    note: p.note,
+    // Match the web directory. The duty-free zone is after 3F controls.
+    ...(p.kind === "duty"
+      ? {
+          name: "旅行商店",
+          kind: "shop",
+          note: "候机区示意商店。免税店请查看 3F 免税集中区。",
+        }
+      : {}),
+  }));
 const equipment = points
   .filter((p) => p.kind === "trolley" || p.kind === "wheelchair")
   .map(({ id, kind, name, f: floor, x, z, initiallyEmpty }) => ({
@@ -143,6 +178,22 @@ const data = {
   floor_outlines: Object.fromEntries(
     floors.map((f) => [f, floorOutline(f).map((pt) => pt.map(round))]),
   ),
+  amenities,
+  walk_points: points
+    .filter((p) => !p.optional && p.kind !== "board")
+    .map(location),
+  walk_areas: Object.fromEntries(
+    floors.map((f) => [
+      f,
+      areas
+        .filter((a) => a.f === f)
+        .map(({ x, z, w, d }) => [x, z, w, d].map(round)),
+    ]),
+  ),
+  walk_corridors: corridors.map((line) => line.map((p) => p.map(round))),
+  walk_islands: islands.map(islandX),
+  walk_lanes: lanes,
+  walk_aisles: publicAisle,
   equipment,
   equipment_lifts: points
     .filter((p) => p.kind === "lift")
