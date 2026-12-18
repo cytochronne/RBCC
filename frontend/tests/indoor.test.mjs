@@ -7,8 +7,19 @@ const result = await build({
   format: "esm",
   platform: "node",
 });
-const { plan, defaults, gates, lookup } = await import(
-  "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
+const {
+  plan,
+  defaults,
+  gates,
+  lookup,
+  floors,
+  lanes,
+  islands,
+  islandX,
+  splitXs,
+} = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(result.outputFiles[0].contents).toString("base64")
 );
 assert.equal(gates.length, 68);
 assert.equal(lookup("B256").ref, "B255,B256");
@@ -22,10 +33,23 @@ function check(p) {
   assert.equal(ss.at(-1).poi.ref, p.gate);
   assert.equal(ss.at(-1).poi.kind, "board");
   const pos = (k) => ss.findIndex((s) => s.poi.kind === k);
+  assert.equal(ss.filter((s) => s.poi.kind === "screen").length, 1);
+  assert.ok(pos("screen") < pos("security"));
+  for (const step of ss.filter((s) => s.next)) {
+    assert.equal(
+      step.poi.kind,
+      p.accessible ? "lift" : p.stairs ? "stairs" : "escalator",
+    );
+  }
   assert.equal(pos("border") >= 0, r.intl);
-  if (r.intl) assert.ok(pos("customs") < pos("border") && pos("border") < pos("security"));
+  if (r.intl)
+    assert.ok(
+      pos("customs") < pos("border") && pos("border") < pos("security"),
+    );
   assert.ok(
-    pos("security") < pos("wait") && pos("wait") < pos("gate") && pos("gate") < pos("board"),
+    pos("security") < pos("wait") &&
+      pos("wait") < pos("gate") &&
+      pos("gate") < pos("board"),
   );
   assert.equal(
     ss.some((s) => s.poi.id === r.counter.id),
@@ -51,7 +75,17 @@ function check(p) {
     for (let j = 1; j < path.length; j++) {
       const [x, z] = path[j - 1],
         [u, v] = path[j];
-      for (const a of r.areas.filter((a) => a.f === poi.f)) {
+      if (poi.f === "3F" && Math.min(z, v) < 5 && Math.max(z, v) > 5) {
+        assert.equal(x, u);
+        assert.ok(
+          splitXs.includes(Math.abs(x)),
+          "walk through the queue entrance",
+        );
+      }
+      for (const a of [
+        ...r.areas.filter((a) => a.f === poi.f),
+        ...(poi.f === "3F" ? desks : []),
+      ]) {
         if (
           Math.min(x, u) >= a.x + a.w / 2 ||
           Math.max(x, u) <= a.x - a.w / 2 ||
@@ -70,25 +104,67 @@ function check(p) {
   }
   checked++;
 }
+const desks = islands.map((bank) => ({
+  id: bank,
+  x: islandX(bank),
+  z: 39,
+  w: 8,
+  d: 38,
+}));
 for (const { ref: gate } of gates)
-  for (const origin of ["B1", "1F", "3F"])
+  for (const origin of ["B2", "B1", "1F", "3F"])
     for (const bag of [true, false])
       for (const online of [true, false])
         for (const accessible of [true, false]) {
           const p = { ...defaults, gate, origin, bag, online, accessible };
           check(p);
           const r = plan(p);
-          const stops = r.points.filter((q) => q.optional && r.possible(q)).map((q) => q.id);
+          const stops = r.points
+            .filter((q) => q.optional && r.possible(q))
+            .map((q) => q.id);
           assert.equal(stops.includes("4F-main"), r.intl);
-          check({ ...p, stops, counter: r.counters.at(-1).id, closed: ["L2", "L4", "L6"] });
+          check({
+            ...p,
+            stops,
+            counter: r.counters.at(-1).id,
+            closed: ["L2", "L4", "L6"],
+          });
         }
+for (const origin of ["B2", "B1", "1F", "3F"]) {
+  for (const counter of islands) {
+    const gate = counter < "K" ? "B251" : "A152";
+    for (const mode of [{ stairs: true }, { accessible: true }, {}]) {
+      const p = { ...defaults, ...mode, origin, gate, counter };
+      check(p);
+      const r = plan(p);
+      assert.equal(r.counter.group, counter);
+      const start = r.steps.findIndex((s) => s.poi === r.counter);
+      const end = r.steps.findIndex((s) => s.poi.kind === "security");
+      assert.ok(start > 0 && end > start);
+      assert.ok(
+        r.steps.slice(start + 1, end + 1).reduce((m, s) => m + s.m, 0) > 220,
+      );
+    }
+  }
+}
 const accessible = { ...defaults, accessible: true };
 assert.ok(plan({ ...accessible, closed: ["L1", "L2"] }).error);
 assert.ok(plan({ ...accessible, closed: ["L5", "L6"] }).error);
-assert.ok(plan({ ...accessible, closed: ["L5"] }).steps.some((s) => s.poi.group === "L6"));
-assert.equal(plan({ ...defaults, gate: "B250", online: true }).counter.kind, "bag");
+assert.ok(
+  plan({ ...accessible, closed: ["L5"] }).steps.some(
+    (s) => s.poi.group === "L6",
+  ),
+);
+assert.equal(
+  plan({ ...defaults, gate: "B250", online: true }).counter.kind,
+  "bag",
+);
 console.log(
-  "Indoor regression passed for " + checked + " trips and " + gates.length + " OSM points.",
+  "Indoor regression passed for " +
+    checked +
+    " trips and " +
+    gates.length +
+    " OSM points.",
 );
 const geometry = await build({
   entryPoints: ["src/indoor/terminal.ts"],
@@ -97,34 +173,74 @@ const geometry = await build({
   format: "esm",
   platform: "node",
 });
-const { stands, outline, local, dist, corridors, mix, projection, walk } = await import(
-  "data:text/javascript;base64," + Buffer.from(geometry.outputFiles[0].contents).toString("base64")
+const {
+  stands,
+  outline,
+  floorOutline,
+  local,
+  dist,
+  corridors,
+  mix,
+  projection,
+  walk,
+} = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(geometry.outputFiles[0].contents).toString("base64")
 );
-function inside([x, z]) {
+function inside([x, z], polygon = outline) {
   let yes = false;
-  for (let i = 1; i < outline.length; i++) {
-    const a = outline[i - 1],
-      b = outline[i];
-    if (a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0])
+  for (let i = 1; i < polygon.length; i++) {
+    const a = polygon[i - 1],
+      b = polygon[i];
+    if (
+      a[1] > z !== b[1] > z &&
+      x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]
+    )
       yes = !yes;
   }
   return (
-    yes || outline.slice(1).some((b, i) => dist(projection(outline[i], b, [x, z]), [x, z]) < 0.001)
+    yes ||
+    polygon
+      .slice(1)
+      .some((b, i) => dist(projection(polygon[i], b, [x, z]), [x, z]) < 0.001)
   );
 }
-function within(a, b) {
-  for (let j = 0; j <= 100; j++) assert.ok(inside(mix(a, b, j / 100)), JSON.stringify([a, b]));
+function within(a, b, polygon = outline) {
+  for (let j = 0; j <= 100; j++)
+    assert.ok(inside(mix(a, b, j / 100), polygon), JSON.stringify([a, b]));
 }
 const model = plan(defaults);
+assert.equal(floors.length, 6);
+assert.equal(islands.length, 13);
+assert.equal(new Set(model.points.map((p) => p.id)).size, model.points.length);
+assert.equal(
+  model.points.filter((p) => p.kind === "security").length,
+  2 * lanes.length,
+);
+for (const bank of islands)
+  assert.equal(model.points.filter((p) => p.group === bank).length, 24);
+for (const f of floors) {
+  const onFloor = model.points.filter((p) => p.f === f);
+  for (const kind of ["lift", "stairs", "escalator", "wheelchair"])
+    assert.ok(
+      onFloor.some((p) => p.kind === kind),
+      f + " " + kind,
+    );
+  for (const p of onFloor) assert.ok(inside([p.x, p.z], floorOutline(f)), p.id);
+}
+console.log(model.points.length, "points on", floors.length, "floors");
 for (const a of model.areas) {
   const { x, z, w, d } = a;
+  const aFloor = a.f;
   const corners = [
     [x - w / 2, z - d / 2],
     [x + w / 2, z - d / 2],
     [x + w / 2, z + d / 2],
     [x - w / 2, z + d / 2],
   ];
-  corners.forEach((a, i) => within(a, corners[(i + 1) % 4]));
+  corners.forEach((a, i) =>
+    within(a, corners[(i + 1) % 4], floorOutline(aFloor)),
+  );
 }
 for (const [a, b] of corridors) within(a, b);
 for (const g of stands) {
@@ -135,7 +251,11 @@ for (const g of stands) {
 for (const f of ["4F", "2F"]) {
   const ends = model.points.filter(
     (p) =>
-      p.f === f && (p.optional || p.kind === "wait" || p.kind === "lift" || p.kind === "escalator"),
+      p.f === f &&
+      (p.optional ||
+        p.kind === "wait" ||
+        p.kind === "lift" ||
+        p.kind === "escalator"),
   );
   for (const p of ends) {
     const a = [p.x, p.z];

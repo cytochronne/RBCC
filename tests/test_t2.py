@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,10 +45,20 @@ class T2Test(unittest.TestCase):
         stages, schedule = data["stages"], data["schedule"]
         self.assertEqual(schedule["solver"], "PAJP")
         self.assertEqual(stages[0]["floor"], query["origin"])
+        kinds = [s["kind"] for s in stages]
+        self.assertEqual(kinds.count("screen"), 1)
+        self.assertEqual(kinds.count("security"), 1)
+        check = kinds.index("screen")
+        self.assertGreater(stages[check]["service_s"], 0)
+        for kind in ["checkin", "bag", "security", "border", "customs"]:
+            if kind in kinds:
+                self.assertLess(check, kinds.index(kind))
+        if data["step_free"]:
+            self.assertEqual({s["kind"] for s in stages if s["next_floor"]}, {"lift"})
         self.assertEqual(stages[-1]["kind"], "gate")
         self.assertIn(query["gate"], stages[-1]["name"])
         self.assertAlmostEqual(sum(s["distance_m"] for s in stages), data["distance_m"], delta=0.01)
-        for a, b in zip(stages, stages[1:]):
+        for a, b in pairwise(stages):
             self.assertEqual(a["path_xz"][-1], b["path_xz"][0])
             self.assertEqual(a["next_floor"] or a["floor"], b["floor"])
 
@@ -131,13 +142,19 @@ class T2Test(unittest.TestCase):
             context = messages[0]["content"]
             self.assertIn("A60", context)
             self.assertIn("gate_arrival", context)
-            for secret in ["route-passenger", "senior", "wheelchair", "step_free", "test-token", "path_xz"]:
+            for secret in [
+                "route-passenger", "senior", "wheelchair", "step_free", "test-token", "path_xz",
+                "低位值机", "无障碍通道",
+            ]:
                 self.assertNotIn(secret, context)
 
     def test_invalid_trip_and_selection_fields(self):
         too_many = ("tumi", "coach", "mcm", "marc", "chloe", "general")
         for changes in (
             {"origin": "2F"}, {"gate": "C01"}, {"gate": "A999"}, {"step_free": 1},
+            {"stairs": 1}, {"island": "I"}, {"island": "O"}, {"island": "K01"},
+            {"island": "J"}, {"gate": "B251", "island": "K"},
+            {"gate": "B251", "online": True, "bag": False, "island": "H"},
             {"online": "false"}, {"bag": None}, {"buffer_min": -1}, {"buffer_min": 121},
             {"start_at": "2026-02-03T08:00:00"}, {"cutoff_at": 0}, {"speed": 10},
             {"cutoff_at": "2026-02-04T08:00:01+08:00"},
@@ -163,6 +180,8 @@ class T2Test(unittest.TestCase):
             ("B255,B256", "B1", False, True, False),
             ("B269,270", "1F", True, True, True),
             ("B279", "B1", False, False, True),
+            ("B251", "B2", False, True, False),
+            ("A152", "B2", True, False, True),
         ):
             with self.subTest(gate=gate):
                 data = self.plan(
@@ -185,6 +204,33 @@ class T2Test(unittest.TestCase):
                         self.assertNotIn("checkin", kinds)
                         self.assertEqual("bag" in kinds, bag)
 
+    def test_all_islands_route_through_the_requested_area(self):
+        for gate, islands in [("B251", "CDEFGHJ"), ("A152", "KLMNPQ")]:
+            counters = set()
+            for island in islands:
+                with self.subTest(gate=gate, island=island):
+                    stages = self.plan(gate=gate, island=island, bag=True)["stages"]
+                    kinds = [s["kind"] for s in stages]
+                    desk = kinds.index("checkin")
+                    self.assertIn(island, stages[desk]["name"])
+                    counters.add(tuple(stages[desk]["path_xz"][-1]))
+                    screening = kinds.index("security")
+                    distance = sum(s["distance_m"] for s in stages[desk + 1:screening + 1])
+                    # The previous hall's longest counter-to-security walk was 220 m.
+                    self.assertGreater(distance, 220)
+            self.assertEqual(len(counters), len(islands))
+
+    def test_stairs_are_optional_and_never_override_step_free(self):
+        for origin in ("3F", "1F", "B1", "B2"):
+            with self.subTest(origin=origin):
+                route = self.plan(origin=origin, gate="B253", stairs=True, island="H")
+                kinds = [s["kind"] for s in route["stages"] if s["next_floor"]]
+                self.assertIn("stairs", kinds)
+                self.assertNotIn("escalator", kinds)
+                accessible = self.plan(origin=origin, gate="B253", stairs=True, step_free=True)
+                self.assertTrue(accessible["step_free"])
+        self.assertEqual(self.plan(island=None), self.plan())
+
     def test_domestic_gate_cannot_route_through_international_shops(self):
         self.plan(422, gate="B171", shops=[GENERAL])
 
@@ -193,7 +239,7 @@ class T2Test(unittest.TestCase):
             "user_id": "t2traveler", "password": "example-pass-123", "support": {"wheelchair": True},
         }).raise_for_status()
         shops = [BEAUTY, {"id": "coach", "minutes": 2}, GENERAL]
-        route = self.plan(origin="B1", gate="A144", step_free=False, shops=shops)
+        route = self.plan(origin="B1", gate="A144", step_free=False, stairs=True, shops=shops)
         self.assertTrue(route["step_free"])
         kinds = [s["kind"] for s in route["stages"]]
         self.assertNotIn("escalator", kinds)
@@ -239,6 +285,25 @@ class T2Test(unittest.TestCase):
             datetime.fromisoformat(visit["start_at"]), datetime.fromisoformat("2026-02-03T07:00:00+08:00"),
         )
         self.assertGreaterEqual(schedule["margin_s"], 600)
+
+    def test_short_airport_window_includes_entrance_and_international_checks(self):
+        for minute, status in [(30, "late"), (45, "tight")]:
+            with self.subTest(minutes=minute):
+                trip = self.plan(
+                    gate="A152", origin="3F", bag=True, shops=[BEAUTY],
+                    start_at="2026-12-18T11:00:00+08:00",
+                    cutoff_at=f"2026-12-18T11:{minute}:00+08:00",
+                )
+                schedule = trip["schedule"]
+                self.assertEqual(schedule["status"], status)
+                self.assertEqual(schedule["visits"], [])
+                self.assertEqual(schedule["margin_s"], minute * 60 - schedule["elapsed_s"])
+                # The first leg starts at drop-off and ends at the door.
+                entrance, screening = trip["stages"][:2]
+                self.assertEqual(entrance["name"], "48 号门")
+                self.assertGreater(entrance["distance_m"], 0)
+                self.assertEqual(screening["kind"], "screen")
+                self.assertIn("48", screening["name"])
 
     def test_previous_day_cutoff_remains_late(self):
         late = self.plan(

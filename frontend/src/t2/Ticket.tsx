@@ -15,6 +15,7 @@ import {
   type Catalog,
   type Selection,
   type Result,
+  availableIslands,
   china,
   entrances,
   time,
@@ -46,6 +47,10 @@ export function Ticket({
   }, []);
   const update = (fields: Partial<Settings>) =>
     set((s) => ({ ...s, ...fields }));
+  const banks = availableIslands(draft);
+  const island =
+    draft.island && banks.includes(draft.island) ? draft.island : "";
+  const useStairs = !locked && !draft.step_free && !!draft.stairs;
   const willReset =
     leg && leg.mode !== "transit" && draft.gate[0] !== settings.gate[0];
   const start =
@@ -62,7 +67,7 @@ export function Ticket({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (valid) submit(draft);
+        if (valid) submit({ ...draft, island, stairs: useStairs });
       }}
     >
       {setup ? (
@@ -241,6 +246,58 @@ export function Ticket({
           无台阶
         </label>
       </div>
+      <details className="trip-preferences" open={!setup}>
+        <summary>
+          值机岛与换层方式{" "}
+          <span>
+            {island ? island + " 岛" : banks.length ? "自动选岛" : ""}
+            {useStairs && " · 楼梯"}
+          </span>
+        </summary>
+        {banks.length > 0 ? (
+          <label>
+            值机岛
+            <select
+              disabled={scanning}
+              value={island}
+              onChange={(e) => update({ island: e.target.value })}
+            >
+              <option value="">按出发区自动选择</option>
+              {banks.map((bank) => (
+                <option key={bank} value={bank}>
+                  {bank} 岛 · 01–24
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p>
+            {draft.gate
+              ? "已线上值机且无托运，可直接前往安检。"
+              : "选择登机口后可指定值机岛。"}
+          </p>
+        )}
+        <label>
+          换层偏好
+          <select
+            value={
+              locked || draft.step_free ? "lift" : useStairs ? "stairs" : "auto"
+            }
+            disabled={locked}
+            onChange={(e) =>
+              update({
+                stairs: e.target.value === "stairs",
+                step_free: e.target.value === "lift",
+              })
+            }
+          >
+            <option value="auto">扶梯优先</option>
+            <option value="lift">直梯 · 全程无台阶</option>
+            <option value="stairs">步行楼梯</option>
+          </select>
+        </label>
+        <p>值机岛与柜台分配为示意，请以航司信息为准。</p>
+      </details>
       {!setup &&
         !scanning &&
         (!valid ? (

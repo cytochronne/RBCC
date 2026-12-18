@@ -7,7 +7,10 @@ const angle = (14 * Math.PI) / 180,
   s = Math.sin(angle);
 export const unitsPerMetre = 0.4;
 export function local([east, north]: number[]): P {
-  return [(c * east - s * north) * unitsPerMetre, (240 - s * east - c * north) * unitsPerMetre];
+  return [
+    (c * east - s * north) * unitsPerMetre,
+    (240 - s * east - c * north) * unitsPerMetre,
+  ];
 }
 export const outline = osm.outline.map(local);
 export const dist = (a: P, b: P) => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -16,7 +19,9 @@ export const mix = (a: P, b: P, t: number): P => [
   a[1] + (b[1] - a[1]) * t,
 ];
 export function projection(a: P, b: P, p: P) {
-  const t = ((b[0] - a[0]) * (p[0] - a[0]) + (b[1] - a[1]) * (p[1] - a[1])) / dist(a, b) ** 2;
+  const t =
+    ((b[0] - a[0]) * (p[0] - a[0]) + (b[1] - a[1]) * (p[1] - a[1])) /
+    dist(a, b) ** 2;
   return mix(a, b, Math.max(0, Math.min(1, t)));
 }
 // Synthetic, directed by the exit side of security. Only the walkways
@@ -99,25 +104,28 @@ function findWalk(a: P, b: P): P[] {
   throw Error("Disconnected boarding corridor");
 }
 
-// Model the public podium separately from the two airside levels. The
-// cut lines are assumptions; the exterior vertices remain on the T2 shape.
+// Public annexes use a local floor plan. The OSM outline and stands remain
+// the reference for the two airside floors, not the limits of the parking deck.
+export const publicExtents = {
+  B2: [135, -45, 110],
+  B1: [126, -50, 110],
+  "1F": [145, -55, 135],
+  "3F": [150, -56, 142],
+} as const;
+
 export function floorOutline(f: string): P[] {
   if (f === "2F" || f === "4F") return outline;
-  const crop = (points: P[], axis: number, limit: number, side: number) => {
-    const result: P[] = [];
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i],
-        b = points[(i + 1) % points.length];
-      const inside = (p: P) => side * (p[axis] - limit) >= 0;
-      if (inside(a)) result.push(a);
-      if (inside(a) !== inside(b)) result.push(mix(a, b, (limit - a[axis]) / (b[axis] - a[axis])));
-    }
-    return result;
-  };
-  let pts = outline.slice(0, -1);
-  pts = crop(pts, 1, f === "B1" ? -47 : f === "1F" ? -38 : -53, 1);
-  pts = crop(pts, 1, f === "3F" ? 76 : 74, -1);
-  pts = crop(pts, 0, -131, 1);
-  pts = crop(pts, 0, 134, -1);
-  return [...pts, pts[0]];
+  const [x, n, s] = publicExtents[f as keyof typeof publicExtents];
+  const setback = f === "3F" ? 11 : 6;
+  return [
+    [-x + setback, n],
+    [x - setback, n],
+    [x, n + setback],
+    [x, s - setback],
+    [x - setback, s],
+    [-x + setback, s],
+    [-x, s - setback],
+    [-x, n + setback],
+    [-x + setback, n],
+  ];
 }

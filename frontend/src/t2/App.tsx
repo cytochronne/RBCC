@@ -17,19 +17,32 @@ import {
   RotateCcw,
   Route,
   Settings2,
+  Search,
+  ScanLine,
+  CarTaxiFront,
+  CircleParking,
   ShieldCheck,
   ShoppingBag,
   TrainFront,
   X,
 } from "lucide-react";
-import { layout, floors, titles, osm, type Floor } from "../indoor/plan";
+import {
+  layout,
+  floors,
+  titles,
+  osm,
+  type Floor,
+  type Location,
+} from "../indoor/plan";
 import { Scene, type Overlay, type Pin } from "../navigation/Scene";
 import { request } from "../model";
 import { AccountDialog, type Passenger } from "../Passenger";
 import { Access, AccessMap, type AccessLeg } from "./Access";
+import { FacilitySearch, FacilityPreview } from "./Facilities";
 import { FloorMap } from "./FloorMap";
 import { Ticket, Shops } from "./Ticket";
 import {
+  availableIslands,
   type Result,
   type Catalog,
   type Selection,
@@ -56,6 +69,9 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number][0];
 const icons: Record<string, typeof Navigation> = {
+  screen: ScanLine,
+  stairs: Footprints,
+  door: MapPinned,
   checkin: Luggage,
   bag: Luggage,
   security: ShieldCheck,
@@ -129,6 +145,8 @@ export function T2App() {
     [fold, toggle] = useState(false),
     [edit, showEdit] = useState(false),
     [info, explain] = useState(false);
+  const [finding, find] = useState(false);
+  const [facility, highlight] = useState<Location>();
   const [view, show] = useState<Floor>(),
     [focus, aim] = useState<number[]>(),
     [flat, project] = useState(false);
@@ -164,12 +182,30 @@ export function T2App() {
     original.areas = original.areas.map((a) =>
       a.kind === "duty" ? { ...a, kind: "shop", name: "商店" } : a,
     );
+    original.points = original.points.map((p) =>
+      p.kind === "duty"
+        ? {
+            ...p,
+            kind: "shop",
+            name: "旅行商店",
+            label: "旅行商店",
+            note: "候机区示意商店。免税店请查看 3F 免税集中区。",
+          }
+        : p,
+    );
     return original;
   }, [gate]);
-  const overlay = useMemo(
-    () => stagesOnFloor(floor, stages, index, catalog, intl, tab),
-    [floor, stages, index, catalog, intl, tab],
-  );
+  const overlay = useMemo(() => {
+    const data = stagesOnFloor(floor, stages, index, catalog, intl, tab);
+    if (facility?.f === floor)
+      data.pins.unshift({
+        point: point([facility.x, facility.z]),
+        id: "poi:" + facility.id,
+        name: facility.name,
+        priority: 20,
+      });
+    return data;
+  }, [floor, stages, index, catalog, intl, tab, facility]);
   const now: Overlay =
     active?.floor === floor
       ? { ...overlay, traveler: point(active.path_xz[0]) }
@@ -259,12 +295,14 @@ export function T2App() {
       if (e.key === "Escape") {
         ask(false);
         explain(false);
+        if (!document.querySelector("dialog[open]")) highlight(undefined);
       }
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, []);
   function pickTab(next: Tab) {
+    highlight(undefined);
     ask(false);
     explain(false);
     collapse(false);
@@ -274,12 +312,27 @@ export function T2App() {
     if (panel.current) panel.current.scrollTop = 0;
   }
   function jump(stage: Timed) {
+    highlight(undefined);
     select("in");
     setStep(stages.indexOf(stage));
     show(undefined);
     aim(point(stage.path_xz.at(-1)!));
   }
+  function inspect(p: Location) {
+    find(false);
+    explain(false);
+    ask(false);
+    highlight(p);
+    if (window.matchMedia("(max-width:780px)").matches) collapse(true);
+    show(p.f);
+    aim(point([p.x, p.z]));
+  }
   function pick(id: string) {
+    if (id.startsWith("poi:")) {
+      const p = model.points.find((item) => item.id === id.slice(4));
+      if (p) inspect(p);
+      return;
+    }
     if (id === "shops") {
       pickTab("shops");
       return;
@@ -313,6 +366,7 @@ export function T2App() {
 
   function route(next: AccessLeg | null) {
     changeLeg(next);
+    highlight(undefined);
     postpone(0);
     ask(false);
     show(undefined);
@@ -354,6 +408,7 @@ export function T2App() {
         <button
           className="t2-source"
           onClick={() => {
+            highlight(undefined);
             explain(!info);
             ask(false);
           }}
@@ -367,6 +422,7 @@ export function T2App() {
           aria-expanded={advisor}
           disabled={!result}
           onClick={() => {
+            highlight(undefined);
             ask(!advisor);
             explain(false);
           }}
@@ -586,7 +642,15 @@ export function T2App() {
                       <li>
                         <button onClick={() => pick("start-0")}>
                           <i>
-                            {origin === "B1" ? <TrainFront /> : <MapPinned />}
+                            {origin === "B1" ? (
+                              <TrainFront />
+                            ) : origin === "B2" ? (
+                              <CircleParking />
+                            ) : origin === "3F" ? (
+                              <CarTaxiFront />
+                            ) : (
+                              <BusFront />
+                            )}
                           </i>
                           <span>{entrances[origin]}</span>
                           <small>{time(start)}</small>
@@ -669,6 +733,7 @@ export function T2App() {
                     aria-pressed={f === floor}
                     data-route={stages.some((s) => s.floor === f)}
                     onClick={() => {
+                      highlight(undefined);
                       show(f);
                       aim(undefined);
                     }}
@@ -677,6 +742,49 @@ export function T2App() {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                className="open-directory"
+                aria-label="查找机场设施"
+                title="查找机场设施"
+                onClick={() => {
+                  find(true);
+                  explain(false);
+                  ask(false);
+                }}
+              >
+                <Search />
+                <span>查找设施</span>
+              </button>
+              {finding && (
+                <FacilitySearch
+                  points={model.points}
+                  floor={floor}
+                  select={inspect}
+                  close={() => find(false)}
+                />
+              )}
+              {facility && facility.f === floor ? (
+                <FacilityPreview
+                  location={facility}
+                  close={() => {
+                    highlight(undefined);
+                    aim(undefined);
+                  }}
+                  chooseIsland={
+                    planned &&
+                    facility.group &&
+                    availableIslands(settings).includes(facility.group)
+                      ? (island) => update({ ...settings, island })
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="map-floor-name">
+                  <strong>{floor}</strong>
+                  {titles[floor]}
+                </div>
+              )}
               <div className="t2-views">
                 {[false, true].map((p) => (
                   <button
@@ -736,6 +844,11 @@ export function T2App() {
                 </button>
               </div>
               <p>
+                本图为出发流程示意，B2
+                停车区、入口初检和无障碍设施位置均未实测。3F 的 13
+                个值机岛采用演示编号，实际分配请看现场航班屏。
+              </p>
+              <p>
                 白云 T2 轻量模型按 A 区国际 4F、B 区国内 2F
                 规划。实际国际出发还包括东五、东六和东连廊
                 3F。请以机场标识和登机牌为准。
@@ -789,7 +902,14 @@ export function T2App() {
               </>
             )}
             <button onClick={() => pick("start-0")}>
-              <small>{time(start)}</small>进入 T2
+              <small>{time(start)}</small>
+              {origin === "B2"
+                ? "停车后出发"
+                : origin === "B1"
+                  ? "地铁出站"
+                  : origin === "3F"
+                    ? "出发层下车"
+                    : "接驳下车"}
             </button>
             {stages.map((s, i) => (
               <button
@@ -800,7 +920,7 @@ export function T2App() {
                 <small>
                   {time(start + (s.start + s.walk_s) * 1000, start)}
                 </small>
-                {s.name.replace(/ · .*/, "")}
+                {s.kind === "screen" ? "入楼初检" : s.name.replace(/ · .*/, "")}
               </button>
             ))}
           </div>

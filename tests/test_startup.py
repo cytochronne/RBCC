@@ -1,5 +1,6 @@
 """GateMate has a single Baiyun web application at both supported URLs."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -30,8 +31,10 @@ class WebStartup(unittest.TestCase):
             (b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{}}}', False),
             (
                 b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{},"/api/v2/t2/ticket/scan":{}}}',
-                True,
+                False,
             ),
+            (json.dumps({**main.app.openapi(), "info": {"version": "2.0.0"}}).encode(), False),
+            (json.dumps(main.app.openapi()).encode(), True),
             (b"not an API", False),
         ]:
             with patch.object(launcher, "urlopen", return_value=BytesIO(endpoints)):

@@ -10,6 +10,7 @@ import {
   Route,
 } from "lucide-react";
 import type { layout } from "../indoor/plan";
+import { MapSymbols } from "./MapSymbols";
 import "./camera.css";
 
 export type Pin = {
@@ -65,7 +66,6 @@ export function Scene({
   const latest = useRef({ overlay, onPick, focusPoint, pan, top, mode });
   latest.current = { overlay, onPick, focusPoint, pan, top, mode };
   const { floor, t2, gate } = view;
-  const [x, y, z] = focusPoint ?? [];
   const hasRoute = overlay.lines.some((path) => path.length >= 2);
   const hasTraveler = !!overlay.traveler;
 
@@ -113,10 +113,10 @@ export function Scene({
 
   useEffect(() => engine.current?.update(overlay), [overlay]);
   useEffect(() => {
-    if (x == null || y == null || z == null) return;
+    if (!focusPoint) return;
     setMode("free");
-    engine.current?.focus([x, y, z]);
-  }, [x, y, z, floor, t2, gate]);
+    engine.current?.focus(focusPoint);
+  }, [focusPoint, floor, t2, gate]);
   useEffect(() => {
     if (
       (mode === "follow" && !hasTraveler) ||
@@ -133,6 +133,7 @@ export function Scene({
   }
   return (
     <>
+      <MapSymbols />
       <div ref={host} className="scene-host" aria-label="3D terminal model" />
       {error || status ? (
         <div className="scene-status" role="status">

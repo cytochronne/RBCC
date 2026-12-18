@@ -12,13 +12,17 @@ from urllib.request import urlopen
 
 import uvicorn
 
+from . import WEB_VERSION
+
 
 def ready(url):
     try:
         with urlopen(url + "openapi.json", timeout=0.5) as response:
             schema = json.load(response)
             endpoints = ("/api/v2/t2/plan", "/api/v2/t2/ask", "/api/v2/t2/ticket/scan")
-            return all(path in schema["paths"] for path in endpoints)
+            return schema["info"]["version"] == WEB_VERSION and all(
+                path in schema["paths"] for path in endpoints
+            )
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

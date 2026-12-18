@@ -1,5 +1,5 @@
-// Derive the routing graph from the same (unchanged) T2 plan the renderer uses.
-// Deduplicate the public-side procedures and the independent pier paths.
+// Derive the routing graph from the same T2 plan the renderer uses. Public
+// procedures and airside pier paths join at a named, aligned landing.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -12,14 +12,20 @@ const bundle = await build({
   platform: "node",
   format: "esm",
 });
-const { defaults, gates, plan } = await import(
+const { defaults, gates, departureIslands, plan } = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
 const hash = createHash("sha256");
-for (const file of ["architecture.ts", "terminal.ts", "osm.json", "plan.ts"])
+for (const file of [
+  "architecture.ts",
+  "mobility.ts",
+  "terminal.ts",
+  "osm.json",
+  "plan.ts",
+])
   hash.update(readFileSync(dir + file));
-const routes = {},
+const routes = new Map(),
   procedures = {},
   piers = {},
   instructions = {};
@@ -29,57 +35,77 @@ const uniq = (target, key, data) => {
   target[key] = data;
 };
 const round = (x) => Math.round(x * 10000) / 10000;
-for (const { ref: gate } of gates) {
-  for (const origin of ["B1", "1F", "3F"])
-    for (const accessible of [false, true])
+
+function encode(step) {
+  const { id, f, kind, minutes } = step.poi;
+  const info = { id, f, kind, name: step.name, desc: step.desc };
+  const key = JSON.stringify(info);
+  if (!routes.has(key)) {
+    const index = String(routes.size);
+    routes.set(key, index);
+    instructions[index] = info;
+  }
+  // The target is arrival at the scanner. Waiting, scanning and boarding
+  // after arrival do not consume any of the pre-cutoff allowance.
+  return {
+    poi: routes.get(key),
+    path: step.path.map((pt) => pt.map(round)),
+    service: ["gate", "wait"].includes(kind) ? 0 : Math.round(minutes * 60),
+    next: step.next,
+  };
+}
+
+function record(prefs, key) {
+  const p = plan(prefs);
+  if (p.error) throw Error(p.error);
+  if (prefs.counter !== "auto" && p.counter.group !== prefs.counter)
+    throw Error("Unexpected check-in island for " + key);
+  if (p.steps.filter((s) => s.poi.kind === "screen").length !== 1)
+    throw Error("Expected one entrance check for " + key);
+  const sequence = p.steps.filter((s) => s.poi.kind !== "board").map(encode);
+  const split = sequence.findIndex((s) => s.next === p.air);
+  if (split < 1) throw Error("Missing airside transfer");
+  const landing = instructions[sequence[split].poi].id;
+  uniq(procedures, key, sequence.slice(0, split + 1));
+  uniq(piers, prefs.gate + "/" + landing, sequence.slice(split + 1));
+  return landing;
+}
+
+// Determine every possible landing once per departure area, then compute
+// each remaining pier once per landing, independently of the check-in island.
+for (const area of ["A", "B"]) {
+  const [first, ...others] = gates.filter((g) => g.ref.startsWith(area));
+  const banks = departureIslands(area === "A");
+  const samples = new Map();
+  for (const origin of ["B2", "B1", "1F", "3F"])
+    for (const mode of ["auto", "lift", "stairs"])
       for (const bag of [false, true])
         for (const online of [false, true]) {
-          const p = plan({
-            ...defaults,
-            origin,
-            accessible,
-            gate,
-            online,
-            bag,
-          });
-          if (p.error) throw Error(p.error);
-          const sequence = p.steps
-            .filter((s) => s.poi.kind !== "board")
-            .map((s) => {
-              const { id, f, kind, minutes } = s.poi;
-              const key = [id, s.name, s.desc].join(":");
-              if (!(key in routes)) {
-                routes[key] = String(Object.keys(routes).length);
-                instructions[routes[key]] = {
-                  id,
-                  f,
-                  kind,
-                  name: s.name,
-                  desc: s.desc,
-                };
-              }
-              // The target is arrival at the scanner. Waiting, scanning and boarding
-              // after arrival do not consume any of the pre-cutoff allowance.
-              const service = ["gate", "wait"].includes(kind)
-                ? 0
-                : Math.round(minutes * 60);
-              return {
-                poi: routes[key],
-                path: s.path.map((pt) => pt.map(round)),
-                service,
-                next: s.next,
-              };
-            });
-          const split = sequence.findIndex((s) => s.next === p.air);
-          if (split < 1) throw Error("Missing airside transfer");
-          const key = [gate[0], origin, +accessible, +bag, +online].join("/");
-          uniq(procedures, key, sequence.slice(0, split + 1));
-          uniq(
-            piers,
-            [gate, instructions[sequence[split].poi].id].join("/"),
-            sequence.slice(split + 1),
-          );
+          const needsDesk = !online || bag || area === "A";
+          for (const counter of needsDesk ? ["auto", ...banks] : ["auto"]) {
+            const prefs = {
+              ...defaults,
+              gate: first.ref,
+              origin,
+              accessible: mode === "lift",
+              stairs: mode === "stairs",
+              bag,
+              online,
+              counter,
+            };
+            // Preserve keys used by clients without the new options.
+            const parts = [area, origin, +prefs.accessible, +bag, +online];
+            if (prefs.stairs) parts.push("stairs");
+            if (counter !== "auto") parts.push(counter);
+            const key = parts.join("/");
+            const landing = record(prefs, key);
+            samples.set(landing, { prefs, key });
+          }
         }
+  for (const { ref: gate } of others)
+    for (const [landing, { prefs, key }] of samples)
+      if (record({ ...prefs, gate }, key) !== landing)
+        throw Error("Inconsistent landing for " + gate);
 }
 const data = {
   source_sha256: hash.digest("hex"),

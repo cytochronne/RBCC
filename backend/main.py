@@ -9,13 +9,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import accounts, tickets
+from . import WEB_VERSION, accounts, tickets
 from .navigation import access, t2
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
-app = FastAPI(title="GateMate | Baiyun T2", version="2.0.0")
+app = FastAPI(title="GateMate | Baiyun T2", version=WEB_VERSION)
 
 
 def connect():

@@ -127,3 +127,103 @@
     0 0 0 5px #e65b3024;
   pointer-events: none;
 }
+.scene-host {
+  background:
+    radial-gradient(#8ca4c33b 0.8px, transparent 1px) center / 22px 22px,
+    radial-gradient(ellipse at 48% 35%, #fafcff, #e5edf7);
+}
+.scene-labels .scene-poi,
+.scene-host .scene-labels .scene-pin {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  max-width: 62cqw;
+  font:
+    650 12px/1.25 "PingFang SC",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif;
+}
+.scene-labels .scene-poi[hidden],
+.scene-host .scene-labels .scene-pin[hidden] {
+  display: none;
+}
+.scene-labels .scene-poi {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: #243950;
+  background: #fffffffa;
+  border: 1px solid #c8d6e7;
+  border-radius: 9px;
+  box-shadow: 0 2px 5px #1e3d6224;
+  pointer-events: auto;
+  min-height: 0;
+  --poi-ink: #265aca;
+}
+.scene-labels .scene-poi span,
+.scene-labels .scene-pin span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.scene-labels .scene-poi svg {
+  width: 14px;
+  height: 14px;
+  color: var(--poi-ink);
+}
+.scene-labels
+  .scene-poi:is(
+    [data-kind="access"],
+    [data-kind="wheelchair"],
+    [data-kind="lift"],
+    [data-kind="wc"],
+    [data-kind="escalator"],
+    [data-kind="stairs"],
+    [data-kind="walkway"]
+  ) {
+  --poi-ink: #067d77;
+}
+.scene-labels
+  .scene-poi:is(
+    [data-kind="cafe"],
+    [data-kind="food"],
+    [data-kind="shop"],
+    [data-kind="screen"]
+  ) {
+  --poi-ink: #b35c0b;
+}
+.scene-labels
+  .scene-poi:is(
+    [data-kind="family"],
+    [data-kind="lounge"],
+    [data-kind="security"],
+    [data-kind="border"]
+  ) {
+  --poi-ink: #7044bb;
+}
+.scene-labels .scene-poi[data-kind="pharmacy"] {
+  --poi-ink: #ce4154;
+}
+.scene-labels .scene-poi[data-kind="counter"] {
+  font-size: 11px;
+  height: 20px;
+  border-radius: 6px;
+  padding: 0 2px;
+}
+.scene-labels .scene-poi:hover:not(:disabled),
+.scene-labels .scene-poi:focus-visible,
+.scene-labels .scene-poi.poi-selected {
+  background: #173363;
+  color: white;
+  border-color: white;
+  --poi-ink: #afddff;
+}
+.scene-labels .scene-poi.poi-selected {
+  box-shadow:
+    0 0 0 3px #2266dd42,
+    0 4px 7px #11366533;
+}

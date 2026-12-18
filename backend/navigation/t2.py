@@ -1,7 +1,7 @@
-"""Baiyun T2 gate itineraries on the supplied lightweight terminal model.
+"""Baiyun T2 gate itineraries on the illustrative terminal model.
 
 The only positional handoff is a passenger-selected public entrance. No
-geographic coordinate is projected onto the historical, unsurveyed model.
+geographic coordinate is projected onto the unsurveyed model.
 """
 
 import json
@@ -9,6 +9,7 @@ import math
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -68,10 +69,12 @@ class Selection(Data):
 
 class Trip(Data):
     gate: str = Field(pattern=r"^[AB][0-9]{2,3}(?:,[AB]?[0-9]{2,3})?$")
-    origin: Literal["B1", "1F", "3F"]
+    origin: Literal["B2", "B1", "1F", "3F"]
     online: bool = False
     bag: bool = True
     step_free: bool = False
+    stairs: bool = False
+    island: str | None = Field(default=None, pattern=r"^[C-HJ-NPQ]$")
     start_at: AwareDatetime
     cutoff_at: AwareDatetime
     buffer_min: int = Field(default=10, ge=0, le=120)
@@ -137,7 +140,17 @@ def corridor(q):
     """Build a directed corridor through mandatory controls with a shopping alternative."""
     data = graph()
     key = f"{q.gate[0]}/{q.origin}/{int(q.step_free)}/{int(q.bag)}/{int(q.online)}"
-    prefix = data["procedures"][key]
+    # Account-level step-free constraints always take precedence, including
+    # when an itinerary was first submitted from a guest session.
+    if q.stairs and not q.step_free:
+        key += "/stairs"
+    if q.island:
+        key += "/" + q.island
+    prefix = data["procedures"].get(key)
+    if not prefix:
+        # The exported combinations only include islands in the correct area
+        # and omit desk selection for online domestic trips without baggage.
+        raise HTTPException(422, "所选值机岛不适用于本次行程，请重新选择或使用自动分配。")
     info = data["instructions"]
     landing = info[prefix[-1]["poi"]]["id"]
     pier = data["piers"].get(f"{q.gate}/{landing}")
@@ -152,11 +165,11 @@ def corridor(q):
 
     def connect(src, dst, path, label, kind="walk", service=0):
         edge_id = f"e{len(edges)}"
-        distance = sum(math.dist(a, b) for a, b in zip(path, path[1:])) / SCALE
+        distance = sum(math.dist(a, b) for a, b in pairwise(path)) / SCALE
         edges.append(Edge(
             id=edge_id, src=src, dst=dst, distance_m=distance, extra_s=service,
             via_m=[xyz(point) for point in path[1:-1]], kind=kind,
-            step_free=kind != "escalator",
+            step_free=kind not in {"escalator", "stairs"},
         ))
         labels[edge_id] = label
 
@@ -166,7 +179,7 @@ def corridor(q):
         path, floor = step["path"], step["f"]
         assert nodes[previous] == Node(floor=floor, xyz_m=xyz(path[0]))
         transfer = step.get("next")
-        if len(path) > 1:
+        if len(path) > 1 or (not transfer and step["service"]):
             dest = node(f"p{index}", floor, path[-1])
             connect(previous, dest, path, step, service=0 if transfer else step["service"])
             if transfer == "4F" and q.shops:
@@ -181,10 +194,10 @@ def corridor(q):
             previous = dest
         if transfer:
             dest = node(f"landing{index}", transfer, path[-1])
-            kind = "elevator" if step["kind"] == "lift" else "escalator"
+            kind = "elevator" if step["kind"] == "lift" else step["kind"]
             connect(previous, dest, [path[-1]], step, kind, step["service"])
             previous = dest
-        if step["kind"] in {"checkin", "bag", "customs", "border", "security"}:
+        if step["kind"] in {"screen", "checkin", "bag", "customs", "border", "security"}:
             checkpoints.append(previous)
     floors = sorted({n.floor for n in nodes.values()})
     pack = Manifest(
@@ -257,6 +270,16 @@ def explain(query: Question, result: Result, config: tuple[str, str, str]) -> st
     china = timezone(timedelta(hours=8))
     schedule = result.schedule
     trip = query.trip
+
+    def public_name(stage: Stage) -> str:
+        # Keep the desk/lane identifier for directions; omit support-specific
+        # qualifiers which were automatically selected from the private profile.
+        if stage.kind == "security":
+            return stage.name.removesuffix(" · 无障碍通道")
+        if stage.kind == "checkin":
+            return stage.name.replace("低位值机", "值机")
+        return stage.name
+
     summary = {
         "gate": trip.gate,
         "terminal_entry": trip.start_at.astimezone(china).isoformat(),
@@ -265,7 +288,7 @@ def explain(query: Question, result: Result, config: tuple[str, str, str]) -> st
         "buffer_min": trip.buffer_min,
         "margin_s_before_cutoff": schedule.margin_s,
         "status": schedule.status,
-        "steps": [[s.floor, s.name, s.walk_s, s.service_s] for s in result.stages],
+        "steps": [[s.floor, public_name(s), s.walk_s, s.service_s] for s in result.stages],
     }
     instructions = (
         "你是 GateMate 白云机场 T2 行程助手。只根据下面的估算行程用用户的语言简洁回答。"

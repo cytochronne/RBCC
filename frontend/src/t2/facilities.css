@@ -1,0 +1,232 @@
+.t2-dialog .trip-preferences {
+  margin: 8px 0 12px;
+  border-block: 1px solid var(--border);
+  padding: 9px 0;
+  font-size: 13px;
+}
+.trip-preferences summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.trip-preferences summary span {
+  float: right;
+  color: var(--sub);
+  font-size: 12px;
+}
+.t2-shell .open-directory,
+.t2-preview-poi,
+.map-floor-name {
+  position: absolute;
+  background: #fffffffa;
+  box-shadow: 0 3px 15px #132f4b12;
+  border: 1px solid #132f4b20;
+  border-radius: 12px;
+}
+.t2-shell .open-directory {
+  right: 121px;
+  top: 14px;
+  font-size: 13px;
+  height: 39px;
+  padding: 0 12px;
+  color: #254a82;
+  gap: 6px;
+}
+.t2-shell .open-directory svg,
+.t2-discover .t2-row svg,
+.t2-preview-poi svg {
+  width: 17px;
+  height: 17px;
+}
+.t2-discover {
+  width: min(475px, 94vw);
+  max-width: 94vw;
+  max-height: 85dvh;
+  color: var(--ink);
+  border: 0;
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 12px 60px #142b4833;
+}
+.t2-discover[open] {
+  display: flex;
+  flex-direction: column;
+}
+.t2-discover::backdrop {
+  background: #1129456b;
+  backdrop-filter: blur(3px);
+}
+.find-poi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f2f6fc;
+  border: 1px solid #dde6f2;
+  border-radius: 12px;
+  padding: 0 12px;
+  margin: 12px 0;
+}
+.find-poi:focus-within {
+  border-color: #708ecd;
+  box-shadow: 0 0 0 2px #255dd919;
+}
+.find-poi svg {
+  color: var(--sub);
+  width: 18px;
+}
+.find-poi input {
+  width: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 11px 0;
+  outline: none;
+  background: transparent;
+  border: 0;
+  font-size: 15px;
+}
+.find-poi select {
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  font-size: 13px;
+  padding: 3px 0 3px 8px;
+}
+.poi-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.poi-filters button {
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 14px;
+}
+.poi-filters button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+}
+.poi-count {
+  color: var(--sub);
+  font-size: 12px;
+  margin: 16px 0 5px;
+}
+.poi-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  height: min(43dvh, 360px);
+  scrollbar-width: thin;
+}
+.poi-list button {
+  border: 0;
+  border-bottom: 1px solid #edf1f8;
+  width: 100%;
+  padding: 12px 5px;
+  font-size: 14px;
+  border-radius: 0;
+  display: flex;
+  text-align: left;
+}
+.poi-list button span {
+  flex: 1;
+}
+.poi-list button small,
+.t2-preview-poi small {
+  color: #466080;
+  background: #f2f6fb;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.poi-list button svg:first-child {
+  color: var(--blue);
+  width: 18px;
+}
+.poi-list button svg:last-child {
+  width: 15px;
+  color: #74849e;
+}
+.poi-list p {
+  color: var(--sub);
+  text-align: center;
+  margin-top: 25px;
+}
+.t2-preview-poi {
+  left: 15px;
+  bottom: 46px;
+  width: min(324px, calc(100% - 30px));
+  padding: 11px 15px;
+  z-index: 2;
+}
+.t2-preview-poi .t2-row {
+  justify-content: start;
+  gap: 8px;
+}
+.t2-preview-poi .t2-row button {
+  margin-left: auto;
+}
+.t2-preview-poi p {
+  color: #4a607d;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.56;
+}
+.t2-preview-poi .apply-bank {
+  border: 0;
+  padding: 6px 0 0;
+  font-size: 13px;
+  color: var(--blue);
+}
+.map-floor-name {
+  left: 14px;
+  bottom: 36px;
+  padding: 8px 13px;
+  font-size: 12px;
+  color: #445a78;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-floor-name strong {
+  font-size: 15px;
+  color: #204583;
+}
+@container (max-width: 750px) {
+  .t2-shell .open-directory span {
+    display: none;
+  }
+  .t2-shell .open-directory {
+    width: 38px;
+    padding: 0;
+  }
+}
+@container (max-width: 630px) {
+  .t2-shell .open-directory {
+    top: 8px;
+    right: 80px;
+    width: 34px;
+  }
+  .map-floor-name {
+    display: none;
+  }
+  .t2-preview-poi {
+    left: 8px;
+    width: calc(100% - 16px);
+    bottom: 76px;
+    padding: 8px 12px;
+  }
+}
+@container (max-width: 356px) {
+  .t2-shell .open-directory {
+    right: auto;
+    left: 7px;
+    top: 52px;
+    height: 32px;
+  }
+  .t2-map .t2-floors button,
+  .t2-map .t2-views button {
+    min-width: 26px;
+    padding: 0 4px;
+  }
+}

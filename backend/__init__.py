@@ -5,6 +5,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+WEB_VERSION = "2.1.0"
+
 
 def load_local_settings(path: Path):
     allowed = {

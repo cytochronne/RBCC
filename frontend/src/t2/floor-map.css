@@ -6,8 +6,8 @@
   user-select: none;
   color: #182238;
   background:
-    radial-gradient(#dce3ed 0.7px, transparent 0.9px) 0 0/20px 20px,
-    #faf9f6;
+    radial-gradient(#cbd9e7 0.7px, transparent 0.9px) 0 0/18px 18px,
+    #edf3f9;
 }
 
 .t2-floor-map > svg {
@@ -19,6 +19,23 @@
   outline-offset: -4px;
 }
 
+.t2-floor-map .fm-art {
+  text-anchor: middle;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.t2-floor-map svg:not(.fm-detailed) .fm-fine {
+  display: none;
+}
+.t2-floor-map [data-poi] {
+  cursor: pointer;
+}
+.t2-floor-map [data-poi]:hover {
+  filter: brightness(0.89);
+}
+.t2-floor-map [data-poi]:hover .fm-target {
+  fill: #2875e93b;
+}
 .t2-floor-map > svg:active {
   cursor: grabbing;
 }
@@ -72,14 +89,12 @@
 }
 
 .t2-floor-map .fm-caption.fm-ambient {
-  color: #526680;
-  background: transparent;
-  border-color: transparent;
-  text-shadow:
-    0 1px white,
-    0 -1px white,
-    1px 0 white,
-    -1px 0 white;
+  color: #394f6a;
+  background: #ffffffed;
+  border-color: #c4d3e591;
+  font-size: 11.5px;
+  font-weight: 580;
+  box-shadow: 0 1px 3px #334e6a14;
 }
 
 .t2-floor-map .fm-caption.fm-active {

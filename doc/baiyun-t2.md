@@ -6,7 +6,7 @@
 
 1. 上传机票或登机牌图片，核对自动填写的航班号、登机口和截止时间，也可手动填写。按需要选择托运、线上值机和无台阶偏好。时间以北京时间为准。
 2. 把广州的公共地标作为起点，确认授权后搜索。下车点必须经旅客确认。公交方案须包含公共交通且能解析全程，含铁路或出租车的方案会跳过。驾车和步行只使用当前查询耗时，选未来时间不会获得未来路况预测。
-3. 机场北站接 B1，出发层接 3F。室内起步时间为高德预计抵达时间加换乘预留，默认 5 分钟，可修改。若直接填入时间，选择 B1、1F 或 3F 的室内起点，填入已经计入换乘的到达时间。修改出发区时需重新确认适用的下车点。
+3. 机场北站接 B1，出发层接 3F。室内起步时间为高德预计抵达时间加换乘预留，默认 5 分钟，可修改。若直接填入时间，选择 B2 停车区、B1 地铁出站口、1F 接驳下客点或 3F 出租车下客点，填入已经计入换乘的到达时间。修改出发区时需重新确认适用的下车点。
 4. 在时间线上点击步骤，地图显示该楼层并突出所选路段。拖动旋转、右键平移、滚轮缩放。2D 与 3D 共用行程。静态步骤标记仅用于查看路线，不代表定位。
 5. 国际出发最多选择 5 项免税区停留。系统会考虑营业时间和登机预留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，需确认后才会应用。问答不会自动修改行程。
 6. 高德导航或地图嵌入由用户单独打开，会向高德发送起终点坐标并重新算路。当前计划仍以查询时的路线为准。
@@ -31,11 +31,27 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 - 接受 JPG、PNG、WebP 和 HEIC 静态图片。未登录且无访客会话返回 401，超过 10 MB 或 2400 万像素返回 413，格式不支持返回 415，无法获取有效字段返回 422。每个 IP 每分钟最多 10 次请求，限流或引擎忙时返回 429。
 - 后端在内存中解码图片和识别文字。图片不会转发给高德或聊天模型，不保存原图和全文。可预先遮挡姓名、证件、票号和条码。航班号仅用于页面显示，行程计算继续使用核对后的登机口和时间。
 
+## 地图和动线
+
+查看实际界面截图：[3F 出发大厅](images/t2-departures.png) · [从 B2 停车区开始的行程](images/t2-parking.png) · [手机上查找轮椅服务点](images/t2-assistance.png)
+
+点击放大镜可跨层搜索设施和柜台。搜索结果只用于查看位置，选择适用的值机岛后可明确要求重算行程。柜台、初检、安检、换层节点使用同一套局部坐标，放大地图可查看独立柜台。缩小后按岛归并。查找轮椅服务点无需声明身份。申请协助、领取或归还实物仍需联系航司或现场人员。
+
+| 楼层 | 地图内容 |
+| --- | --- |
+| B2 | 停车示意层。东西区、无障碍泊位、步行过街、连廊初检、换乘与缴费 |
+| B1 | 机场北地铁站、城际换乘方向、出站闸机和连廊初检 |
+| 1F | 行李转盘示例 31–38、出租车候车、巴士下客、入口与交通中心 |
+| 2F / 4F | 保留原 68 个登机口点位、候机区、指廊与自动步道 |
+| 3F | 41–48 号入口与初检、13 个双面值机岛、天空舞台、分流闸口、国内安检和国际联检 |
+
+[来源核对和建模假设](baiyun-t2-sources.md)。3F 参照项目 T2 Walk 的岛序，每侧 12 个窗口，统一编号 01–24，两侧不会重号。11 和 23 为低位柜台。岛侧通道与行李带分开。按常规未线上值机、无托运的默认方案，B251 从 H10 至正式安检约 290 米，A152 从 N10 经联检至正式安检约 312 米。以上均为示意路网的步行距离。
+
 ## 数据边界
 
 | 对象 | 依据与限制 |
 | --- | --- |
-| 机场壳体和登机口 | 来自本仓库历史版本 [47d4603](https://github.com/cytochronne/RBCC/tree/47d4603/frontend/src/indoor) 的原始四个源文件，未新建机场模型。原数据用 [OSM 外轮廓](https://www.openstreetmap.org/way/469913790) 筛选 68 个点位，B255/B256 与 B269/B270 各共用一点。实际航班、停机位及登机口归属未经现场复核。 |
+| 机场壳体和登机口 | 公共区按楼层重新建模，候机层保留[原坐标系](https://github.com/cytochronne/RBCC/tree/47d4603/frontend/src/indoor)。原数据用 [OSM 外轮廓](https://www.openstreetmap.org/way/469913790) 筛选 68 个点位，B255/B256 与 B269/B270 各共用一点。实际航班、停机位及登机口归属未经现场复核。 |
 | 空间 | 按 [南航 T2 说明](https://www.csair.com/cn/tourguide/faq/airport/free-zhongzhuan.shtml)，机场北地铁站在 GTC 地下一层，三层公众区办理值机。东五、东六和东连廊三层也有国际出发，北指廊四层有国际出发。原模型沿用 A 国际 4F、B 国内 2F 的简化分区，不能用于现场逐米导航。 |
 | 免税 | [机场商店目录](https://www.baiyunport.com/byairport-web/shops?type=4)列出 TUMI、COACH、MCM、MARCJACOBS、菲拉格慕、Chloe、免税精品、免税香化和免税烟酒综合。最后一项为全天，其余参考 07:00–23:00。部分品牌仅给出国际出发集中区。统一使用国际查验后 3F 模型通道的区域示意点，不推断逐店坐标、库存或旅客购物资格。历史 4F 商铺保留外形并使用普通商店标识。 |
 | 室外 | 高德提供 [地点搜索](https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch)、[驾车](https://lbs.amap.com/api/webservice/guide/api/newroute)、[公交和步行](https://lbs.amap.com/api/webservice/guide/api/direction/)、[路线嵌入](https://lbs.amap.com/api/uri-api/guide/embedded-map/embedded-route)和[导航跳转](https://lbs.amap.com/api/uri-api/guide/travel/route)。可分别查看 [42 号门](https://ditu.amap.com/place/B0FFJH93X0) 和 [48 号门](https://ditu.amap.com/place/B0FFJH93X7)。终点需由旅客核对。高德 GCJ-02 坐标不投射进室内模型。 |
@@ -64,6 +80,8 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
   "online": false,
   "bag": true,
   "step_free": false,
+  "stairs": false,
+  "island": "N",
   "start_at": "2026-12-18T10:00:00+08:00",
   "cutoff_at": "2026-12-18T11:30:00+08:00",
   "buffer_min": 10,
@@ -71,9 +89,11 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 }
 ```
 
+`origin` 接受 B2、B1、1F、3F。`island` 省略时自动选岛，国内可选 C、D、E、F、G、H、J，国际可选 K、L、M、N、P、Q。模拟分区不对应实际承运人。国内线上值机且无托运时不传岛号。`stairs: true` 优先楼梯，无台阶偏好或账号限制始终改走直梯。入口检查 `screen` 和出发安检 `security` 分别计时。
+
 调用方用高德到达时间加换乘预留得到 `start_at`。室内接口只接收入口、时间及选项，拒绝任意路网或店面坐标。时间须带时区，起点与登机截止相差不超过 24 小时。室外查询不保存到行程库，限流按 IP 和接口各 10 次/分钟。401 表示会话失效，422 表示输入或路线不可用，429 表示请求过快或配额受限，502/503/504 分别提示上游响应、配置或超时问题。
 
-`frontend/tools/export-t2.mjs` 从原 `plan.ts` 导出 48 组公共区流程、167 条从换层点到机位的路径。每米为 0.4 场景单位。`backend/navigation/t2.py` 组合定向走廊、必经检查点和可选免税区路径。`backend/navigation/itinerary.py` 调用原 `algorithms.handoff.solve` 做 PAJP 时间窗与停留决策，保留每条边的路径与耗时。客户端将该结果用于时间线与地图高亮。室内图标记为 training，非实测数据。
+`frontend/tools/export-t2.mjs` 从 `plan.ts` 导出 636 组公共区流程、272 条从换层点到机位的路径。每米为 0.4 场景单位。`backend/navigation/t2.py` 组合定向走廊、必经检查点和可选免税区路径。`backend/navigation/itinerary.py` 调用原 `algorithms.handoff.solve` 做 PAJP 时间窗与停留决策，保留每条边的路径与耗时。客户端将该结果用于时间线与地图高亮。室内图标记为 training，非实测数据。
 
 ## 回归
 
@@ -88,4 +108,4 @@ pnpm build
 cd ..
 ```
 
-修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。先运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应及嵌入页面。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标验证三个模式，再核对真实下客点与现场接驳。
+修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。先运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应及嵌入页面。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标验证三个模式，再核对真实下客点与现场接驳。

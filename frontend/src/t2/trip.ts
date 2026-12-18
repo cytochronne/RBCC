@@ -1,4 +1,9 @@
-import type { Floor, P, Prefs } from "../indoor/plan";
+import {
+  departureIslands,
+  type Floor,
+  type P,
+  type Prefs,
+} from "../indoor/plan";
 export type Shop = {
   id: string;
   name: string;
@@ -17,12 +22,15 @@ export type Catalog = {
 export type Selection = { id: string; minutes: number };
 export type Origin = Prefs["origin"];
 export const entrances: Record<Origin, string> = {
-  "3F": "3F 出发大厅",
-  B1: "B1 机场北站",
-  "1F": "1F 接驳下客点",
+  "3F": "3F 出租车 · 出发层下客点",
+  B1: "B1 地铁 · 机场北站",
+  "1F": "1F 巴士 · 接驳下客点",
+  B2: "B2 自驾 · 停车区（示意）",
 };
 export type Settings = {
   flight_number?: string;
+  island?: string;
+  stairs?: boolean;
   origin: Origin;
   gate: string;
   online: boolean;
@@ -32,6 +40,10 @@ export type Settings = {
   start_at: string;
   cutoff_at: string;
   transfer: number;
+};
+export const availableIslands = (s: Settings) => {
+  if (!s.gate || (s.gate.startsWith("B") && s.online && !s.bag)) return [];
+  return departureIslands(s.gate.startsWith("A"));
 };
 export type Stage = {
   kind: string;
@@ -111,6 +123,11 @@ export function tripInput(
     online,
     bag,
     step_free,
+    ...(settings.stairs && !step_free && { stairs: true }),
+    ...(settings.island &&
+      availableIslands(settings).includes(settings.island) && {
+        island: settings.island,
+      }),
     cutoff_at: cutoff_at + "+08:00",
     start_at: new Date(start).toISOString(),
     buffer_min,

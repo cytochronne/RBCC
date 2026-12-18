@@ -40,7 +40,9 @@ def check(page, width):
     expect(page.locator(".t2-timeline")).to_have_count(0)
     expect(button("下一步 · 前往机场")).to_be_disabled()
     page.get_by_role("combobox", name="登机口").select_option("A152")
-    page.get_by_label("登机截止").fill("2026-12-18T11:30")
+    # With the entrance check and longer walk, leave a 45-minute window
+    # after the delay so the direct route fits but misses the 10-minute buffer.
+    page.get_by_label("登机截止").fill("2026-12-18T11:45")
     page.get_by_label("有托运").check()
     capture("ticket")
     button("下一步 · 前往机场").click()
@@ -145,7 +147,7 @@ def check(page, width):
     dialog = page.get_by_role("dialog", name="行程设置")
     dialog.get_by_role("combobox", name="登机口").select_option("B251")
     dialog.get_by_role("combobox", name="室内起点").select_option("B1")
-    dialog.get_by_label("无台阶").check()
+    dialog.get_by_role("checkbox", name="无台阶").check()
     domestic = plan(lambda: button("更新行程").click())
     assert domestic["step_free"] and not domestic["schedule"]["visits"]
     assert any(s["kind"] == "lift" for s in domestic["stages"])

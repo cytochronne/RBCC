@@ -461,7 +461,19 @@ export function Access({
               onChange={(e) => setArrival(e.target.value)}
             />
           </label>
-          <p>请计入从下车点走到室内起点的时间。</p>
+          <p>
+            {entry === "3F"
+              ? "从" +
+                (international ? "48" : "42") +
+                " 号门外开始，包含下车、进门和初检。"
+              : entry === "B2"
+                ? "从" +
+                  (international ? "东" : "西") +
+                  "侧停车区步行至交通中心。停车层和车位为示意。"
+                : entry === "B1"
+                  ? "从机场北地铁出站口开始，经过连廊初检后上楼。"
+                  : "从巴士下客点开始，经过入口初检后上楼。"}
+          </p>
           {!canApply && (
             <p role="alert">请核对到达日期，与登机截止的间隔需在 24 小时内。</p>
           )}

@@ -2,6 +2,7 @@ import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { View, Overlay, Engine } from "./Scene";
 import { makeFloor } from "../indoor/architecture";
+import { mapLabels } from "./map-labels";
 import type { Floor } from "../indoor/plan";
 
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
@@ -122,17 +123,15 @@ export async function mount(
   }
   let renderer: T.WebGLRenderer;
   try {
-    renderer = new T.WebGLRenderer({ antialias: true });
+    renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   } catch (e) {
     release(model);
     throw e;
   }
 
   const scene = new T.Scene();
-  scene.background = new T.Color(0xeaf0f6);
-  const light = new T.DirectionalLight(0xfff9e8, 1.85);
-  light.position.set(30, 70, 35);
-  scene.add(model, new T.HemisphereLight(0xffffff, 0xd1def2, 1.92), light);
+  const light = new T.DirectionalLight(0xfff7e7, 1.78);
+  scene.add(model, new T.HemisphereLight(0xf9fcff, 0xc0d9fa, 1.85), light);
   {
     // The supplied architecture is static. Bake its shadows once per floor.
     renderer.shadowMap.enabled = true;
@@ -140,12 +139,16 @@ export async function mount(
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     light.castShadow = true;
-    light.position.set(-240, 525, 230);
+    // Centre the shadow frustum on this floor, including the extended plaza.
+    const radius = scale * 0.56;
+    light.target.position.copy(center);
+    scene.add(light.target);
+    light.position.set(-240, 525, 230).add(center);
     Object.assign(light.shadow.camera, {
-      left: -390,
-      right: 390,
-      top: 390,
-      bottom: -390,
+      left: -radius,
+      right: radius,
+      top: radius,
+      bottom: -radius,
       near: 1,
       far: 1100,
     });
@@ -154,6 +157,14 @@ export async function mount(
     light.shadow.mapSize.set(size, size);
     light.shadow.bias = -0.00012;
     light.shadow.normalBias = 0.1;
+    const ground = new T.Mesh(
+      new T.PlaneGeometry(scale * 1.5, scale * 1.5),
+      new T.ShadowMaterial({ color: 0x365c89, opacity: 0.19 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(center.x, bounds.min.y - 5, center.z);
+    ground.receiveShadow = true;
+    scene.add(ground);
   }
   const route = routeLayer(scene);
   const selected = routeLayer(scene, true);
@@ -172,9 +183,10 @@ export async function mount(
   const labels = document.createElement("div");
   labels.className = "scene-labels";
   el.append(canvas, labels, dot);
+  const markers = mapLabels(labels, view, pick);
 
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, scale * 10);
-  const oblique = new T.Vector3(0.13, 1.04, 1).normalize();
+  const oblique = new T.Vector3(0.2, 1.23, 1).normalize();
   camera.position.copy(center).addScaledVector(oblique, scale * 3);
   const controls = new OrbitControls(camera, canvas);
   controls.target.copy(center);
@@ -199,7 +211,6 @@ export async function mount(
   let fit: T.Box3 | null = bounds;
   let destination: T.Vector3 | null = null;
   let focusZoom = 1;
-  const pins: { point: T.Vector3; tag: HTMLElement; half: number }[] = [];
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const screen = new T.Vector3();
   const delta = new T.Vector3();
@@ -233,12 +244,12 @@ export async function mount(
       // Ease toward the latest position only while in motion.
       const moving =
         lastFrame > 0 &&
+        now > lastFrame &&
+        now - lastFrame < 170 &&
         !reducedMotion.matches &&
         (delta.length() * camera.zoom > 0.5 ||
           Math.abs(zoomDelta) * scale > 0.5);
-      const fraction = moving
-        ? 1 - Math.exp(-Math.min(50, now - lastFrame) / 62)
-        : 1;
+      const fraction = moving ? 1 - Math.exp(-(now - lastFrame) / 62) : 1;
       camera.position.addScaledVector(delta, fraction);
       controls.target.addScaledVector(delta, fraction);
       if (zoomDelta) {
@@ -251,43 +262,8 @@ export async function mount(
     lastFrame = now;
     if (redraw) renderer.render(scene, camera);
     placeTraveler();
-    if (!redraw) return;
     redraw = false;
-    const placed: number[][] = [];
-    const topEdge = 55;
-    const lowEdge = height - 56;
-    for (const { point, tag, half } of pins) {
-      screen.copy(point).project(camera);
-      const x = (screen.x + 1) * width * 0.5,
-        y = (1 - screen.y) * height * 0.5;
-      const left = T.MathUtils.clamp(x, half + 3, width - half - 3);
-      const primary = tag.classList.contains("route-pin");
-      const padding = primary ? 4 : 10;
-      const conflicts = (bottom: number) =>
-        bottom < topEdge + 25 ||
-        bottom > lowEdge ||
-        placed.some(
-          ([a, b, r]) =>
-            Math.abs(a - left) < r + half + padding &&
-            Math.abs(b - bottom) < 24 + padding,
-        );
-      let bottom = y - 8;
-      if (primary && conflicts(bottom)) bottom = y + 32;
-      const hidden =
-        x < 0 || x > width || y < topEdge || y > height || conflicts(bottom);
-      tag.style.visibility = hidden ? "hidden" : "visible";
-      if (hidden) continue;
-      tag.style.transform =
-        "translate(" +
-        Math.round(left - half) +
-        "px," +
-        Math.round(bottom) +
-        "px) translateY(-100%)";
-      placed.push([left, bottom, half]);
-    }
-  }
-  function measurePins() {
-    for (const pin of pins) pin.half = pin.tag.offsetWidth / 2;
+    markers.draw(camera, width, height, dot.hidden ? undefined : traveler);
   }
   function centerOn(target: T.Vector3) {
     camera.position.add(delta.subVectors(target, controls.target));
@@ -335,8 +311,7 @@ export async function mount(
     camera.bottom = -height / 2;
     camera.setViewOffset(width, height, 0, 0, width, height);
     controls.minZoom = (Math.min(width, height) * 0.35) / scale;
-    controls.maxZoom = (Math.max(width, height) * 12) / scale;
-    measurePins();
+    controls.maxZoom = Math.max(22, (Math.max(width, height) * 12) / scale);
     if (fit && !fit.isEmpty()) frameBox(fit);
     else setZoom(camera.zoom);
   }
@@ -393,33 +368,10 @@ export async function mount(
   canvas.addEventListener("keydown", keydown);
   canvas.addEventListener("webglcontextlost", lost);
   resize();
-  let pinVersion = "";
   function update(data: Overlay) {
     if (route.update(data.lines)) invalidate();
     if (selected.update([data.highlighted])) invalidate();
-    const key = JSON.stringify(data.pins);
-    if (key !== pinVersion) {
-      pinVersion = key;
-      labels.replaceChildren();
-      pins.length = 0;
-      for (const p of [...data.pins].sort(
-        (a, b) => (b.priority || 0) - (a.priority || 0),
-      )) {
-        const tag = document.createElement(p.id ? "button" : "span");
-        if (p.id) {
-          tag.setAttribute("type", "button");
-          tag.onclick = () => pick(p.id!);
-        }
-        tag.textContent = p.name;
-        tag.title = p.name;
-        tag.className = p.priority ? "scene-pin route-pin" : "scene-pin";
-        tag.style.visibility = "hidden";
-        labels.appendChild(tag);
-        pins.push({ point: new T.Vector3().fromArray(p.point), tag, half: 0 });
-      }
-      measurePins();
-      invalidate();
-    }
+    if (markers.update(data)) invalidate();
     if (data.traveler) {
       const [x, y, z] = data.traveler;
       if (
@@ -432,15 +384,23 @@ export async function mount(
         traveler.set(x, y, z);
         schedule();
       }
-    } else dot.hidden = true;
+    } else if (!dot.hidden) {
+      dot.hidden = true;
+      schedule();
+    }
   }
   function focus(point: number[]) {
     follow = false;
     fit = null;
+    lastFrame = performance.now();
     destination = new T.Vector3().fromArray(point);
     focusZoom = Math.min(
       controls.maxZoom,
-      Math.max(camera.zoom, fitZoom(bounds) * 2.2),
+      Math.max(
+        camera.zoom,
+        fitZoom(bounds) * 2.2,
+        Math.min(13, Math.max(7, Math.min(width, height) / 39)),
+      ),
     );
     invalidate();
   }
