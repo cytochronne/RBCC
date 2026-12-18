@@ -1,4 +1,4 @@
-"""GateMate web service for Guangzhou Baiyun T2."""
+"""Yuntu 云途 web service for Guangzhou Baiyun T2."""
 
 import os
 import sqlite3
@@ -15,7 +15,7 @@ from .navigation import access, t2
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
-app = FastAPI(title="GateMate | Baiyun T2", version=WEB_VERSION)
+app = FastAPI(title="Yuntu 云途 | Baiyun T2", version=WEB_VERSION)
 
 
 def connect():

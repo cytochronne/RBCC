@@ -1,4 +1,4 @@
-"""Launch GateMate and open it when ready."""
+"""Launch Yuntu 云途 and open it when ready."""
 
 import argparse
 import asyncio
@@ -54,7 +54,7 @@ def main():
     cli.add_argument("--no-browser", action="store_true")
     args = cli.parse_args()
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"GateMate · Baiyun T2   {url}", flush=True)
+    print(f"Yuntu 云途 · Baiyun T2   {url}", flush=True)
     if ready(url):
         if not args.no_browser:
             webbrowser.open(url)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend import main
+from backend import accounts, main
 
 
 class PassengerTest(unittest.TestCase):
@@ -41,6 +41,19 @@ class PassengerTest(unittest.TestCase):
         self.assertNotIn("support", result.json())
         self.assertIn("HttpOnly", result.headers["set-cookie"])
         return result.json()
+
+    def test_existing_session_survives_rename_until_logout(self):
+        registered = self.register()
+        token = self.client.cookies["yuntu_session"]
+        self.client.cookies.clear()
+        self.client.cookies.set(accounts.LEGACY_COOKIE, token, domain="testserver.local")
+        self.assertEqual(self.client.get("/api/account").json(), registered)
+        self.client.post("/api/auth/logout").raise_for_status()
+        self.assertNotIn(accounts.LEGACY_COOKIE, self.client.cookies)
+        self.assertIsNone(self.client.get("/api/account").json())
+        self.client.post("/api/auth/login", json=self.credentials).raise_for_status()
+        self.assertIn("yuntu_session", self.client.cookies)
+        self.assertNotIn(accounts.LEGACY_COOKIE, self.client.cookies)
 
     def test_login_support_and_owner_isolation(self):
         user = self.register()

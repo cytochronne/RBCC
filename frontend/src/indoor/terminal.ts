@@ -1,4 +1,4 @@
-// GateMate T2 Walk, simplified for the Web model. x points east, z south.
+// T2 Walk, simplified for the Web model. x points east, z south.
 // A contiguous shell can contain several isolated passenger areas. Keep the
 // polygons, concourse centerlines and the boarding positions in the same frame.
 export type P = [number, number];

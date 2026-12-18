@@ -57,6 +57,7 @@
   gap: 8px;
 }
 .t2-brand {
+  white-space: nowrap;
   color: var(--ink);
   font-size: 22px;
   font-weight: 760;

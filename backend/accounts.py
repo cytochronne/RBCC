@@ -1,4 +1,4 @@
-"""Passenger sessions and encrypted travel support for GateMate."""
+"""Passenger sessions and encrypted travel support for Yuntu."""
 
 import hashlib
 import os
@@ -13,7 +13,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-COOKIE = "gatemate_session"
+COOKIE = "yuntu_session"
+# Accept an existing session until it expires. Only issue the new cookie.
+LEGACY_COOKIE = "gatemate_session"
 LIFETIME = 12 * 3600
 
 
@@ -105,7 +107,8 @@ def support_for(db, owner):
 
 
 def digest(request):
-    return hashlib.sha256(request.cookies.get(COOKIE, "").encode()).hexdigest()
+    token = request.cookies.get(COOKIE, request.cookies.get(LEGACY_COOKIE, ""))
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def current(db, request):
@@ -124,6 +127,8 @@ def issue(db, request, response, owner):
         "INSERT INTO web_sessions VALUES(?,?,?)",
         (hashlib.sha256(token.encode()).hexdigest(), owner, now + LIFETIME),
     )
+    if LEGACY_COOKIE in request.cookies:
+        response.delete_cookie(LEGACY_COOKIE)
     response.set_cookie(
         COOKIE,
         token,
@@ -237,6 +242,8 @@ def routes(connect):
         with closing(connect()) as db, db:
             db.execute("DELETE FROM web_sessions WHERE token=?", (digest(request),))
             response.delete_cookie(COOKIE)
+            if LEGACY_COOKIE in request.cookies:
+                response.delete_cookie(LEGACY_COOKIE)
             return {"ok": True}
 
     @api.post("/account/preferences")

@@ -1,4 +1,4 @@
-"""GateMate has a single Baiyun web application at both supported URLs."""
+"""Yuntu has a single Baiyun web application at both supported URLs."""
 
 import json
 import unittest
@@ -14,10 +14,12 @@ class WebStartup(unittest.TestCase):
     def test_single_web_app(self):
         with TestClient(main.app) as client:
             home = client.get("/")
-            self.assertIn("广州白云 T2", home.text)
+            self.assertIn("<title>Yuntu 云途 · 广州白云 T2</title>", home.text)
             self.assertEqual(home.text, client.get("/t2").text)
             self.assertNotIn("base-map", home.text)
-            self.assertIn("/api/v2/t2/plan", client.get("/openapi.json").json()["paths"])
+            schema = client.get("/openapi.json").json()
+            self.assertIn("/api/v2/t2/plan", schema["paths"])
+            self.assertEqual(schema["info"]["title"], "Yuntu 云途 | Baiyun T2")
             for path in ["/demo", "/lab", "/api/map", "/base-map.js", "/api/journeys"]:
                 self.assertEqual(client.get(path).status_code, 404, path)
             self.assertEqual(client.post("/api/journeys", json={}).status_code, 404)

@@ -327,7 +327,6 @@ export function T2App() {
       : "余 " + Math.floor(schedule.margin_s / 60) + " 分钟"
     : "";
   useEffect(() => {
-    document.title = "GateMate · 广州白云 T2";
     document.documentElement.lang = "zh-CN";
     let cancelled = false;
     async function init() {
@@ -471,7 +470,7 @@ export function T2App() {
   }, [index, stages, tab]);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("gatemate-login");
+    const channel = new BroadcastChannel("yuntu-login");
     channel.onmessage = () => window.location.reload();
     const update = () => channel.postMessage("changed");
     window.addEventListener("passenger-changed", update);
@@ -704,11 +703,11 @@ export function T2App() {
       data-live={live.active}
     >
       <header className="t2-top">
-        <a href="/" className="t2-brand" aria-label="开始新行程">
+        <a href="/" className="t2-brand" aria-label="Yuntu 云途，开始新行程">
           <span>
             <PlaneTakeoff />
           </span>{" "}
-          GateMate
+          Yuntu 云途
         </a>
         <div className="t2-airport">
           <strong>广州白云</strong>
