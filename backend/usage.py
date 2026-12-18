@@ -33,7 +33,7 @@ class Budget:
         self.connect = connect
         # Repeated guest sign-ins from the same peer share one budget.
         if owner and owner.startswith("guest-"):
-            peer = request.client.host if request.client else None
+            peer = accounts.usage_peer(request)
             self._subject = "guest/" + peer if peer else None
         else:
             self._subject = "account/" + owner if owner else None

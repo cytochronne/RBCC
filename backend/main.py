@@ -37,7 +37,7 @@ def create_app():
     mode = os.getenv("RBCC_CAMPUS", "0")
     if mode not in ("0", "1"):
         raise ValueError("RBCC_CAMPUS must be 0 or 1.")
-    if mode != "1" and os.getenv("RBCC_LAN", "0") != "0":
+    if mode != "1" and (os.getenv("RBCC_LAN", "0") != "0" or "RBCC_RELAY_INVITE" in os.environ):
         raise ValueError("LAN sharing requires the campus launcher.")
     settings = campus.Settings.from_env() if mode == "1" else None
     lan = bool(settings and settings.lan)

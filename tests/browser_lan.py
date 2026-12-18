@@ -2,7 +2,7 @@
 
 Chromium only sees the simulated campus origin. No port is opened and no model
 provider is contacted. Set RBCC_CAPTURE to save optional phone screenshots.
-Set RBCC_TEST_3D=1 to also check the WebGL floor view.
+Set RBCC_TEST_3D=1 for WebGL and RBCC_TEST_RELAY=1 for simulated HTTPS forwarding.
 """
 
 import json
@@ -21,9 +21,10 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-HOST = "10.4.161.18"
-ORIGIN = f"http://{HOST}:8771"
-INVITE = "dk6c92fk"
+RELAY = os.getenv("RBCC_TEST_RELAY") == "1"
+HOST = "127.0.0.1" if RELAY else "10.4.161.18"
+ORIGIN = "https://yuntu-test-only.trycloudflare.com" if RELAY else f"http://{HOST}:8771"
+INVITE = secrets.token_hex(16) if RELAY else "dk6c92fk"
 ENTRY = f"{ORIGIN}/{INVITE}"
 MODEL = "https://model.invalid/v1/chat/completions"
 WISH = "打包杯冰摇特调"
@@ -46,11 +47,15 @@ def check(page, client, code, key):
             route.abort()
             return
         # TestClient must never sign the browser in on its behalf. Only accept
-        # cookies Chromium actually sent for this unencrypted HTTP origin.
+        # cookies Chromium actually sent for this origin.
         client.cookies.clear()
         headers = request.all_headers()
         body = request.post_data_buffer or b""
-        reply = client.request(request.method, request.url, headers=headers, content=body)
+        target = request.url
+        if RELAY:
+            target = target.replace("https://", "http://", 1)
+            headers.update({"cf-connecting-ip": "203.0.113.9", "x-forwarded-proto": "https"})
+        reply = client.request(request.method, target, headers=headers, content=body)
         for secret in (code, key):
             if (secret in request.url or secret in str(headers) or secret.encode() in body
                     or secret in str(reply.headers) or secret.encode() in reply.content):
@@ -104,7 +109,7 @@ def check(page, client, code, key):
             entry = page.goto(ENTRY)
         assert entry.status == 200 and entry.request.redirected_from is None
         expect(page).to_have_url(ENTRY)
-        assert not page.evaluate("window.isSecureContext")
+        assert page.evaluate("window.isSecureContext") == RELAY
         expect(page.locator("html[data-campus][data-lan]")).to_have_count(1)
         expect(page.locator('link[rel="manifest"]')).to_have_count(0)
         expect(page.locator("body")).to_contain_text("仅供演示，请勿输入个人信息")
@@ -115,7 +120,7 @@ def check(page, client, code, key):
         assert "yuntu_session" not in cookies and "__Host-yuntu_access" not in cookies
         for name in ("yuntu_lan_access", "yuntu_lan_session"):
             cookie = cookies[name]
-            assert cookie["httpOnly"] and not cookie["secure"]
+            assert cookie["httpOnly"] and cookie["secure"] == RELAY
             assert cookie["sameSite"] == "Strict" and cookie["path"] == "/"
         assert page.evaluate("fetch('/api/account').then(r => r.json()).then(p => p.guest)")
         if WEBGL:
@@ -133,7 +138,7 @@ def check(page, client, code, key):
 
         button("设置出行偏好").click()
         profile = page.get_by_role("dialog", name="出行偏好", exact=True)
-        expect(profile).to_contain_text("未加密连接")
+        expect(profile).to_contain_text("Cloudflare" if RELAY else "未加密连接")
         profile.get_by_role("spinbutton", name="年龄（岁）").fill("73")
         button("需要轮椅").click()
         capture("preferences")
@@ -206,8 +211,9 @@ if __name__ == "__main__":
         try:
             with patch.dict(os.environ, {
                 "RBCC_CAMPUS": "1", "RBCC_LAN": "1", "RBCC_CAMPUS_ORIGIN": ORIGIN,
-                "RBCC_CAMPUS_BIND": HOST, "RBCC_CAMPUS_NETWORKS": "10.4.160.0/22",
-                "RBCC_CAMPUS_CODE": code, "RBCC_LAN_INVITE": INVITE, "RBCC_DB": str(db),
+                "RBCC_CAMPUS_BIND": HOST, "RBCC_CAMPUS_NETWORKS": "127.0.0.1/32" if RELAY else "10.4.160.0/22",
+                "RBCC_CAMPUS_CODE": code, "RBCC_DB": str(db),
+                ("RBCC_RELAY_INVITE" if RELAY else "RBCC_LAN_INVITE"): INVITE,
                 "RBCC_AGENT_ENABLED": "1", "RBCC_OFFLINE": "0", "AMAP_WEB_SERVICE_KEY": "",
                 "RBCC_LLM_URL": MODEL, "RBCC_LLM_MODEL": "test", "RBCC_LLM_KEY": key,
                 "OPENAI_API_KEY": key, "DEEPSEEK_API_KEY": "",
@@ -215,7 +221,7 @@ if __name__ == "__main__":
                 from backend import main
 
                 with patch.object(main, "DB", db), TestClient(
-                    main.create_app(), base_url=ORIGIN, client=("10.4.161.99", 50401),
+                    main.create_app(), base_url=ORIGIN, client=(HOST if RELAY else "10.4.161.99", 50401),
                     follow_redirects=False,
                 ) as client:
                     device = pw.devices["iPhone 13"]
@@ -224,6 +230,6 @@ if __name__ == "__main__":
                         has_touch=True, is_mobile=True, reduced_motion="reduce",
                     )
                     check(page, client, code, key)
-                    print("Passed LAN invitation and guest Live journey (Chromium phone emulation)")
+                    print("Passed", "relay" if RELAY else "LAN", "invitation and guest Live journey (Chromium mobile)")
         finally:
             browser.close()

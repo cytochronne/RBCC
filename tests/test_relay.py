@@ -1,0 +1,139 @@
+"""Temporary cross-network sharing without a public endpoint, keys or network DNS."""
+
+import io
+import os
+import secrets
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from backend import main
+from deploy import campus, invite, relay
+
+
+class RelayTest(unittest.TestCase):
+    origin = "https://fixture-only.trycloudflare.com"
+
+    def setUp(self):
+        self.headers = {"cf-connecting-ip": "192.0.2.99", "x-forwarded-proto": "https", "origin": self.origin}
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch.object(main, "DB", self.folder / "relay.sqlite"))
+        self.token = secrets.token_hex(16)
+        self.values = {
+            "RBCC_CAMPUS_ORIGIN": self.origin, "RBCC_CAMPUS_NETWORKS": "127.0.0.1/32",
+            "RBCC_CAMPUS_BIND": "127.0.0.1", "RBCC_CAMPUS_CODE": "yt_" + secrets.token_urlsafe(32),
+            "RBCC_OFFLINE": "1",
+        }
+
+    def client(self, peer="127.0.0.1"):
+        campus.apply_settings(self.values, relay_invite=self.token)
+        inner = main.create_app()
+
+        async def local_connector(scope, receive, send):
+            if scope["type"] == "http":
+                scope = {**scope, "scheme": "http"}
+            await inner(scope, receive, send)
+
+        return self.enterContext(TestClient(
+            local_connector, base_url=self.origin, headers=self.headers, client=(peer, 53123)
+        ))
+
+    def test_only_temporary_origin_and_loopback_with_full_link(self):
+        path = "/" + self.token
+        self.assertEqual(self.client("10.4.168.56").get(path).status_code, 403)
+        web = self.client()
+        for bad in ({"host": "example.com"}, {"x-forwarded-proto": "http"},
+                    {"cf-connecting-ip": "10.0.0.4,10.0.0.1"}):
+            self.assertEqual(web.get(path, headers=bad).status_code, 403)
+        self.assertEqual(web.get("/").status_code, 404)
+        self.assertEqual(web.get(path[:-1]).status_code, 404)
+        self.assertEqual(web.get("/api/v2/t2/catalog").status_code, 401)
+        page = web.get(path)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("data-lan", page.text)
+        self.assertIn("no-store", page.headers["cache-control"])
+        self.assertIn("noindex", page.headers["x-robots-tag"])
+        self.assertIn("Secure", page.headers["set-cookie"])
+        self.assertNotIn(self.values["RBCC_CAMPUS_CODE"], page.text)
+        self.assertEqual(web.post("/api/auth/guest", headers={"origin": "https://other.invalid"}).status_code, 403)
+        guest = web.post("/api/auth/guest", json={})
+        self.assertTrue(guest.json()["guest"])
+        self.assertIn("Secure", guest.headers["set-cookie"])
+        web.headers["cf-connecting-ip"] = "2001:db8::4"
+        self.assertEqual(web.get("/api/account").json(), guest.json())
+        for name in ("auth/login", "account/staff", "v2/t2/ticket/scan"):
+            self.assertEqual(web.post("/api/" + name, json={}).status_code, 404)
+        self.assertEqual(web.post("/api/auth/logout", json={}).status_code, 200)
+        self.assertFalse(web.cookies)
+
+    def test_no_shared_loopback_limit_or_forwarded_for_override(self):
+        web = self.client()
+        web.get("/" + self.token).raise_for_status()
+        for i in range(10):
+            web.post("/api/auth/guest", json={}, headers={"x-forwarded-for": f"10.4.160.{i}"}).raise_for_status()
+        self.assertEqual(web.post("/api/auth/guest", json={}).status_code, 429)
+        web.headers["cf-connecting-ip"] = "192.0.2.77"
+        web.post("/api/auth/guest", json={}).raise_for_status()
+
+    def test_no_wildcard_origin_mixed_modes_or_config_file_opt_in(self):
+        for change in (
+            {"RBCC_CAMPUS_ORIGIN": self.origin + ".example.com"}, {"RBCC_CAMPUS_BIND": "0.0.0.0"},
+            {"RBCC_CAMPUS_NETWORKS": "127.0.0.0/8"}, {"RBCC_TLS_CERT": "other"},
+            {"RBCC_RELAY_INVITE": self.token},
+        ):
+            with self.assertRaises(campus.ConfigurationError):
+                campus.apply_settings({**self.values, **change}, relay_invite=self.token)
+        with self.assertRaises(campus.ConfigurationError):
+            campus.apply_settings(self.values, relay_invite="12345678")
+        with self.assertRaises(campus.ConfigurationError):
+            campus.apply_settings(self.values, relay_invite=self.token, mac_lan_invite="abc34def")
+
+    def test_invite_contains_only_guest_link_and_relevant_instructions(self):
+        target = self.folder / "share.html"
+        link = self.origin + "/" + self.token
+        with patch.object(invite, "_qr_svg", return_value="<svg></svg>") as qr:
+            invite.write_invite(target, link, lan=True, relay=True)
+            qr.assert_called_once_with(link)
+        page = target.read_text()
+        self.assertEqual(page.count(link), 1)
+        self.assertIn("Cloudflare", page)
+        self.assertIn("流量", page)
+        self.assertNotRegex(page, "同一校园网|口令|未加密|安装")
+        for invalid in (link + "?", link[:-1], self.origin + ".example/" + self.token):
+            with self.assertRaises(ValueError):
+                invite.write_invite(target, invalid, lan=True, relay=True)
+
+    def test_only_registered_link_and_no_inherited_credentials(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.stdout = io.BytesIO(f"INF | {self.origin} |\nINF Registered tunnel connection\n".encode())
+        os.environ.update(OPENAI_API_KEY="secret", RBCC_CAMPUS_CODE="private", TUNNEL_TOKEN="token")
+        with (
+            patch.object(subprocess, "Popen", return_value=child) as launch,
+            relay.tunnel("cloudflared", 18482, timeout=2) as (origin, process),
+        ):
+            self.assertEqual(origin, self.origin)
+            self.assertIs(child, process)
+            self.assertLessEqual(set(launch.call_args.kwargs["env"]), {"HOME", "PATH", "LC_ALL"})
+            self.assertIn("http://127.0.0.1:18482", launch.call_args.args[0])
+            self.assertNotIn(self.token, str(launch.call_args))
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once()
+
+    def test_no_invite_if_registration_fails_and_kill_stuck_connector(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.stdout = io.BytesIO(f"INF | {self.origin} |\n".encode())
+        child.wait.side_effect = [subprocess.TimeoutExpired("relay", 4), 0]
+        with (
+            patch.object(subprocess, "Popen", return_value=child),
+            self.assertRaises(campus.ConfigurationError),
+            relay.tunnel("cloudflared", 18482, timeout=0.12),
+        ):
+            self.fail("URL alone must not show the QR code")
+        child.kill.assert_called_once()

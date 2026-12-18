@@ -87,12 +87,15 @@ def scope(interface: IPv4Interface, phones: list[str]) -> str:
             ip = IPv4Address(phone)
         except ValueError:
             raise ConfigurationError("--phone 只接受单个手机 IPv4 地址，可重复指定。") from None
-        if ip not in subnet or ip in (
+        # On large campuses, two devices on the same WLAN can be on different
+        # subnets. Allow an explicitly named peer, never the entire wider range.
+        nearby = IPv4Network((interface.ip, 16), strict=False)
+        if (ip not in subnet and ip not in nearby) or ip in (
             interface.ip,
             subnet.network_address,
             subnet.broadcast_address,
         ):
-            raise ConfigurationError("手机 IP 不在本机校网内或不可用。请先连接同一校网。")
+            raise ConfigurationError("手机地址不在附近网段。可双击 Yuntu-Share.command 跨网分享。")
         result.append(f"{ip}/32")
     return ",".join(result)
 
@@ -260,21 +263,44 @@ def show_url(url: str):
     print(f"\n打开或分享下方完整网址\n\n  \033[1;36m{url}\033[0m\n")
 
 
-def show_invite(url: str, *, lan: bool):
+def show_invite(url: str, *, lan: bool, relay: bool = False):
     try:
         from .invite import write_invite
 
-        path = PILOT / "Yuntu-Install.html"
+        path = PILOT / ("Yuntu-Share.html" if relay else "Yuntu-Install.html")
         _private(path)
-        write_invite(path, url, lan=lan)
+        if relay:
+            write_invite(path, url, lan=True, relay=True)
+        else:
+            write_invite(path, url, lan=lan)
         _run("/usr/bin/open", str(path))
     except (ImportError, ConfigurationError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         # The guide is optional. Terminal access remains usable.
         print("未能自动显示本机扫码页，请使用下方网址或二维码。")
 
 
+def _share():
+    from . import relay
+
+    print("云途 · 跨网分享  通过 Cloudflare 创建临时公网链接。只发给参与演示的人。", flush=True)
+    settings = model_settings()
+    _prepare_store()
+    db = PILOT / "share.sqlite"
+    _private(db)
+    settings["RBCC_DB"] = str(db)
+
+    def ready(url):
+        show_limits()
+        show_invite(url, lan=True, relay=True)
+        show_url(url)
+        print("手机可使用 Wi-Fi 或流量。保持 Mac 唤醒，按 Control + C 停止分享。", flush=True)
+
+    relay.run(PILOT, settings, ready)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--share", action="store_true", help="通过 Cloudflare 临时分享给其他网络的手机")
     parser.add_argument("--domain", help="已解析到本机的校内分享域名，如 yuntu.example.edu")
     parser.add_argument("--cert", metavar="PATH", help="对应的完整 PEM 证书链文件")
     parser.add_argument("--key", metavar="PATH", help="对应的私钥文件，仅本人可读")
@@ -291,6 +317,11 @@ def main(argv=None):
         return 1
     previous = os.umask(0o077)
     try:
+        if args.share:
+            if args.phone or args.domain or args.cert or args.key:
+                raise ConfigurationError("跨网分享请单独使用 --share。")
+            _share()
+            return 0
         domain = _domain(args)
         device, interface = network()
         address = interface.ip

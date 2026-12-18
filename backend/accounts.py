@@ -179,6 +179,12 @@ def _require_lan(request: Request):
         raise HTTPException(403, "请从局域网体验入口访问。")
 
 
+def usage_peer(request):
+    # Only the relay middleware can set this after verifying loopback and host.
+    relay = getattr(getattr(request, "state", None), "relay_peer", None)
+    return relay or (request.client.host if request.client else None)
+
+
 def _lan_digest(request, purpose, token=""):
     _require_lan(request)
     if not request.client or not request.client.host:
@@ -188,7 +194,10 @@ def _lan_digest(request, purpose, token=""):
         raise HTTPException(503, "局域网体验暂不可用。")
     # The launcher rotates this secret on every start. Never trust identifying
     # headers or persist the secret, raw token or peer address.
-    value = f"{purpose}\0{request.client.host}\0{token}"
+    # A mobile visitor can switch from Wi-Fi to cellular mid-trip. The
+    # connector is stable, and the guest token remains unique to this browser.
+    peer = usage_peer(request) if purpose == "rate" else request.client.host
+    value = f"{purpose}\0{peer}\0{token}"
     return hmac.digest(secret.encode(), value.encode(), "sha256").hex()
 
 
@@ -229,7 +238,7 @@ def issue(db, request, response, owner):
         max_age=LIFETIME,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=request.url.scheme == "https" or bool(getattr(request.state, "relay_peer", None)),
     )
     return owner
 
@@ -340,7 +349,8 @@ def routes(connect, *, staff_enabled=True, lan=False):
         with closing(connect()) as db, db:
             db.execute("DELETE FROM web_sessions WHERE token=?", (digest(request),))
             if lan:
-                response.delete_cookie(LAN_COOKIE, httponly=True, samesite="strict")
+                response.delete_cookie(LAN_COOKIE, secure=bool(getattr(request.state, "relay_peer", None)),
+                                       httponly=True, samesite="strict")
             else:
                 response.delete_cookie(COOKIE)
                 if LEGACY_COOKIE in request.cookies:

@@ -16,6 +16,16 @@ python3 -m venv .venv
 
 已有虚拟环境可跳过第三行。打开 [Yuntu 云途](http://127.0.0.1:8770/)。以后只需执行最后一行。若 8770 已运行旧服务，先在启动它的终端按 Control + C，或改用空闲端口。
 
+## Mac 跨网扫码演示
+
+学校 Wi-Fi 下手机打不开 Mac 时，更新到本分支，双击 **Yuntu-Share.command**。或在项目目录运行以下命令。
+
+```bash
+./Yuntu-Share.command
+```
+
+Mac 自动准备 Cloudflare 临时隧道并弹出二维码。手机用流量或 Wi-Fi 扫码，演示结束按 **Control + C**。完整链接能从公网访问，会使用 Mac 上的 AI 额度，请只发给参与演示的人。使用虚构信息。详见[跨网分享](doc/campus.md)。
+
 ## Mac 校园网扫码试用
 
 手机和 Mac 连同一个允许设备互访的校园 Wi-Fi。更新代码后，在项目目录启动一次。

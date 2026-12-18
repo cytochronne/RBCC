@@ -193,6 +193,23 @@ class MacTest(unittest.TestCase):
         self.assertNotEqual(secret, os.environ["RBCC_CAMPUS_CODE"])
         self.assertNotEqual(invite, os.environ["RBCC_LAN_INVITE"])
 
+    def test_single_named_phone_across_subnets_without_broadening_default(self):
+        self.configure("RBCC_OFFLINE=1\n")
+        self.assertEqual(self.launch("--phone", "10.4.168.56")[0], 0)
+        self.assertEqual(os.environ["RBCC_CAMPUS_NETWORKS"], "10.4.168.56/32")
+        self.assertEqual(self.launch("--phone", "10.5.168.56")[0], 1)
+
+    def test_relay_explicit_opt_in_works_without_lan_and_never_mixes_modes(self):
+        self.configure("OPENAI_API_KEY=model-secret\n")
+        with patch("deploy.relay.run") as run:
+            self.assertEqual(self.launch("--share", "--phone", "10.4.161.6")[0], 1)
+            run.assert_not_called()
+            self.assertEqual(self.launch("--share")[0], 0)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[1]["OPENAI_API_KEY"], "model-secret")
+            self.assertEqual(run.call_args.args[1]["RBCC_DB"], str(self.store / "share.sqlite"))
+            self.probe.bind.assert_not_called()
+
     def test_port_conflict_stops_before_any_prompt_or_invitation(self):
         self.probe.bind.side_effect = OSError("secret")
         code, output, _ = self.launch()

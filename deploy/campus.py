@@ -72,7 +72,7 @@ def load_settings():
     return dotenv_values(CONFIG, encoding="utf-8-sig", interpolate=False)
 
 
-def apply_settings(values: dict, *, mac_lan_invite: str | None = None):
+def apply_settings(values: dict, *, mac_lan_invite: str | None = None, relay_invite: str | None = None):
     if values.keys() - ALLOWED or any(
         not isinstance(v, str) or any(c in v for c in "\x00\r\n") for v in values.values()
     ):
@@ -82,9 +82,14 @@ def apply_settings(values: dict, *, mac_lan_invite: str | None = None):
     for key in LIMITS & values.keys():
         if not values[key].isascii() or not values[key].isdecimal():
             raise ConfigurationError("校园试用额度必须是非负整数。")
-    # Only the Mac launcher may opt into cleartext, with a fresh invitation
-    # supplied in memory. The dotenv allowlist has no LAN switch.
-    if mac_lan_invite is not None:
+    # Neither temporary guest mode can be activated by a dotenv file.
+    if relay_invite is not None:
+        if (mac_lan_invite is not None or {"RBCC_TLS_CERT", "RBCC_TLS_KEY"} & values.keys()
+                or not re.fullmatch(r"[a-f0-9]{32}", relay_invite)):
+            raise ConfigurationError("跨网分享不能混用校内启动配置。")
+        values = {**values, "RBCC_LAN": "1", "RBCC_RELAY_INVITE": relay_invite,
+                  "RBCC_TICKET_DAILY_LIMIT": "0"}
+    elif mac_lan_invite is not None:
         if (not re.fullmatch(r"[a-z0-9]{8}", mac_lan_invite)
                 or {"RBCC_TLS_CERT", "RBCC_TLS_KEY"} & values.keys()):
             raise ConfigurationError("本机分享临时链接无效或混用了 HTTPS 配置。")
@@ -102,13 +107,15 @@ def apply_settings(values: dict, *, mac_lan_invite: str | None = None):
     try:
         settings = Settings.from_env()
     except ValueError:
+        if relay_invite is not None:
+            raise ConfigurationError("未能确认跨网访问地址，请重新启动分享。") from None
         if mac_lan_invite is not None:
             raise ConfigurationError("请核对本机分享地址和访问网段。") from None
         raise ConfigurationError("请核对 HTTPS 地址、校园 CIDR 列表和独立的校内访问口令。") from None
     if os.environ["RBCC_OFFLINE"] == "0" and not os.getenv("OPENAI_API_KEY"):
         if not os.getenv("DEEPSEEK_API_KEY"):
             raise ConfigurationError("在线模式需要模型密钥。完全离线请明确设置 RBCC_OFFLINE=1。")
-        if mac_lan_invite is None:
+        if mac_lan_invite is None and relay_invite is None:
             print("未配置 OPENAI_API_KEY，机票图片识别不可用。")
     return urlsplit(settings.origin)
 

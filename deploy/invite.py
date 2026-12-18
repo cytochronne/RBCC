@@ -13,9 +13,11 @@ from string import Template
 _PRIVATE = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def _check_url(url: str, lan: bool) -> None:
-    # The demo allows exactly one short invite path. Neither mode accepts
-    # credentials, extra paths, queries, fragments or browser URL escapes.
+def _check_url(url: str, lan: bool, relay: bool = False) -> None:
+    if relay:
+        if not lan or not re.fullmatch(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com/[0-9a-f]{32}", url):
+            raise ValueError("请使用本次生成的跨网分享网址。")
+        return
     if lan:
         match = re.fullmatch(r"http://([0-9.]{7,15}):8771/[a-z0-9]{8}", url)
         if match:
@@ -53,14 +55,28 @@ def _qr_svg(url: str) -> str:
     return image.to_string(encoding="unicode")
 
 
-def _page(url: str, lan: bool) -> str:
+def _page(url: str, lan: bool, relay: bool = False) -> str:
     source = Path(__file__).with_name("invite.html")
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, encoding="utf-8") as file:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PermissionError("扫码页模板应为普通文件。")
         template = Template(file.read())
+    if relay:
+        return template.substitute(
+            badge="临时公网分享",
+            network="手机用 Wi-Fi 或流量都可以",
+            note="也可以复制下方完整网址，发给参与演示的同学。",
+            warning="持有链接的人都能访问并消耗 AI 额度。请勿公开转发。",
+            first_title="分享期间",
+            first_text="保持 Mac 唤醒、终端打开。按 Ctrl+C 结束分享。",
+            second_title="仅供演示",
+            second_text="通过 Cloudflare 转发。请使用虚构资料。",
+            qr=_qr_svg(url),
+            url=html.escape(url, quote=True),
+        )
     return template.substitute(
+        network="手机和 Mac 请连接同一校园网",
         badge="局域网演示" if lan else "校园试用",
         note="也可在手机浏览器输入完整网址，含末尾 8 位。"
         if lan else "请核对网址，并向 Mac 主人单独索取本次访客口令。",
@@ -75,9 +91,9 @@ def _page(url: str, lan: bool) -> str:
     )
 
 
-def write_invite(path: Path, url: str, *, lan: bool) -> None:
+def write_invite(path: Path, url: str, *, lan: bool, relay: bool = False) -> None:
     """Publish a fresh, owner-only local HTML page in an existing private directory."""
-    _check_url(url, lan)
+    _check_url(url, lan, relay)
     if path.suffix.lower() != ".html" or ".." in path.parts:
         raise ValueError("请将本机扫码页保存为 HTML 文件。")
     # Pin the directory through the entire write and rename. No component
@@ -99,7 +115,7 @@ def write_invite(path: Path, url: str, *, lan: bool) -> None:
         else:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
                 raise PermissionError("扫码页只能替换当前用户拥有的普通文件。")
-        page = _page(url, lan)
+        page = _page(url, lan, relay)
         temp = f".yuntu-{secrets.token_hex(16)}.tmp"
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
         try:

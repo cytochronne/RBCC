@@ -1,4 +1,4 @@
-"""Direct campus connections only. The Mac LAN demo has a separate guest boundary."""
+"""Campus admission and isolated, guest-only invitations for Mac demonstrations."""
 
 import hmac
 import os
@@ -40,6 +40,7 @@ class Settings:
     networks: tuple[IPv4Network | IPv6Network, ...]
     code: bytes
     invite_path: str = ""
+    relay: bool = False
 
     @property
     def lan(self):
@@ -64,6 +65,19 @@ class Settings:
                     os.getenv("OPENAI_API_KEY"), os.getenv("DEEPSEEK_API_KEY"),
                     os.getenv("AMAP_WEB_SERVICE_KEY"), os.getenv("RBCC_STAFF_KEY"))):
             raise ValueError("Generate a separate random RBCC_CAMPUS_CODE using token_urlsafe(24).")
+        if "RBCC_RELAY_INVITE" in os.environ:
+            token = os.environ["RBCC_RELAY_INVITE"]
+            if (
+                mode != "1"
+                or "RBCC_LAN_INVITE" in os.environ
+                or not re.fullmatch(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com", origin)
+                or not re.fullmatch(r"[a-f0-9]{32}", token)
+                or networks != (IPv4Network("127.0.0.1/32"),)
+                or os.getenv("RBCC_CAMPUS_BIND") != "127.0.0.1"
+                or any(os.getenv(k) for k in ("RBCC_TLS_CERT", "RBCC_TLS_KEY"))
+            ):
+                raise ValueError("Invalid temporary sharing configuration.")
+            return cls(origin, networks, code.encode(), "/" + token, relay=True)
         if mode == "1":
             # The development server and managed HTTPS launcher never opt in.
             # No wildcard, public interface, hostname or forwarded client address.
@@ -96,7 +110,7 @@ class Settings:
 
     def allowed(self, request):
         scheme, host = self.origin.split("://", 1)
-        if request.scope["scheme"] != scheme or not request.client:
+        if request.scope["scheme"] != ("http" if self.relay else scheme) or not request.client:
             return False
         if request.headers.getlist("host") != [host]:
             return False
@@ -104,7 +118,21 @@ class Settings:
             peer = ip_address(request.client.host)
         except ValueError:
             return False
-        return any(peer in network for network in self.networks)
+        if not any(peer in network for network in self.networks):
+            return False
+        if self.relay:
+            # Only the local connector can reach this listener. The browser enters
+            # over HTTPS. Use the edge address for quotas, never for admission.
+            if request.headers.getlist("x-forwarded-proto") != ["https"]:
+                return False
+            addresses = request.headers.getlist("cf-connecting-ip")
+            if len(addresses) != 1:
+                return False
+            try:
+                request.state.relay_peer = str(ip_address(addresses[0]))
+            except ValueError:
+                return False
+        return True
 
     def _sign(self, payload, peer):
         text = f"{peer}|{payload}" if peer else payload
@@ -157,7 +185,7 @@ def _new_link():
         '<title>请重新扫码 · 云途</title><link rel="stylesheet" href="/app/campus.css">'
         '<main><header>Yuntu 云途<span>校园演示</span></header>'
         '<section><h1>请重新扫描 Mac 上的二维码</h1></section>'
-        '<footer>手动输入时请带上网址最后的 8 位字符。<br>每次重启服务，分享网址都会更新。</footer></main></html>',
+        '<footer>请复制完整网址。<br>每次重启服务，分享网址都会更新。</footer></main></html>',
         status_code=404,
     )
 
@@ -165,10 +193,13 @@ def _new_link():
 def install(app, settings, connect, web, ticket_size):
     entrance = None if settings.lan else _password_entrance(app, settings, connect, web)
     cookie = LAN_COOKIE if settings.lan else COOKIE
+    secure = settings.origin.startswith("https://")
 
     def reject(request):
         path = request.scope["path"]
         if not settings.allowed(request):
+            if settings.relay:
+                return JSONResponse({"detail": "请通过本次 HTTPS 分享链接访问。"}, 403)
             return JSONResponse({"detail": "请连接指定校园网并使用本次分享网址。"}, 403)
         if request.method not in ("GET", "HEAD"):
             if request.method != "POST" or request.headers.getlist("origin") != [settings.origin]:
@@ -210,11 +241,15 @@ def install(app, settings, connect, web, ticket_size):
             if (settings.lan and request.method == "GET" and request.scope["path"] == settings.invite_path
                     and response.status_code == 200):
                 response.set_cookie(
-                    cookie, settings.issue(request.client.host), httponly=True, samesite="strict",
+                    cookie, settings.issue(request.client.host), secure=secure, httponly=True, samesite="strict",
                     max_age=accounts.LIFETIME,
                 )
             elif request.url.path == "/api/auth/logout" and response.status_code == 200:
-                response.delete_cookie(cookie, secure=not settings.lan, httponly=True, samesite="strict")
+                response.delete_cookie(cookie, secure=secure, httponly=True, samesite="strict")
         response.headers.update(HEADERS)
         response.headers.setdefault("Cache-Control", "no-store")
+        if settings.relay:
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+            response.headers["Referrer-Policy"] = "no-referrer"
         return response
