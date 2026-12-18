@@ -1,0 +1,434 @@
+import {
+  ArrowRight,
+  ArrowUpRight,
+  AlertTriangle,
+  CarFront,
+  Check,
+  ChevronRight,
+  CircleDot,
+  Footprints,
+  MapPin,
+  MapPinned,
+  Navigation,
+  Pause,
+  PlaneTakeoff,
+  Play,
+  Radio,
+  RotateCcw,
+  Settings2,
+  TrainFront,
+  X,
+} from "lucide-react";
+import type { AccessLeg } from "./Access";
+import type { useLive } from "./live";
+import {
+  china,
+  entrances,
+  mins,
+  time,
+  type Result,
+  type Settings,
+  type Timed,
+} from "./trip";
+
+const modes = {
+  taxi: { label: "打车", Icon: Navigation },
+  driving: { label: "自驾", Icon: CarFront },
+  transit: { label: "公交地铁", Icon: TrainFront },
+  walking: { label: "步行", Icon: Footprints },
+};
+const km = (value: number) =>
+  value >= 1000
+    ? (value / 1000).toFixed(1) + " 公里"
+    : Math.round(value) + " 米";
+type Live = ReturnType<typeof useLive>;
+
+export function Overview({
+  settings,
+  leg,
+  options,
+  unavailable,
+  start,
+  result,
+  select,
+  edit,
+  indoor,
+  step,
+  focus,
+  begin,
+  changeOrigin,
+  live,
+  follow,
+}: {
+  settings: Settings;
+  leg: AccessLeg;
+  options: AccessLeg[];
+  unavailable: string[];
+  start: number;
+  result?: Result;
+  select: (leg: AccessLeg) => void;
+  edit: () => void;
+  indoor: () => void;
+  step: number;
+  focus: (index: number) => void;
+  begin: () => void;
+  changeOrigin: () => void;
+  live?: Live;
+  follow: () => void;
+}) {
+  const departure = Date.parse(leg.departure_at),
+    arrival = Date.parse(leg.arrival_at);
+  const transfer = (start - arrival) / 1000;
+  const schedule = result?.schedule;
+  const eta = live?.eta ?? (schedule && Date.parse(schedule.arrival_at));
+  const { Icon, label } = modes[leg.travel];
+  const fastest = options[0]?.travel === leg.travel;
+  const failures = unavailable
+    .map((k) => modes[k as keyof typeof modes]?.label)
+    .filter(Boolean);
+  const margin = eta ? (china(settings.cutoff_at) - eta) / 1000 : 0;
+  const late = margin < 0;
+  const status = late
+    ? "late"
+    : margin < settings.buffer_min * 60
+      ? "tight"
+      : "ok";
+  const lag = live ? live.eta - start - (schedule?.elapsed_s || 0) * 1000 : 0;
+  return (
+    <section className="journey" aria-label="全程总览">
+      <div className="journey-heading">
+        <div className="t2-row">
+          <span>
+            {settings.flight_number && settings.flight_number + " · "}广州白云
+            T2
+          </span>
+          <button onClick={edit}>
+            <Settings2 />
+            调整行程
+          </button>
+        </div>
+        <div className="journey-title">
+          <strong title={leg.origin.name}>{leg.origin.name}</strong>
+          <ArrowRight />
+          <b>{settings.gate}</b>
+        </div>
+        <div className="journey-times">
+          <div>
+            <span>出发</span>
+            <strong>{time(departure)}</strong>
+          </div>
+          <div>
+            <span>预计到登机口</span>
+            <strong>{eta ? time(eta, departure) : "计算中"}</strong>
+          </div>
+          <div>
+            <span>登机截止{settings.cutoff_estimate_min ? " · 估算" : ""}</span>
+            <strong>{time(china(settings.cutoff_at), departure)}</strong>
+          </div>
+        </div>
+        {schedule && eta && (
+          <div className="journey-slack" data-status={status}>
+            <span>全程约 {mins((eta - departure) / 1000)}</span>
+            <b>
+              {late
+                ? "预计晚到 " + mins(-margin)
+                : "剩余 " + Math.floor(margin / 60) + " 分钟"}
+            </b>
+          </div>
+        )}
+      </div>
+      {schedule && status !== "ok" && (
+        <p className="t2-warn">
+          {late
+            ? "预计赶不上登机，请尽快联系航司确认改签。"
+            : live
+              ? "时间紧张，请优先前往登机口。"
+              : "剩余时间不足预留目标，建议提前出发。"}
+        </p>
+      )}
+      <div className="journey-actions">
+        <button
+          disabled={!result}
+          className="start-live"
+          onClick={live ? follow : begin}
+        >
+          <Radio />
+          {live ? "定位当前位置" : "开始 Live"}
+        </button>
+        <button disabled={!result} onClick={indoor}>
+          查看航站楼路线
+          <ArrowUpRight />
+        </button>
+      </div>
+      <div className="t2-row journey-label">
+        <h2>前往机场</h2>
+        <button onClick={changeOrigin} className="t2-quiet">
+          更换起点或时间
+          <ChevronRight />
+        </button>
+      </div>
+      <div className="journey-modes" aria-label="到机场用时比较">
+        {options.map((option, i) => {
+          const { label, Icon } = modes[option.travel];
+          return (
+            <button
+              key={option.travel}
+              aria-label={"选择" + label}
+              aria-pressed={option.travel === leg.travel}
+              onClick={() => option !== leg && select(option)}
+            >
+              <span>
+                <Icon />
+                {label}
+              </span>
+              <strong>{mins(option.duration_s)}</strong>
+              {i === 0 && options.length > 1 && <small>最快</small>}
+            </button>
+          );
+        })}
+      </div>
+      <p className="journey-caption">
+        {leg.provider === "amap" ? "高德路线" : "本地演示 · 非实时路况"} ·{" "}
+        {fastest ? "已选最快可用方案" : "手动选择"}
+        {failures.length > 0 && " · 暂无" + failures.join("、") + "路线"}
+      </p>
+      <ol className="journey-path">
+        <li>
+          <MapPin />
+          <div>
+            <b>{leg.origin.name}</b>
+            <small>{time(departure)}</small>
+          </div>
+          <details
+            onToggle={(event) => {
+              if (!event.currentTarget.open) focus(-1);
+            }}
+          >
+            <summary>
+              <Icon />
+              {label} · {km(leg.distance_m)} · {mins(leg.duration_s)}
+              <ChevronRight />
+            </summary>
+            <button aria-pressed={step < 0} onClick={() => focus(-1)}>
+              显示全程
+            </button>
+            {leg.steps.map((road, i) => (
+              <button
+                key={i}
+                aria-pressed={step === i}
+                onClick={() => focus(i)}
+              >
+                <span>{i + 1}</span>
+                {road.instruction}
+                {road.distance_m != null && " · " + km(road.distance_m)}
+              </button>
+            ))}
+          </details>
+        </li>
+        <li>
+          <CircleDot />
+          <div>
+            <b>{leg.destination.name}</b>
+            <small>
+              {time(arrival + (live?.phase === "outdoor" ? lag : 0), departure)}
+            </small>
+          </div>
+          <p>
+            换乘{transfer > settings.transfer * 60 ? "与延误" : ""} ·{" "}
+            {mins(transfer)}
+          </p>
+        </li>
+        <li>
+          <MapPinned />
+          <div>
+            <b>
+              {leg.travel === "walking"
+                ? "3F 步行 · 出发层入口"
+                : entrances[settings.origin]}
+            </b>
+            <small>
+              {time(
+                start +
+                  (live &&
+                  (live.phase === "outdoor" || live.phase === "transfer")
+                    ? lag
+                    : 0),
+                departure,
+              )}
+            </small>
+          </div>
+          <button className="journey-enter" onClick={indoor} disabled={!result}>
+            <span>
+              {result
+                ? "室内 " +
+                  km(result.distance_m) +
+                  " · " +
+                  mins(result.schedule.elapsed_s)
+                : "正在规划室内路线…"}
+            </span>
+            <ChevronRight />
+          </button>
+        </li>
+        <li>
+          <PlaneTakeoff />
+          <div>
+            <b>{settings.gate} 登机口</b>
+            <small>{eta && time(eta, departure)}</small>
+          </div>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
+export function liveStage(
+  live: Live,
+  leg: AccessLeg | null,
+  active: Timed | undefined,
+) {
+  if (live.phase === "outdoor" && leg)
+    return modes[leg.travel].label + "前往白云机场 T2";
+  if (live.phase === "transfer")
+    return "已抵达机场 · 前往" + (leg?.entry ?? "") + "入口";
+  if (live.phase === "arrived") return "已到达登机口";
+  if (live.blocked) return "请先归还行李车";
+  if (!active) return "准备出发";
+  return (
+    active.floor +
+    " · " +
+    active.name +
+    (active.service_s > 0 && live.progress >= 1 ? " · 办理中" : "")
+  );
+}
+
+const clock = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+export function LiveBar({
+  live,
+  leg,
+  start,
+  stages,
+  settings,
+  follow,
+  close,
+  ask,
+}: {
+  live: Live;
+  leg: AccessLeg | null;
+  start: number;
+  stages: Timed[];
+  settings: Settings;
+  follow: () => void;
+  close: () => void;
+  ask: () => void;
+}) {
+  const done = live.phase === "arrived";
+  const current = stages[live.stageIndex];
+  const margin = china(settings.cutoff_at) - live.eta;
+  const late = margin < 0,
+    tight = margin < settings.buffer_min * 60000;
+  const label = liveStage(live, leg, current);
+  const depart = leg ? Date.parse(leg.departure_at) : start;
+  function seek(value: number) {
+    live.seek(value);
+    follow();
+  }
+  return (
+    <footer className="journey-live" aria-label="Live 行程">
+      <div className="live-readout">
+        <span className="live-label">
+          <Radio />
+          Live · 模拟
+        </span>
+        <time>{clock.format(live.clock)}</time>
+        <button className="live-locate" onClick={follow} title="定位当前行程">
+          <MapPin />
+          {label}
+        </button>
+        <span className="live-eta">
+          {done ? "到达" : "预计"} {time(live.eta, depart)} · {settings.gate}
+        </span>
+        <button className="live-close" onClick={close} aria-label="结束 Live">
+          <X />
+        </button>
+      </div>
+      <div className="live-lower">
+        <div className="live-controls">
+          <button
+            className="run"
+            onClick={
+              done
+                ? () => {
+                    live.begin();
+                    follow();
+                  }
+                : live.togglePause
+            }
+          >
+            {done ? <RotateCcw /> : live.running ? <Pause /> : <Play />}
+            {done ? "重播" : live.running ? "暂停时间" : "继续时间"}
+          </button>
+          <button
+            disabled={done || live.blocked}
+            onClick={live.toggleHold}
+            aria-pressed={live.holding}
+            title="时间继续流动"
+          >
+            {live.holding ? <Play /> : <Footprints />}
+            {live.holding ? "继续赶路" : "停留"}
+          </button>
+          <select
+            aria-label="时间倍速"
+            value={live.speed}
+            onChange={(e) => live.setSpeed(+e.target.value)}
+          >
+            {[1, 5, 10, 30, 60, 120, 300].map((n) => (
+              <option key={n} value={n}>
+                {n}×
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="live-seek">
+          <input
+            type="range"
+            aria-label="全程进度"
+            min="0"
+            step="any"
+            max={live.duration}
+            value={live.spent}
+            onChange={(e) => seek(+e.target.value)}
+          />
+          <div>
+            {leg && (
+              <button onClick={() => seek(0)}>{time(depart)} 出发</button>
+            )}
+            <button onClick={() => seek((start - depart) / 1000)}>
+              {time(start, depart)} 进入 T2
+            </button>
+            <button onClick={() => seek(live.duration)}>
+              {settings.gate} 登机口
+            </button>
+          </div>
+        </div>
+        <button className="live-risk" data-tight={tight} onClick={ask}>
+          {tight ? <AlertTriangle /> : <Check />}
+          {late
+            ? "晚 " + mins(-margin / 1000) + " · 咨询改签"
+            : tight
+              ? "时间紧张 · 优先登机"
+              : (live.holding ? "停留中 · " : "") +
+                "余 " +
+                Math.floor(margin / 60000) +
+                " 分钟"}
+        </button>
+      </div>
+    </footer>
+  );
+}

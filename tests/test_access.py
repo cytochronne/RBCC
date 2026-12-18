@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 import httpx
@@ -59,6 +60,42 @@ def transit():
     }
 
 
+def compare_reply(endpoint, params, *, walk_distance=1800):
+    """Multiple candidates per target. An earlier result need not be the right one."""
+    if endpoint == access.PLACES:
+        by_name = {
+            "广州白云国际机场T2航站楼出发层": [
+                ("T3", "广州白云国际机场T3航站楼出发层"),
+                ("arrival", "广州白云国际机场T2航站楼到达层"),
+                ("general", "广州白云国际机场T2航站楼出发层"),
+                ("dom", "广州白云国际机场T2航站楼国内出发层"),
+                ("48", "白云机场T2航站楼48号门"),
+                ("42", "白云机场T2航站楼42号门"),
+            ],
+            "广州白云国际机场T2航站楼停车场": [
+                ("wrong", "白云机场T1航站楼停车场"), ("shuttle", "T2大巴专用停车场"),
+                ("exit", "T2航站楼停车场出口"), ("park", "白云机场T2航站楼停车场入口"),
+            ],
+            "机场北地铁站": [("rail", "白云机场北站"), ("metro", "机场北(地铁站)")],
+        }
+        items = by_name[params["keywords"]]
+        data = {"pois": [poi(name, code, location=END, tel=KEY) for code, name in items]}
+    elif endpoint == access.ENDPOINTS["walking"]:
+        data = {"route": {"paths": [
+            {"distance": "2800", "duration": "850", "steps": [walking(START, END)]},
+            {"distance": str(walk_distance), "duration": "1210", "steps": [walking(START, END)]},
+        ]}}
+    elif endpoint == access.ENDPOINTS["transit"]:
+        data = {"route": {"transits": [
+            transit(), transit() | {"duration": "900"}, transit() | {"duration": "0"},
+        ]}}
+    else:
+        data = {"route": {"paths": [
+            drive() | {"cost": {"duration": "800"}}, drive(), drive() | {"steps": []},
+        ]}}
+    return httpx.Response(200, json={"status": "1", **data}, request=httpx.Request("GET", endpoint))
+
+
 class AccessTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -73,6 +110,10 @@ class AccessTest(unittest.TestCase):
             "destination": {"lng": 113.32, "lat": 23.142},
         }
         self.search = {"query": " 广州南站 ", "share_with_amap": True}
+        self.compare = {
+            "origin": self.route["origin"], "crs": "GCJ-02", "international": False,
+            "share_with_amap": True, "departure_at": "2027-03-01T23:20:00Z",
+        }
 
     def reply(self, status="1", code=200, **data):
         self.http.return_value = httpx.Response(
@@ -99,15 +140,19 @@ class AccessTest(unittest.TestCase):
         self.client.cookies.clear()
         self.post("places", self.search, 401)
         self.post("route", self.route, 401)
+        self.post("compare", self.compare, 401)
         self.http.assert_not_called()
 
     def test_consent_and_coordinates_checked_before_network(self):
-        for operation, data in (("places", self.search), ("route", self.route)):
+        for operation, data in (("places", self.search), ("route", self.route), ("compare", self.compare)):
             for invalid in (False, None, 1, "true", "yes"):
                 self.post(operation, data | {"share_with_amap": invalid}, 422)
             self.post(operation, {k: v for k, v in data.items() if k != "share_with_amap"}, 422)
         for changes in ({"query": "  "}, {"query": "a" * 81}, {"scope": "unknown"}):
             self.post("places", self.search | changes, 422)
+        for changes in ({"international": 1}, {"crs": "WGS84"}, {"key": KEY},
+                        {"departure_at": "2027-03-01T17:55"}, {"destination": self.route["destination"]}):
+            self.post("compare", self.compare | changes, 422)
         for changes in (
             {"mode": "bus"}, {"crs": "WGS84"}, {"destination": self.route["origin"]},
             {"origin": {"lng": 113.31, "lat": 99}}, {"key": KEY},
@@ -120,6 +165,97 @@ class AccessTest(unittest.TestCase):
             with patch.dict(os.environ, env):
                 self.post("places", self.search, 503)
                 self.post("route", self.route, 503)
+                self.post("compare", self.compare, 503)
+        self.http.assert_not_called()
+
+    def test_compare_parallel_targets_fastest_valid_path_and_handoffs(self):
+        places, routes = Barrier(3, timeout=4), Barrier(4, timeout=4)
+
+        def provider(endpoint, *, params, timeout, follow_redirects):
+            (places if endpoint == access.PLACES else routes).wait()
+            self.assertEqual(params["key"], KEY)
+            self.assertFalse(follow_redirects)
+            self.assertLessEqual(timeout, 9)
+            if endpoint == access.PLACES:
+                self.assertNotIn("origin", params)
+                self.assertEqual(params["region"], "广州市")
+            elif endpoint == access.ENDPOINTS["transit"]:
+                self.assertEqual((params["date"], params["time"]), ("2027-03-02", "07:20"))
+            return compare_reply(endpoint, params)
+
+        self.http.side_effect = provider
+        for international, door in ((False, "42"), (True, "48")):
+            self.http.reset_mock()
+            result = self.post("compare", self.compare | {"international": international})
+            self.assertEqual(self.http.call_count, 7)
+            self.assertTrue(result["walking_allowed"])
+            self.assertEqual(result["unavailable"], [])
+            self.assertEqual(
+                [(o["travel"], o["mode"], o["entry"], o["destination"]["id"], o["duration_s"])
+                 for o in result["options"]],
+                [("taxi", "driving", "3F", door, 420), ("driving", "driving", "B2", "park", 420),
+                 ("transit", "transit", "B1", "metro", 900), ("walking", "walking", "3F", door, 1210)],
+            )
+            for option in result["options"]:
+                self.assertEqual(option["departure_at"], "2027-03-02T07:20:00+08:00")
+                self.assertEqual(option["destination"]["location"], option["polyline"][-1])
+        self.assertNotIn(b"113.310000", main.DB.read_bytes())
+
+    def test_compare_partial_failure_does_not_repurpose_wrong_area(self):
+        def provider(endpoint, *, params, **kwargs):
+            if params.get("keywords") == access.TARGETS["t2"]:
+                items = [
+                    poi("白云机场T2航站楼国内出发层", "dom", location=END),
+                    poi("白云机场T2航站楼42号门", "other", location=END),
+                ]
+                return httpx.Response(200, json={"status": "1", "pois": items},
+                                      request=httpx.Request("GET", endpoint))
+            if endpoint == access.ENDPOINTS["transit"]:
+                raise httpx.ReadTimeout(KEY)
+            return compare_reply(endpoint, params)
+
+        self.http.side_effect = provider
+        result = self.post("compare", self.compare | {"international": True})
+        self.assertEqual(result["unavailable"], ["taxi", "transit"])
+        self.assertEqual([o["travel"] for o in result["options"]], ["driving"])
+        self.assertEqual(self.http.call_count, 5)
+
+    def test_walking_limit_checked_before_routing_and_again_on_actual_path(self):
+        far = {"lng": 113.32, "lat": 23.23}
+        self.post("route", self.route | {"mode": "walking", "destination": far}, 422)
+        self.http.assert_not_called()
+
+        def provider(endpoint, *, params, **kwargs):
+            if endpoint == access.PLACES and params["keywords"] == access.TARGETS["t2"]:
+                items = [poi("白云机场T2航站楼出发层", location="113.32,23.23")]
+                return httpx.Response(200, json={"status": "1", "pois": items},
+                                      request=httpx.Request("GET", endpoint))
+            return compare_reply(endpoint, params)
+
+        self.http.side_effect = provider
+        result = self.post("compare", self.compare)
+        self.assertFalse(result["walking_allowed"])
+        self.assertNotIn(access.ENDPOINTS["walking"], [c.args[0] for c in self.http.call_args_list])
+        self.http.side_effect = lambda url, params, **kw: compare_reply(url, params, walk_distance=2001)
+        self.post("route", self.route | {"mode": "walking"}, 422)
+        result = self.post("compare", self.compare)
+        self.assertFalse(result["walking_allowed"])
+        self.assertNotIn("walking", [o["travel"] for o in result["options"]])
+
+    def test_compare_all_failures_and_rate_limit(self):
+        self.http.side_effect = httpx.ReadTimeout(KEY)
+        self.post("compare", self.compare, 504)
+        self.http.side_effect = None
+        self.reply(status="0", infocode="10003", info=KEY)
+        self.post("compare", self.compare, 429)
+        self.reply(pois=None)
+        self.post("compare", self.compare, 502)
+        self.reply(pois=[])
+        for _ in range(7):
+            self.post("compare", self.compare, 422)
+        self.client.post("/api/auth/guest").raise_for_status()
+        self.http.reset_mock()
+        self.post("compare", self.compare, 429)
         self.http.assert_not_called()
 
     def test_search_uses_city_limit_and_returns_minimal_data(self):

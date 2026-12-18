@@ -91,9 +91,16 @@ export type Result = {
 export const local = (ms: number) =>
   new Date(ms + 8 * 3600_000).toISOString().slice(0, 16);
 export const china = (s: string) => Date.parse(s + "+08:00");
-export const time = (ms: number, base = ms) =>
-  (local(ms).slice(0, 10) === local(base).slice(0, 10) ? "" : "次日 ") +
-  local(ms).slice(11);
+export const time = (ms: number, base = ms) => {
+  const value = local(ms),
+    day = value.slice(0, 10);
+  if (day === local(base).slice(0, 10)) return value.slice(11);
+  return (
+    (day === local(base + 86400_000).slice(0, 10) ? "次日" : day.slice(5)) +
+    " " +
+    value.slice(11)
+  );
+};
 export const mins = (s: number) => Math.ceil(s / 60) + " 分钟";
 export function initial(): Settings {
   return {

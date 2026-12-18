@@ -7,7 +7,7 @@ geographic coordinate is projected onto the unsurveyed model.
 import json
 import math
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, field_validator
 
 from .. import accounts, deepseek, equipment, vision
-from . import amap, equipment_advice
+from . import advisor, amap, equipment_advice
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
 
@@ -92,9 +92,12 @@ class Trip(Data):
 
 
 class Question(Data):
-    trip: Trip
+    trip: Trip | None = None
     question: str = Field(min_length=1, max_length=600)
-    share_with_model: bool
+    share_with_model: bool = False
+    live: advisor.Live | None = None
+    road: advisor.Road | None = None
+    history: list[advisor.Turn] = Field(default_factory=list, max_length=4)
     position: equipment_advice.Position | None = None
 
 
@@ -264,54 +267,36 @@ def plan(q: Trip, *, lifts_only=False) -> Result:
     )
 
 
-def explain(query: Question, result: Result, config: tuple[str, str, str]) -> str:
-    """Only submit the passenger's question and a minimal server-computed itinerary."""
+def explain(query: Question, result: Result | None, config: tuple[str, str, str]) -> str:
+    """Only send opted-in conversation and a reduced, server-generated journey summary."""
     url, model, key = config
-    china = timezone(timedelta(hours=8))
-    schedule = result.schedule
-    trip = query.trip
-
-    def public_name(stage: Stage) -> str:
-        # Keep the desk/lane identifier for directions; omit support-specific
-        # qualifiers which were automatically selected from the private profile.
-        if stage.kind == "security":
-            return stage.name.removesuffix(" · 无障碍通道")
-        if stage.kind == "checkin":
-            return stage.name.replace("低位值机", "值机")
-        return stage.name
-
-    summary = {
-        "gate": trip.gate,
-        "terminal_entry": trip.start_at.astimezone(china).isoformat(),
-        "gate_arrival": schedule.arrival_at.astimezone(china).isoformat(),
-        "cutoff": trip.cutoff_at.astimezone(china).isoformat(),
-        "buffer_min": trip.buffer_min,
-        "margin_s_before_cutoff": schedule.margin_s,
-        "status": schedule.status,
-        "steps": [[s.floor, public_name(s), s.walk_s, s.service_s] for s in result.stages],
-    }
+    context = advisor.summary(query, result)
     instructions = (
-        "你是 GateMate 白云机场 T2 行程助手。只根据下面的估算行程用用户的语言简洁回答。"
-        "steps 每项为楼层、名称、步行秒数、办理或停留秒数。不要猜测用户身份、健康或当前位置。"
-        "没有实时航班、排队、交通或定位数据，不能办理业务、改变路线或保证赶上航班。"
-        "不得编造机场政策、设施和时间。若晚到建议尽快联系航司。在 120 字内给出建议。"
-        + json.dumps(summary, ensure_ascii=False)
+        "你是 GateMate 白云机场 T2 行程助手。用旅客的语言简洁、友好地回答。"
+        "未规划时可解释登机口、登机截止、地铁从 B1 进楼、打车到 3F、手动设置到达时间。"
+        "有行程时只按最新数据估算。steps 是楼层、阶段、步行秒数、办理或停留秒数。"
+        "demo_clock 是演示时间，gate_arrival 已含走动延误，计算可用时间要扣除提前预留。"
+        "不要猜测旅客身份、健康、位置或机场政策。没有实时航班、排队或路况信息，"
+        "不能办理业务、改路线或保证赶上航班。若晚到建议尽快联系航司。限 120 字。"
+        + json.dumps(context, ensure_ascii=False)
     )
-    try:
-        response = httpx.post(
-            url, headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, timeout=18,
-            json={"model": model, "max_tokens": 512, "messages": [
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": query.question.strip()},
-            ]},
-        )
-        response.raise_for_status()
-        answer = response.json()["choices"][0]["message"]["content"]
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError("Empty response")
-        return answer.strip()
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-        raise HTTPException(502, "助手暂时无法回答，原行程仍可使用。") from None
+    messages = [{"role": "system", "content": instructions}]
+    for turn in query.history:
+        if not equipment_advice.is_equipment_question(turn.question):
+            messages.extend([{"role": "user", "content": turn.question},
+                             {"role": "assistant", "content": turn.answer}])
+    messages.append({"role": "user", "content": query.question.strip()})
+    limit = "max_completion_tokens" if url == deepseek.OPENAI else "max_tokens"
+    options = {"store": False} if url == deepseek.OPENAI else {}
+    response = httpx.post(
+        url, headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, timeout=18,
+        json={"model": model, limit: 512, "messages": messages, **options},
+    )
+    response.raise_for_status()
+    answer = response.json()["choices"][0]["message"]["content"]
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("Empty response")
+    return answer.strip()
 
 
 def routes(connect):
@@ -329,13 +314,15 @@ def routes(connect):
     def download():
         return FileResponse(GRAPH, filename="t2-graph.json")
 
-    def passenger_plan(request: Request, query: Trip, *, asking=False) -> Result:
+    def passenger_plan(request: Request, query: Trip | None, *, asking=False) -> Result | None:
         with closing(connect()) as db:
             owner = accounts.current(db, request)
             if not owner:
                 raise HTTPException(401, "请刷新页面，重新进入行程。")
             if asking:
                 accounts.limit(db, request, "t2-assistant")
+            if query is None:
+                return None
             support = accounts.support_for(db, owner)
             carrying = equipment.held_kind(db, owner)
         if (support and support.wheelchair) or carrying == "wheelchair":
@@ -365,20 +352,24 @@ def routes(connect):
     def ask(request: Request, query: Question) -> dict:
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
-        local = equipment_advice.is_equipment_question(query.question)
-        if not local and not query.share_with_model:
-            raise HTTPException(422, "当前仅支持本地查询行李车和轮椅。")
         result = passenger_plan(request, query.trip, asking=True)
-        if local:
-            first = result.stages[0]
-            x, z = first.path_xz[0]
-            return recommend(
-                request, query.position, question=query.question,
-                entry=equipment_advice.Position(floor=first.floor, x=x, z=z),
-            )
-        config = deepseek.config()
-        if not config:
-            raise HTTPException(503, "尚未配置行程问答。")
-        return {"answer": explain(query, result, config)}
+        if equipment_advice.is_equipment_question(query.question):
+            entry = None
+            if result:
+                first = result.stages[0]
+                x, z = first.path_xz[0]
+                entry = equipment_advice.Position(floor=first.floor, x=x, z=z)
+            answer = recommend(request, query.position, question=query.question, entry=entry)
+            return {**answer, "local": True}
+        target = advisor.facility(query.question)
+        action = {"facility": target} if target else {}
+        config = deepseek.config() if query.share_with_model else None
+        if config:
+            try:
+                return {"answer": explain(query, result, config), **action}
+            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+                # Do not expose upstream errors, prompts or keys in the response.
+                pass
+        return {"answer": advisor.local_answer(query, result, target), "local": True, **action}
 
     return api

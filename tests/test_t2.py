@@ -121,12 +121,15 @@ class T2Test(unittest.TestCase):
         }).raise_for_status()
         payload = {"trip": self.query, "question": "How much time do I have?"}
         with patch("backend.navigation.t2.httpx.post") as post:
-            for consent in (False, 1, "true"):
+            for consent in (1, "true"):
                 self.assertEqual(self.client.post(
                     BASE+"ask", json={**payload, "share_with_model": consent},
                 ).status_code, 422)
-            payload["share_with_model"] = True
-            self.assertEqual(self.client.post(BASE+"ask", json=payload).status_code, 503)
+            for consent in (False, True):
+                payload["share_with_model"] = consent
+                local = self.client.post(BASE+"ask", json=payload).raise_for_status().json()
+                self.assertTrue(local["local"])
+                self.assertIn("A60", local["answer"])
             self.assertEqual(self.client.post(
                 BASE+"ask", json={**payload, "coordinates": [1, 2]},
             ).status_code, 422)

@@ -30,6 +30,8 @@ export function Ticket({
   close,
   locked,
   setup = false,
+  recordDraft,
+  example,
   visionReady,
 }: {
   settings: Settings;
@@ -38,11 +40,19 @@ export function Ticket({
   close: () => void;
   locked: boolean;
   setup?: boolean;
+  recordDraft?: (settings: Settings) => void;
+  example?: (settings: Settings) => void;
   visionReady: boolean | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [scanning, setScanning] = useState(false);
   const [draft, set] = useState(settings);
+  useEffect(() => {
+    if (setup) set(settings);
+  }, [settings, setup]);
+  useEffect(() => {
+    recordDraft?.(draft);
+  }, [draft, recordDraft]);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -53,8 +63,7 @@ export function Ticket({
     draft.island && banks.includes(draft.island) ? draft.island : "";
   const assigned = assignedIsland(draft);
   const useStairs = !locked && !draft.step_free && !!draft.stairs;
-  const willReset =
-    leg && leg.mode !== "transit" && draft.gate[0] !== settings.gate[0];
+  const willReset = leg && draft.gate[0] !== settings.gate[0];
   const start =
     leg && !willReset
       ? Date.parse(leg.arrival_at) + draft.transfer * 60000
@@ -75,8 +84,24 @@ export function Ticket({
       {setup ? (
         <div className="new-trip">
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
-          <h1>规划出发路线</h1>
-          <p>可按北京时间手动填写，请核对登机口和截止时间。</p>
+          <div className="t2-row">
+            <h1>从广州到登机口</h1>
+            {example &&
+              !draft.gate &&
+              !draft.flight_number &&
+              !draft.cutoff_at &&
+              !scanning && (
+                <button
+                  className="trip-example"
+                  type="button"
+                  title="用本地示例体验中山大学到 B268 的行程"
+                  onClick={() => example(draft)}
+                >
+                  试跑全程 <ArrowRight />
+                </button>
+              )}
+          </div>
+          <p>先确认航班，再比较到机场的路线。时间均为北京时间。</p>
         </div>
       ) : (
         <>
@@ -172,7 +197,7 @@ export function Ticket({
         <>
           {willReset && (
             <p className="t2-warn">
-              出发区已更换，请重新确认高德下客点。保存后会清除原室外路线。
+              出发区已更换，请重新确认抵达点。保存后会清除原室外路线。
             </p>
           )}
           {leg && !willReset ? (

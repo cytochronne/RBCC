@@ -1,0 +1,178 @@
+"""Local T2 answers and a narrow, non-positional context for optional chat providers."""
+
+import math
+import re
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Literal
+
+from pydantic import Field
+
+from .models import Data
+
+if TYPE_CHECKING:
+    from .t2 import Question, Result, Stage
+
+CHINA = timezone(timedelta(hours=8))
+
+
+class Live(Data):
+    # Epoch milliseconds from the demo clock, not device location or server time.
+    clock: float = Field(ge=0, le=253402214400000)
+    eta: float = Field(ge=0, le=253402214400000)
+    stage: str = Field(max_length=120)
+
+
+class Road(Data):
+    mode: Literal["taxi", "driving", "transit", "walking"]
+    duration_s: int = Field(ge=0, le=86400)
+
+
+class Turn(Data):
+    question: str = Field(min_length=1, max_length=600)
+    answer: str = Field(min_length=1, max_length=1200)
+
+
+# Every returned search term is supported by the facility directory.
+FACILITIES = {
+    "卫生间": r"厕所|洗手间|卫生间|toilet|restroom|\bwc\b",
+    "母婴室": r"母婴|哺乳|奶粉|nursery",
+    "咖啡": r"咖啡|coffee|café",
+    "饮水": r"饮水|接水|打水|热水|water",
+    "充电": r"充电|插座|charging",
+    "餐饮": r"餐饮|吃饭|餐厅|用餐|饿了|restaurant",
+    "电梯": r"电梯|直梯|升降机|elevator|lift",
+    "休息": r"休息|贵宾厅|lounge",
+    "停车": r"停车场|车库|parking",
+    "药房": r"药房|药店|pharmacy",
+}
+
+
+def facility(text: str) -> str | None:
+    code = re.search(r"\b([A-B]\d{2,3}|[C-HJ-NPQ]\d{2})\b", text.upper(), re.ASCII)
+    if code:
+        return code.group()
+    return next(
+        (name for name, pattern in FACILITIES.items() if re.search(pattern, text, re.IGNORECASE)),
+        None,
+    )
+
+
+def arrival(query: "Question", result: "Result") -> datetime:
+    if query.live:
+        return datetime.fromtimestamp(query.live.eta / 1000, CHINA)
+    return result.schedule.arrival_at.astimezone(CHINA)
+
+
+def is_current(live: Live, stage: "Stage") -> bool:
+    # Journey.tsx includes a floor and, during service, a progress suffix.
+    return live.stage.removesuffix(" · 办理中") in {stage.name, f"{stage.floor} · {stage.name}"}
+
+
+def summary(query: "Question", result: "Result | None") -> dict:
+    """Never forward client-supplied stage text, private profile fields or road addresses."""
+    trip = query.trip
+    if not result or not trip:
+        return {"planned": False}
+    eta = arrival(query, result)
+    margin = int((trip.cutoff_at - eta).total_seconds())
+    steps = []
+    current = None
+    for stage in result.stages:
+        name = stage.name.removesuffix(" · 无障碍通道").replace("低位值机", "值机")
+        steps.append([stage.floor, name, stage.walk_s, stage.service_s])
+        if query.live and is_current(query.live, stage):
+            current = name
+    info = {
+        "gate": trip.gate,
+        "terminal_entry": trip.start_at.astimezone(CHINA).isoformat(),
+        "gate_arrival": eta.isoformat(),
+        "cutoff": trip.cutoff_at.astimezone(CHINA).isoformat(),
+        "buffer_min": trip.buffer_min,
+        "margin_s_before_cutoff": margin,
+        "status": "late" if margin < 0 else "tight" if margin < trip.buffer_min * 60 else "ok",
+        "steps": steps,
+    }
+    if query.live:
+        info["demo_clock"] = datetime.fromtimestamp(query.live.clock / 1000, CHINA).isoformat()
+        if query.live.stage == "已到达登机口":
+            current = "已到达登机口"
+        elif query.live.stage.endswith("前往白云机场 T2"):
+            current = "前往机场"
+        elif query.live.stage.startswith("已抵达机场"):
+            current = "正在进楼"
+        info["current_stage"] = current
+    if query.road:
+        info["road_minutes"] = math.ceil(query.road.duration_s / 60)
+        info["road_mode"] = query.road.mode
+    return info
+
+
+def local_answer(query: "Question", result: "Result | None", target: str | None) -> str:
+    text = query.question.lower()
+    trip = query.trip
+    if re.search(r"堵|交通|打车|地铁|到机场|出发时间|路上要多久|几点走|taxi|traffic|metro", text):
+        if query.road:
+            mode = {"taxi": "打车", "driving": "自驾", "transit": "公交或地铁", "walking": "步行"}[
+                query.road.mode
+            ]
+            return (
+                f"所选{mode}路线预计约 {math.ceil(query.road.duration_s / 60)} 分钟。"
+                "这不是实时路况。可在「到机场」重新查询，再比较进航站楼的时间。"
+            )
+        return (
+            "打车从 3F 出发层下车，地铁从 B1 机场北站进楼，还要预留上楼时间。"
+            "在「到机场」比较两种路线。这里没有实时路况。"
+        )
+    if target and target not in ("咖啡", "餐饮"):
+        return f"点下方按钮查找「{target}」，选中结果就能在地图上查看。记得核对楼层和安检分区。"
+    if not trip or not result:
+        if target:
+            return "先查查附近的店吧。填好登机口、登机截止时间和预计进楼时间后，我就能算出可以停留多久。"
+        return (
+            "先在「行程」填登机口和登机截止时间，再选如何到机场。"
+            "到达时间还没定也没关系，可以先手动填一个时间试算。"
+        )
+    eta = arrival(query, result)
+    margin = (trip.cutoff_at - eta).total_seconds()
+    spare = math.floor(margin / 60) - trip.buffer_min
+    deadline = trip.cutoff_at.astimezone(CHINA)
+    day = "" if eta.date() == deadline.date() else "%m 月 %d 日 "
+    when = eta.strftime(day + "%H:%M")
+    timing = f"预计 {when} 到 {trip.gate}，登机截止 {deadline:%H:%M}。"
+    urgent = (
+        "预计晚到，请立即联系航司确认登机或改签。"
+        if margin < 0
+        else "时间紧，建议跳过可选停留，直接前往登机口。"
+    )
+    if query.live and query.live.stage == "已到达登机口":
+        return f"你已到达 {trip.gate}。登机截止 {deadline:%H:%M}。" + (
+            urgent if margin < 0 else "请留意登机广播，准备好证件和登机牌。"
+        )
+    if target:
+        stop = 10 if target == "咖啡" else 30
+        if spare < stop:
+            return timing + (urgent if spare <= 0 else f"预留后只剩 {spare} 分钟，建议先去登机口。")
+        return (
+            timing + f"扣除 {trip.buffer_min} 分钟预留，还剩 {spare} 分钟。"
+            f"若停留 {stop} 分钟，绕行和排队合计别超过 {spare - stop} 分钟。"
+        )
+    if "免税" in text:
+        if trip.gate.startswith("B"):
+            return "这次是国内出发，路线不经过国际免税区。"
+        shops = "、".join(v.name for v in result.schedule.visits)
+        return "国际查验后前往 3F 免税区。" + (
+            f"行程已安排 {shops}。" if shops else "可在「免税店」选择商店和停留时间试算。"
+        )
+    if re.search(r"值机|托运|安检|下一步|怎么走|路线|check.?in|security|next", text):
+        steps = result.stages
+        if query.live:
+            index = next((i for i, s in enumerate(steps) if is_current(query.live, s)), 0)
+            steps = steps[index:]
+        route = " → ".join(f"{s.floor} {s.name}" for s in steps)
+        return f"按当前路线走：{route}。请以现场指引为准。"
+    if spare <= 0:
+        return timing + urgent
+    return (
+        timing
+        + f"扣除 {trip.buffer_min} 分钟预留，还有 {spare} 分钟。排队时间为估算，请留意现场通知。"
+    )

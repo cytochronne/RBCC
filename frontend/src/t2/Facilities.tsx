@@ -1,5 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, MapPin, RefreshCw, Search, X } from "lucide-react";
+import {
+  Accessibility,
+  Baby,
+  BaggageClaim,
+  BusFront,
+  ChevronRight,
+  Coffee,
+  Grid2X2,
+  Info,
+  MapPin,
+  PlaneTakeoff,
+  PlugZap,
+  RefreshCw,
+  Search,
+  SearchX,
+  ShoppingBag,
+  ShoppingCart,
+  Toilet,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   floors,
   titles,
@@ -14,6 +34,10 @@ import "./facilities.css";
 
 const categories: Record<string, Kind[]> = {
   全部: [],
+  餐饮: ["cafe", "food", "water"],
+  充电: ["charge"],
+  卫生间: ["wc"],
+  母婴室: ["family"],
   取还设备: ["trolley", "wheelchair"],
   无障碍: ["wheelchair", "access", "lift", "wc", "parking"],
   交通: [
@@ -46,8 +70,23 @@ const categories: Record<string, Kind[]> = {
     "pharmacy",
     "charge",
   ],
-  餐饮购物: ["cafe", "food", "shop", "lounge", "duty"],
+  购物休息: ["shop", "lounge", "duty"],
   登机口: ["gate"],
+};
+
+const categoryIcons: Record<string, LucideIcon> = {
+  全部: Grid2X2,
+  餐饮: Coffee,
+  充电: PlugZap,
+  卫生间: Toilet,
+  母婴室: Baby,
+  取还设备: ShoppingCart,
+  无障碍: Accessibility,
+  交通: BusFront,
+  值机与安检: BaggageClaim,
+  旅客服务: Info,
+  购物休息: ShoppingBag,
+  登机口: PlaneTakeoff,
 };
 
 const aliases: Partial<Record<Kind, string>> = {
@@ -56,26 +95,43 @@ const aliases: Partial<Record<Kind, string>> = {
   escalator: "自动扶梯 escalator",
   stairs: "楼梯 stairs",
   wheelchair: "轮椅 无障碍 取还设备 领取轮椅 归还轮椅 wheelchair",
-  family: "母婴室 哺乳室 nursery",
+  family: "母婴室 哺乳室 育婴室 亲子 nursery nursing baby",
   parking: "停车场 车库 自驾 parking",
   trolley: "手推车 小推车 行李车 取还设备 领取行李车 归还行李车 trolley",
   taxi: "打车 出租车 taxi",
   bus: "大巴 公交 bus",
-  cafe: "咖啡 coffee",
+  cafe: "餐饮 咖啡 coffee cafe",
   walkway: "平地运输带 自动步道",
   checkin: "值机 柜台 check-in",
   bag: "行李托运 柜台 bag",
   gate: "登机口 gate",
   pharmacy: "医疗 药房 急救 AED",
-  food: "餐饮 吃饭",
+  food: "餐饮 餐厅 吃饭 美食 food dining restaurant",
   water: "饮水 打水 茶水间",
-  charge: "充电 电源",
+  charge: "充电 充电站 充电桩 电源 插座 charge charging power",
+  train: "地铁 轨道交通 metro subway train",
+  shop: "商店 购物 商铺 shop shopping",
+  lounge: "休息室 候机 lounge",
+  access: "无障碍 帮助 协助 assistance",
   security: "安检 security",
   screen: "入口扫描 初检",
 };
 function isDesk(p: Location) {
   return p.group?.length === 1 && (p.kind === "checkin" || p.kind === "bag");
 }
+// Give repeated facilities distinct locations using the same public / airside
+// boundaries as the T2 scene, without suggesting measured distances.
+function zone(p: Location) {
+  if (p.f !== "3F") return titles[p.f];
+  if (p.z < -32) return "安检后 · 换层区";
+  if (p.z <= 5)
+    return p.x < 0 ? "国内安检区" : p.x > 0 ? "国际联检区" : "中央大厅";
+  if (p.z >= 111) return "出发车道 · 下客区";
+  if (p.z >= 94) return "出发入口 · 初检区";
+  if (isDesk(p)) return p.group! < "K" ? "国内值机区" : "国际值机区";
+  return (p.x < -10 ? "西侧" : p.x > 10 ? "东侧" : "中央") + "出发大厅";
+}
+
 function clean(text: string) {
   return text.normalize("NFKC").replace(/\s+/g, "").toUpperCase();
 }
@@ -102,6 +158,7 @@ export function FacilitySearch({
   floor,
   equipment,
   equipmentOnly = false,
+  initialQuery = "",
   select,
   close,
 }: {
@@ -109,17 +166,21 @@ export function FacilitySearch({
   floor: Floor;
   equipment: Equipment;
   equipmentOnly?: boolean;
+  initialQuery?: string;
   select: (p: Location) => void;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [query, write] = useState("");
+  const [query, write] = useState(initialQuery);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => write(initialQuery), [initialQuery]);
   const [group, filter] = useState(equipmentOnly ? "取还设备" : "全部");
   const [level, choose] = useState("");
   const term = clean(query);
   useEffect(() => {
     dialog.current?.showModal();
+    if (window.matchMedia("(pointer: fine)").matches) input.current?.focus();
   }, []);
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
@@ -146,7 +207,7 @@ export function FacilitySearch({
       // Group hundreds of desks by island until a user searches a number or a service.
       const numbered = desk && /^[A-Z]\d/.test(term);
       const allDesks =
-        numbered || group === "无障碍" || /低位|托运|行李/.test(term);
+        numbered || group === "无障碍" || /低位|托运|无障碍/.test(term);
       if (desk && !allDesks && !p.label) continue;
       const name =
         desk && !allDesks
@@ -172,11 +233,16 @@ export function FacilitySearch({
           ? 100
           : (p.f === floor ? 8 : 0) +
             (term && clean(name).startsWith(term) ? 4 : 0) +
-            (p.kind === "wheelchair" ? 2 : 0);
+            (group === "取还设备" && equipment.counts[p.id] > 0 ? 2 : 0) +
+            (group === "全部" &&
+            !term &&
+            ["wc", "info", "lift", "cafe"].includes(p.kind)
+              ? 1
+              : 0);
       result.push({ p, rank, name });
     }
     return result.sort((a, b) => b.rank - a.rank);
-  }, [term, group, level, points, floor]);
+  }, [term, group, level, points, floor, equipment.counts]);
   return (
     <dialog
       className="t2-discover"
@@ -184,8 +250,11 @@ export function FacilitySearch({
       ref={dialog}
       onCancel={close}
     >
-      <div className="t2-row">
-        <h2>查找机场设施</h2>
+      <header className="poi-heading">
+        <div>
+          <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
+          <h2>机场设施</h2>
+        </div>
         <button
           type="button"
           className="t2-quiet"
@@ -194,12 +263,13 @@ export function FacilitySearch({
         >
           <X />
         </button>
-      </div>
+      </header>
       <div className="find-poi">
         <Search />
         <input
+          ref={input}
           aria-label="搜索设施或编号"
-          placeholder="试试轮椅、H08、B253"
+          placeholder="搜索设施、柜台或登机口"
           value={query}
           onChange={(e) => write(e.target.value)}
           onKeyDown={(e) => {
@@ -210,8 +280,19 @@ export function FacilitySearch({
             )
               select(results[0].p);
           }}
-          autoFocus
         />
+        {query && (
+          <button
+            type="button"
+            aria-label="清除搜索"
+            onClick={() => {
+              write("");
+              input.current?.focus();
+            }}
+          >
+            <X />
+          </button>
+        )}
         <select
           aria-label="筛选楼层"
           value={level}
@@ -219,49 +300,81 @@ export function FacilitySearch({
         >
           <option value="">全楼层</option>
           {floors.map((f) => (
-            <option key={f}>{f}</option>
+            <option key={f} title={titles[f]}>
+              {f}
+            </option>
           ))}
         </select>
       </div>
-      <div className="poi-filters">
-        {Object.keys(categories).map((name) => (
-          <button
-            type="button"
-            key={name}
-            aria-pressed={group === name}
-            onClick={() => filter(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="poi-count" role="status">
-        {results.length} 项 ·{" "}
-        {level ? titles[level as Floor] : floor + " 当前楼层优先"}
-        {group === "取还设备" && " · 演示库存"}
-      </div>
-      <div className="poi-list" ref={list}>
-        {results.map(({ p, name }) => {
-          const Icon = icons[p.kind] ?? MapPin;
-          const station = categories.取还设备.includes(p.kind);
-          return (
-            <button type="button" key={p.id} onClick={() => select(p)}>
-              <Icon />
-              <span className={station ? "poi-station" : undefined}>
+      <div className="poi-directory">
+        <nav className="poi-filters" aria-label="设施分类">
+          {Object.keys(categories).map((name) => {
+            const Icon = categoryIcons[name];
+            return (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={group === name}
+                onClick={() => filter(name)}
+              >
+                <Icon />
                 {name}
-                {station && (
-                  <Stock
-                    count={equipment.counts[p.id]}
-                    error={equipment.error}
-                  />
-                )}
-              </span>
-              <small>{p.f}</small>
-              <ChevronRight />
-            </button>
-          );
-        })}
-        {!results.length && <p>没有匹配的地点，请换个关键词或楼层。</p>}
+              </button>
+            );
+          })}
+        </nav>
+        <section className="poi-results" aria-label="设施列表">
+          <div className="poi-count" role="status">
+            <b>{results.length} 个地点</b>
+            <span>
+              {level ? titles[level as Floor] : floor + " 当前楼层优先"}
+            </span>
+            {group === "取还设备" && " · 演示库存"}
+          </div>
+          <div className="poi-list" ref={list}>
+            {results.map(({ p, name }) => {
+              const Icon = icons[p.kind] ?? MapPin;
+              const station = categories.取还设备.includes(p.kind);
+              return (
+                <button type="button" key={p.id} onClick={() => select(p)}>
+                  <span className="poi-symbol" data-kind={p.kind}>
+                    <Icon />
+                  </span>
+                  <span className="poi-copy">
+                    <b>{name}</b>
+                    <small>
+                      <strong>{p.f}</strong>
+                      {zone(p)}
+                    </small>
+                  </span>
+                  {station && (
+                    <Stock
+                      count={equipment.counts[p.id]}
+                      error={equipment.error}
+                    />
+                  )}
+                  <ChevronRight />
+                </button>
+              );
+            })}
+            {!results.length && (
+              <div className="poi-empty">
+                <SearchX />
+                <p>没有找到匹配的地点</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    choose("");
+                    write("");
+                    filter("全部");
+                  }}
+                >
+                  清除全部筛选
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </dialog>
   );

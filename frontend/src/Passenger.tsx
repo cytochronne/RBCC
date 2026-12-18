@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Accessibility,
+  ArrowUpRight,
+  Footprints,
+  Luggage,
+  TicketCheck,
+  Clock3,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -13,6 +19,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import type { Settings } from "./t2/trip";
 import { request } from "./model";
 import "./passenger.css";
 
@@ -42,21 +49,21 @@ const initialPrefs = {
   frequency: "unspecified",
 };
 const ages: Record<string, string> = {
-  under16: "Under 16",
+  under16: "16 岁以下",
   young: "16–24",
   adult: "25–59",
   senior: "60+",
 };
 const supportLabels = {
-  disability: "Disability",
-  pregnant: "Pregnancy",
-  wheelchair: "Wheelchair needed",
+  disability: "行动或其他障碍",
+  pregnant: "孕期",
+  wheelchair: "需要轮椅协助",
 };
 const supportKeys = Object.keys(
   supportLabels,
 ) as (keyof typeof supportLabels)[];
 const errText = (e: unknown) =>
-  e instanceof Error ? e.message : "Please try again.";
+  e instanceof Error ? e.message : "操作未完成，请重试。";
 
 function PreferencesForm({
   value,
@@ -86,22 +93,22 @@ function PreferencesForm({
   );
   return (
     <div className="passenger-fields">
-      {field("gender", "Gender", {
-        unspecified: "Prefer not to say",
-        female: "Female",
-        male: "Male",
-        other: "Other",
+      {field("gender", "性别", {
+        unspecified: "不透露",
+        female: "女",
+        male: "男",
+        other: "其他",
       })}
-      {field("frequency", "Flying experience", {
-        unspecified: "Not specified",
-        first: "First flight",
-        occasional: "Occasional flyer",
-        frequent: "Frequent flyer",
+      {field("frequency", "乘机经验", {
+        unspecified: "不填写",
+        first: "首次乘机",
+        occasional: "偶尔乘机",
+        frequent: "经常乘机",
       })}
-      {field("prefer", "Default route", {
-        time: "Fastest route",
-        walk: "Less walking",
-        wait: "Shorter lines",
+      {field("prefer", "路线偏好记录", {
+        time: "时间更短",
+        walk: "少走路",
+        wait: "少排队",
       })}
     </div>
   );
@@ -118,23 +125,22 @@ function SupportForm({
     <details className="support-form">
       <summary>
         <ShieldCheck />
-        Optional travel support
+        出行协助（选填）
         <ChevronDown />
       </summary>
       <p>
-        Use sample data only. Only staff with a key can view these answers
-        later. A request for a wheelchair enables accessible lift routing.
+        仅填写演示数据。提交后需工作人员密钥才能查看。选择需要轮椅协助后，系统会安排无台阶路线。
       </p>
       <div className="support-fields">
         <label>
-          Age group
+          年龄段
           <select
             value={data.age_group || ""}
             onChange={(e) =>
               update({ ...data, age_group: e.target.value || null })
             }
           >
-            <option value="">Not provided</option>
+            <option value="">未填写</option>
             {Object.entries(ages).map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
@@ -154,9 +160,9 @@ function SupportForm({
                 })
               }
             >
-              <option value="">Not provided</option>
-              <option value="true">Yes</option>
-              <option value="false">No</option>
+              <option value="">未填写</option>
+              <option value="true">是</option>
+              <option value="false">否</option>
             </select>
           </label>
         ))}
@@ -208,31 +214,27 @@ export function Entry({ done }: { done: (p: Passenger) => void }) {
       }}
     >
       <div className="entry-label">
-        <span /> Passenger access
+        <span /> 旅客账户
       </div>
-      <h1>{signup ? "Create account" : "Welcome back"}</h1>
-      <p>
-        {signup
-          ? "Choose your passenger ID and travel preferences."
-          : "Sign in to use your travel preferences."}
-      </p>
+      <h1>{signup ? "注册账号" : "登录账号"}</h1>
+      <p>{signup ? "设置登录 ID 和旅客档案。" : "登录后可管理旅客档案。"}</p>
       <label>
-        Passenger ID
+        旅客 ID
         <div className="input-icon">
           <CircleUserRound />
           <input
             name="user_id"
             autoComplete="username"
-            placeholder={signup ? "Choose an ID" : "Enter passenger ID"}
+            placeholder={signup ? "设置旅客 ID" : "输入旅客 ID"}
             required
             pattern="[a-zA-Z0-9_\-]{3,32}"
-            title="Use 3–32 letters, numbers, underscores or hyphens."
+            title="请输入 3 至 32 位字母、数字、下划线或连字符。"
             maxLength={32}
           />
         </div>
       </label>
       <label>
-        Password
+        密码
         <div className="input-icon">
           <LockKeyhole />
           <input
@@ -241,12 +243,12 @@ export function Entry({ done }: { done: (p: Passenger) => void }) {
             type={visible ? "text" : "password"}
             minLength={8}
             maxLength={128}
-            placeholder={signup ? "At least 8 characters" : "Enter password"}
+            placeholder={signup ? "至少 8 个字符" : "输入密码"}
             autoComplete={signup ? "new-password" : "current-password"}
           />
           <button
             className="plain"
-            aria-label={visible ? "Hide password" : "Show password"}
+            aria-label={visible ? "隐藏密码" : "显示密码"}
             type="button"
             onClick={() => reveal(!visible)}
           >
@@ -266,11 +268,11 @@ export function Entry({ done }: { done: (p: Passenger) => void }) {
         </p>
       )}
       <button className="primary entry-action" disabled={busy}>
-        {signup ? "Create account" : "Sign in"}
+        {signup ? "注册账号" : "登录"}
         <ArrowRight />
       </button>
       <div className="entry-switch">
-        {signup ? "Already have an account?" : "New to GateMate?"}{" "}
+        {signup ? "已有账号？" : "没有账号？"}{" "}
         <button
           type="button"
           disabled={busy}
@@ -287,7 +289,7 @@ export function Entry({ done }: { done: (p: Passenger) => void }) {
             });
           }}
         >
-          {signup ? "Sign in" : "Create account"}
+          {signup ? "登录" : "注册账号"}
         </button>
       </div>
     </form>
@@ -313,18 +315,14 @@ function StaffReview({ back }: { back: () => void }) {
     <div className="staff-review">
       {data ? (
         <>
-          <p>
-            Self-reported at registration. This view locks after 45 seconds.
-          </p>
+          <p>以下为注册时填写的信息。45 秒后将自动锁定。</p>
           <dl>
-            <dt>Age group</dt>
-            <dd>{data.age_group ? ages[data.age_group] : "Not provided"}</dd>
+            <dt>年龄段</dt>
+            <dd>{data.age_group ? ages[data.age_group] : "未填写"}</dd>
             {supportKeys.map((k) => (
               <React.Fragment key={k}>
                 <dt>{supportLabels[k]}</dt>
-                <dd>
-                  {data[k] === null ? "Not provided" : data[k] ? "Yes" : "No"}
-                </dd>
+                <dd>{data[k] === null ? "未填写" : data[k] ? "是" : "否"}</dd>
               </React.Fragment>
             ))}
           </dl>
@@ -343,12 +341,9 @@ function StaffReview({ back }: { back: () => void }) {
             }
           }}
         >
-          <p>
-            Enter the local staff key to review this passenger’s optional travel
-            support details.
-          </p>
+          <p>输入本地工作人员密钥，查看该旅客自愿提供的出行协助信息。</p>
           <label>
-            Staff key
+            工作人员密钥
             <input
               name="key"
               autoComplete="off"
@@ -364,110 +359,78 @@ function StaffReview({ back }: { back: () => void }) {
           )}
           <button className="primary entry-action">
             <LockKeyhole />
-            Unlock staff view
+            解锁并查看
           </button>
         </form>
       )}
       <button onClick={back} className="plain entry-back">
         {data ? <LockKeyhole /> : <ArrowLeft />}
-        {data ? "Lock staff view" : "Back to profile"}
+        {data ? "立即锁定" : "返回档案"}
       </button>
     </div>
   );
 }
 
-export function ProfileDialog({
-  passenger,
-  setPassenger,
-  startNew,
-  close,
-}: SessionProps & { close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+function Profile({ passenger, setPassenger, startNew }: SessionProps) {
   const [prefs, update] = useState<Preferences>({
     gender: passenger.gender,
     prefer: passenger.prefer,
     frequency: passenger.frequency,
   });
-  const [staff, review] = useState(false),
-    [error, warn] = useState(""),
-    [saved, notify] = useState(false);
-  useEffect(() => ref.current?.showModal(), []);
+  const [staff, review] = useState(false);
+  const [error, warn] = useState("");
+  const [saved, notify] = useState(false);
   return (
-    <dialog
-      className="profile-dialog"
-      ref={ref}
-      aria-label="Passenger profile"
-      onCancel={close}
-    >
-      <div className="row">
-        <h2>
-          {staff ? <ShieldCheck /> : <CircleUserRound />}
-          {staff ? "Staff view" : "Passenger profile"}
-        </h2>
-        <button className="plain" aria-label="Close profile" onClick={close}>
-          <X />
-        </button>
-      </div>
+    <>
       <div className="passenger-id">
+        <CircleUserRound />
         <div>
-          <small>Passenger ID</small>
-          <strong>{passenger.user_id || "Guest"}</strong>
+          <small>旅客 ID</small>
+          <strong>{passenger.user_id}</strong>
         </div>
       </div>
       {staff ? (
         <StaffReview back={() => review(false)} />
       ) : (
         <>
-          {passenger.guest ? (
-            <p>Guests can try the journey without a saved passenger profile.</p>
-          ) : (
-            <>
-              <PreferencesForm
-                value={prefs}
-                change={(p) => {
-                  notify(false);
-                  update(p);
-                }}
-              />
-              <p>
-                GateMate uses your travel support settings to plan the route
-                inside T2.
-              </p>
-              <button
-                className="primary entry-action"
-                onClick={async () => {
-                  try {
-                    const next = await request("account/preferences", prefs);
-                    setPassenger(next);
-                    notify(true);
-                    warn("");
-                  } catch (e) {
-                    warn(errText(e));
-                  }
-                }}
-              >
-                {saved ? (
-                  <>
-                    <Check />
-                    Saved
-                  </>
-                ) : (
-                  "Save preferences"
-                )}
-              </button>
-            </>
-          )}
+          <PreferencesForm
+            value={prefs}
+            change={(p) => {
+              notify(false);
+              update(p);
+            }}
+          />
+          <p>此处仅记录偏好。要更改本次行程，请打开「个人需求」。</p>
+          <button
+            className="primary entry-action"
+            onClick={async () => {
+              try {
+                setPassenger(await request("account/preferences", prefs));
+                notify(true);
+                warn("");
+              } catch (e) {
+                warn(errText(e));
+              }
+            }}
+          >
+            {saved ? (
+              <>
+                <Check />
+                已保存
+              </>
+            ) : (
+              "保存档案"
+            )}
+          </button>
           <div className="profile-actions">
             <button onClick={startNew}>
               <PlaneTakeoff />
-              New trip
+              新行程
             </button>
-            {!passenger.guest && (
-              <button onClick={() => review(true)}>
-                <ShieldCheck />
-                Staff view
-              </button>
-            )}
+            <button onClick={() => review(true)}>
+              <ShieldCheck />
+              工作人员
+            </button>
             <button
               onClick={async () => {
                 try {
@@ -479,7 +442,7 @@ export function ProfileDialog({
               }}
             >
               <LogOut />
-              Sign out
+              退出登录
             </button>
           </div>
         </>
@@ -489,31 +452,161 @@ export function ProfileDialog({
           {error}
         </p>
       )}
-    </dialog>
+    </>
   );
 }
 
-export function AccountDialog(props: SessionProps & { close: () => void }) {
+type AccountProps = SessionProps & {
+  settings: Settings;
+  locked: boolean;
+  apply: (next: Settings) => void;
+  close: () => void;
+};
+
+const modes = [
+  { id: "auto", title: "扶梯优先", Icon: ArrowUpRight },
+  { id: "lift", title: "无台阶直梯", Icon: Accessibility },
+  { id: "stairs", title: "步行楼梯", Icon: Footprints },
+];
+const checklist = [
+  { key: "online", title: "已线上值机", Icon: TicketCheck },
+  { key: "bag", title: "有托运行李", Icon: Luggage },
+] as const;
+
+export function AccountDialog(props: AccountProps) {
+  const { settings, locked, apply, passenger, close } = props;
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (props.passenger.guest) dialog.current?.showModal();
-  }, [props.passenger.guest]);
-  if (!props.passenger.guest) return <ProfileDialog {...props} />;
+  const [account, openAccount] = useState(false);
+  const [patch, change] = useState<Partial<Settings>>({});
+  const draft = { ...settings, ...patch };
+  const mode =
+    locked || draft.step_free ? "lift" : draft.stairs ? "stairs" : "auto";
+  const accountName = passenger.guest ? "登录 / 注册" : "旅客档案";
+  useEffect(() => dialog.current?.showModal(), []);
   return (
     <dialog
       className="profile-dialog"
       ref={dialog}
-      aria-label="旅客登录"
-      onCancel={props.close}
+      aria-label={account ? accountName : "个人需求"}
+      onCancel={close}
     >
-      <button
-        className="plain account-close"
-        aria-label="关闭登录"
-        onClick={props.close}
-      >
-        <X />
-      </button>
-      <Entry done={props.setPassenger} />
+      <header className="profile-heading">
+        <div role="group" aria-label="旅客设置">
+          <button aria-pressed={!account} onClick={() => openAccount(false)}>
+            个人需求
+          </button>
+          <button aria-pressed={account} onClick={() => openAccount(true)}>
+            {accountName}
+          </button>
+        </div>
+        <button
+          className="plain account-close"
+          aria-label="关闭旅客设置"
+          onClick={close}
+        >
+          <X />
+        </button>
+      </header>
+      {account ? (
+        passenger.guest ? (
+          <Entry done={props.setPassenger} />
+        ) : (
+          <Profile {...props} />
+        )
+      ) : (
+        <form
+          className="journey-needs"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (
+              Object.keys(patch).some(
+                (k) =>
+                  draft[k as keyof Settings] !== settings[k as keyof Settings],
+              )
+            )
+              apply(draft);
+            close();
+          }}
+        >
+          <div className="needs-intro">
+            <span>
+              <LockKeyhole />
+            </span>
+            <div>
+              <h2>本次出行需求</h2>
+              <p>无需登录。修改只用于本次行程，不写入旅客档案。</p>
+            </div>
+          </div>
+          <fieldset>
+            <legend>值机与行李</legend>
+            {checklist.map(({ key, title, Icon }) => (
+              <label className="needs-toggle" key={key}>
+                <Icon />
+                {title}
+                <input
+                  type="checkbox"
+                  checked={draft[key]}
+                  onChange={(e) =>
+                    change({ ...patch, [key]: e.target.checked })
+                  }
+                />
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>换层方式</legend>
+            <div className="needs-modes">
+              {modes.map(({ id, title, Icon }) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="transfer-mode"
+                    value={id}
+                    checked={mode === id}
+                    disabled={locked}
+                    onChange={() =>
+                      change({
+                        ...patch,
+                        step_free: id === "lift",
+                        stairs: id === "stairs",
+                      })
+                    }
+                  />
+                  <Icon />
+                  {title}
+                </label>
+              ))}
+            </div>
+            <p>
+              {locked
+                ? "当前行程已安排直梯，暂时不能改为扶梯或楼梯。"
+                : mode === "lift"
+                  ? "优先安排直梯和低位柜台。轮椅服务请提前联系航司。"
+                  : "携带行李车或使用轮椅时，系统会自动改走直梯。"}
+            </p>
+          </fieldset>
+          <label className="needs-time">
+            <Clock3 />
+            提前到登机口
+            <input
+              type="number"
+              aria-label="提前到登机口（分钟）"
+              min="0"
+              max="120"
+              required
+              defaultValue={draft.buffer_min}
+              onChange={(e) =>
+                change({ ...patch, buffer_min: Number(e.target.value) })
+              }
+            />
+            分钟
+          </label>
+          <button type="submit" className="primary entry-action">
+            应用到本次行程
+            <ArrowRight />
+          </button>
+        </form>
+      )}
     </dialog>
   );
 }

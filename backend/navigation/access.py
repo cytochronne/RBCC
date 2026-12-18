@@ -1,8 +1,10 @@
 """Passenger-initiated Guangzhou searches and scheduled routes, without persistence."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from math import asin, cos, radians, sin, sqrt
 from typing import Literal
 
@@ -13,7 +15,6 @@ from .. import accounts
 from . import amap
 from .models import Data, Drive, Geo, OutdoorLeg
 
-
 PLACES = "https://restapi.amap.com/v5/place/text"
 ENDPOINTS = {
     "driving": amap.ENDPOINT,
@@ -22,8 +23,24 @@ ENDPOINTS = {
 }
 CHINA = timezone(timedelta(hours=8))
 MAX_SNAP_M = 500  # The same upper bound as the surveyed entrance contract.
+MAX_WALK_M = 2000
 Mode = Literal["driving", "walking", "transit"]
+Travel = Literal["taxi", "driving", "transit", "walking"]
 Scope = Literal["origin", "t2", "metro"]
+TARGETS = {
+    "t2": "广州白云国际机场T2航站楼出发层",
+    "parking": "广州白云国际机场T2航站楼停车场",
+    "metro": "机场北地铁站",
+}
+# (Amap mode, target POI, indoor handoff). Walking and taxi share one search.
+HANDOFFS = {
+    "taxi": ("driving", "t2", "3F"),
+    "driving": ("driving", "parking", "B2"),
+    "transit": ("transit", "metro", "B1"),
+    "walking": ("walking", "t2", "3F"),
+}
+# Shared across requests so concurrent passengers cannot multiply provider threads.
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="amap")
 
 
 class Search(Data):
@@ -55,9 +72,7 @@ class Results(Data):
     places: list[Place]
 
 
-class Directions(Drive):
-    mode: Mode
-    destination: Geo
+class Departure(Drive):
     departure_at: AwareDatetime | None = None
 
     @field_validator("departure_at", mode="before")
@@ -68,6 +83,15 @@ class Directions(Drive):
         if isinstance(value, datetime) and not 2 <= value.year <= 9998:
             raise ValueError("Departure outside supported range.")
         return value
+
+
+class Directions(Departure):
+    mode: Mode
+    destination: Geo
+
+
+class Compare(Departure):
+    international: bool
 
 
 class Step(Data):
@@ -83,6 +107,18 @@ class AccessRoute(OutdoorLeg):
     departure_at: datetime
     arrival_at: datetime
     steps: list[Step]
+
+
+class Option(AccessRoute):
+    travel: Travel
+    destination: Place
+    entry: Literal["3F", "B1", "B2"]
+
+
+class Comparison(Data):
+    options: list[Option]
+    unavailable: list[Travel]
+    walking_allowed: bool
 
 
 def _point(pair):
@@ -109,7 +145,7 @@ def _matches(scope, name, kind):
         bool(re.search(r"T2(?!\d)|[二2]号航站楼", name))
         and ("航站楼" in name or "白云机场" in name or "白云国际机场" in name)
         and not re.search(r"到达|抵达|停车|店|接机|地铁|公交|城际|安检|值机|登机|免税|餐厅|贵宾", name)
-        and bool(re.search(r"出发|落客|送机|航站楼$|航站楼[-(（]?\d+号门", name))
+        and bool(re.search(r"出发|落客|下客|送机|航站楼$|\d+号门", name))
     )
 
 
@@ -139,6 +175,44 @@ def _places(query):
     if query.scope == "t2":
         places.sort(key=lambda p: not re.search(r"出发|落客|送机", p.name))
     return Results(places=places)
+
+
+def _destination(target, international):
+    # Public place search lets a passenger choose. For automatic handoff we
+    # require an identifiable entrance/lot, not a generic terminal centroid.
+    scope = "origin" if target == "parking" else target
+    result = _places(Search(query=TARGETS[target], scope=scope, share_with_amap=True))
+    matches = []
+    for place in result.places:
+        name = re.sub(r"\s", "", place.name.upper())
+        label = name + " " + re.sub(r"\s", "", place.address.upper())
+        if re.search(r"T[13](?!\d)|[一三13]号航站楼|暂停开放|已关闭|施工中", label):
+            continue
+        if target == "metro":
+            if not re.search(r"城际|停车|公交|高速|巴士", name):
+                matches.append(("出口" in name or "口)" in name, place))
+            continue
+        # 国际机场 is the airport's name, not a designation for international flights.
+        area = label.replace("国际机场", "")
+        if re.search("国内" if international else "国际|港澳台", area):
+            continue
+        if target == "parking":
+            if (re.search(r"T2(?!\d)|[二2]号航站楼", label)
+                    and re.search(r"停车[场楼库区]|车库", name)
+                    and not re.search(r"出口|专用|网约车|出租车|巴士|大巴|充电|代泊|酒店|接送", name)):
+                matches.append(("入口" not in name, place))
+        else:
+            door = "48" if international else "42"
+            doors = re.findall(r"(\d+)号门", name)
+            if doors and doors != [door]:
+                continue
+            if not doors and not re.search("出发|落客|下客|送机", name):
+                continue
+            explicit = re.search("国际|港澳台" if international else "国内", area)
+            matches.append((0 if doors else 1 if explicit else 2, place))
+    if not matches:
+        raise HTTPException(422, "未找到符合出发区域的 T2 目的地。")
+    return min(matches, key=lambda pair: pair[0])[1]
 
 
 def _quantity(value):
@@ -211,6 +285,11 @@ def separation_m(a, b):
     return 12742000 * asin(min(1, sqrt(h)))
 
 
+class _WalkTooFar(HTTPException):
+    def __init__(self):
+        super().__init__(422, "步行距离超过 2 公里，请选择其他出行方式。")
+
+
 def _route(query, path, departure):
     if query.mode == "transit":
         steps = _transit_steps(path)
@@ -247,6 +326,9 @@ def _directions(query):
         raise HTTPException(422, "Choose two different points.")
     if query.mode == "driving":
         params["show_fields"] = "cost,polyline"
+    elif query.mode == "walking":
+        if separation_m(query.origin, query.destination) > MAX_WALK_M:
+            raise _WalkTooFar()
     elif query.mode == "transit":
         params.update(city="广州市", cityd="广州市", extensions="all",
                       date=departure.strftime("%Y-%m-%d"), time=departure.strftime("%H:%M"))
@@ -258,12 +340,88 @@ def _directions(query):
     paths = route[key]
     if not paths:
         raise HTTPException(422, "No route found. Try different points or another travel mode.")
+    best = None
+    too_far = False
     for path in paths:
         try:
-            return _route(query, path, departure)
+            candidate = _route(query, path, departure)
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             continue
+        if query.mode == "walking" and max(
+            candidate.distance_m,
+            sum(step.distance_m or 0 for step in candidate.steps),
+            sum(separation_m(a, b) for a, b in pairwise(candidate.polyline)),
+        ) > MAX_WALK_M:
+            too_far = True
+            continue
+        if best is None or candidate.duration_s < best.duration_s:
+            best = candidate
+    if best:
+        return best
+    if too_far:
+        raise _WalkTooFar()
     raise HTTPException(502, "No complete route available. Try another travel mode.")
+
+
+def _batch(futures):
+    """Bound each phase, including time waiting for a worker. Keep successful siblings."""
+    done, pending = wait(futures.values(), timeout=9)
+    for task in pending:
+        task.cancel()
+    results, errors = {}, {}
+    for name, task in futures.items():
+        if task not in done:
+            errors[name] = HTTPException(504, "高德响应超时。")
+            continue
+        try:
+            results[name] = task.result()
+        except HTTPException as exc:
+            errors[name] = exc
+    return results, errors
+
+
+def _compare(query):
+    # Capture one clock for all modes before any search, including slow or failed calls.
+    departure = query.departure_at or datetime.now(CHINA)
+    destinations, lookup_errors = _batch({
+        name: _POOL.submit(_destination, name, query.international) for name in TARGETS
+    })
+    walking_allowed = "t2" in destinations and (
+        separation_m(query.origin, destinations["t2"].location) <= MAX_WALK_M
+    )
+    jobs = {}
+    for travel, (mode, target, _) in HANDOFFS.items():
+        if target not in destinations or (travel == "walking" and not walking_allowed):
+            continue
+        directions = Directions(
+            origin=query.origin, crs=query.crs, share_with_amap=query.share_with_amap,
+            mode=mode, destination=destinations[target].location, departure_at=departure,
+        )
+        jobs[travel] = _POOL.submit(_directions, directions)
+    routes, errors = _batch(jobs)
+    if not routes:
+        codes = {e.status_code for e in (*lookup_errors.values(), *errors.values())}
+        for code, detail in (
+            (503, "高德地图尚未启用。"), (429, "高德配额暂时不足，请稍后重试。"),
+            (504, "高德响应超时，请稍后重试。"), (502, "高德未返回完整路线，请稍后重试。"),
+        ):
+            if code in codes:
+                raise HTTPException(code, detail)
+        raise HTTPException(422, "暂时没有可用的 T2 路线，请尝试更换起点。")
+    if isinstance(errors.get("walking"), _WalkTooFar):
+        walking_allowed = False
+    options = []
+    unavailable = []
+    for travel, (_, target, entry) in HANDOFFS.items():
+        if travel in routes:
+            options.append(Option(
+                **routes[travel].model_dump(), travel=travel,
+                destination=destinations[target], entry=entry,
+            ))
+        elif travel != "walking" or walking_allowed:
+            unavailable.append(travel)
+    options.sort(key=lambda option: option.duration_s)
+    return Comparison(options=options, unavailable=unavailable, walking_allowed=walking_allowed)
 
 
 def routes(connect):
@@ -284,5 +442,10 @@ def routes(connect):
     def route(request: Request, query: Directions) -> AccessRoute:
         authorize(request, "amap-directions")
         return _directions(query)
+
+    @api.post("/compare")
+    def compare(request: Request, query: Compare) -> Comparison:
+        authorize(request, "amap-compare")
+        return _compare(query)
 
     return api

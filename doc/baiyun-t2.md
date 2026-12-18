@@ -5,15 +5,15 @@
 ## 从出发地到登机口
 
 1. 选择机票或登机牌图片并确认发送给 OpenAI 识别，核对自动填写的航班号、登机口和截止时间，也可手动填写。按需要选择托运、线上值机和无台阶偏好。时间以北京时间为准。
-2. 把广州的公共地标作为起点，确认授权后搜索。下车点必须经旅客确认。公交方案须包含公共交通且能解析全程，含铁路或出租车的方案会跳过。驾车和步行只使用当前查询耗时，选未来时间不会获得未来路况预测。
-3. 机场北站接 B1，出发层接 3F。室内起步时间为高德预计抵达时间加换乘预留，默认 5 分钟，可修改。若直接填入时间，选择 B2 停车区、B1 地铁出站口、1F 接驳下客点或 3F 出租车下客点，填入已经计入换乘的到达时间。修改出发区时需重新确认适用的下车点。
-4. 在时间线上点击步骤，地图显示该楼层并突出所选路段。拖动旋转、右键平移、滚轮缩放。2D 与 3D 共用行程。点「沿路线前进」可加速演示红点沿路线移动，再点可暂停。行进不改变规划时钟，未接入实际定位。
-5. 国际出发最多选择 5 项免税区停留。系统会考虑营业时间和登机预留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，需确认后才会应用。问答不会自动修改行程。
-6. 高德导航或地图嵌入由用户单独打开，会向高德发送起终点坐标并重新算路。当前计划仍以查询时的路线为准。
+2. 选「高德规划」，经授权搜索广州起点。后端以同一出发时刻比较到机场的可用路线。打车和自驾分别请求到出发层和停车区的驾车路线，不含等车、找车位时间。公交方案必须包含公共交通且可解析全程，含铁路或出租车的路线会跳过。驾车和步行不预测未来路况。若直线距离超过 2 公里则不请求步行，实际路线超过 2 公里也会过滤。未启用高德时可选本地演示，使用固定地标、折线和示例时长。
+3. 每次比较先并行搜索出发层、停车点和地铁站，再为匹配的终点并行算路。一次比较最多产生 7 次高德服务请求，部分失败只显示其余可用方式。两阶段各限 9 秒。前端显示最快方式和其他候选，自动把 3F 下车、B2 停车、B1 地铁分别接入已有室内入口，核算从室外出发到登机口的总时长。换乘预留默认 5 分钟。若已经抵达，可手动填入室内到达时间并选入口，另有 1F 巴士。改变国内或国际出发区后要重新选路。
+4. 总览在自绘广州示意底图上使用 GCJ-02 折线和逐段指引，不打开外部网页。点机场或放大到 T2 后切入室内局部坐标。2D 与 3D 共用行程。在时间线上点击步骤，地图显示对应楼层并突出所选路段。点「沿路线前进」只预览室内路线。
+5. Live 通过模拟时钟串联在途、换乘和每个室内步骤的步行及服务时长。旅客停留会延后 ETA，暂停时间则冻结演示。拖动进度条跳转模拟位置，仍受行李车归还规则限制。尚未接入实际定位、真实队列或航班动态。
+6. 国际出发最多可选 5 项免税区停留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，确认后才会应用。打开助手或查询设施不会暂停 Live。
 
 ## 机票识别
 
-在服务端的 `.env` 设置 `OPENAI_API_KEY`，关闭离线模式并重启服务。默认使用 `gpt-4.1-mini`，可通过 `OPENAI_VISION_MODEL` 指定兼容 OpenAI Responses API 图片输入和严格 JSON Schema 的模型。行程助手继续使用自己的配置。
+在服务端的 `.env` 设置 `OPENAI_API_KEY`，关闭离线模式并重启服务。默认使用 `gpt-4.1-mini`，可通过 `OPENAI_VISION_MODEL` 指定兼容 OpenAI Responses API 图片输入和严格 JSON Schema 的模型。行程助手可共用 OpenAI 密钥，模型由 `OPENAI_CHAT_MODEL` 单独控制。
 
 网页自动创建访客会话。选择图片后先核对文件，点击确认才会上传。独立客户端必须先取得旅客对本次图片发送给 OpenAI 的同意，再使用以下示例。
 
@@ -63,7 +63,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | 机场壳体和登机口 | 公共区按楼层重新建模，候机层保留[原坐标系](https://github.com/cytochronne/RBCC/tree/47d4603/frontend/src/indoor)。原数据用 [OSM 外轮廓](https://www.openstreetmap.org/way/469913790) 筛选 68 个点位，B255/B256 与 B269/B270 各共用一点。实际航班、停机位及登机口归属未经现场复核。 |
 | 空间 | 按 [南航 T2 说明](https://www.csair.com/cn/tourguide/faq/airport/free-zhongzhuan.shtml)，机场北地铁站在 GTC 地下一层，三层公众区办理值机。东五、东六和东连廊三层也有国际出发，北指廊四层有国际出发。原模型沿用 A 国际 4F、B 国内 2F 的简化分区，不能用于现场逐米导航。 |
 | 免税 | [机场商店目录](https://www.baiyunport.com/byairport-web/shops?type=4)列出 TUMI、COACH、MCM、MARCJACOBS、菲拉格慕、Chloe、免税精品、免税香化和免税烟酒综合。最后一项为全天，其余参考 07:00–23:00。部分品牌仅给出国际出发集中区。统一使用国际查验后 3F 模型通道的区域示意点，不推断逐店坐标、库存或旅客购物资格。历史 4F 商铺保留外形并使用普通商店标识。 |
-| 室外 | 高德提供 [地点搜索](https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch)、[驾车](https://lbs.amap.com/api/webservice/guide/api/newroute)、[公交和步行](https://lbs.amap.com/api/webservice/guide/api/direction/)、[路线嵌入](https://lbs.amap.com/api/uri-api/guide/embedded-map/embedded-route)和[导航跳转](https://lbs.amap.com/api/uri-api/guide/travel/route)。可分别查看 [42 号门](https://ditu.amap.com/place/B0FFJH93X0) 和 [48 号门](https://ditu.amap.com/place/B0FFJH93X7)。终点需由旅客核对。高德 GCJ-02 坐标不投射进室内模型。 |
+| 室外 | 高德提供 [地点搜索](https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch)、[驾车](https://lbs.amap.com/api/webservice/guide/api/newroute)、[公交和步行](https://lbs.amap.com/api/webservice/guide/api/direction/)。可分别查看 [42 号门](https://ditu.amap.com/place/B0FFJH93X0) 和 [48 号门](https://ditu.amap.com/place/B0FFJH93X7)。终点需由旅客核对。高德 GCJ-02 坐标不投射进室内模型。 |
 | 时间 | 北京时间。步行按 68 米/分钟或无台阶 48 米/分钟。排队、通关、换层和服务耗时使用历史模型估计。截止判断以抵达登机核验点为准，后续排队核验及上机不计入。 |
 
 原始点位来自 [原模型采用的 OSM 快照](https://github.com/LiuDecheng111/navchart-poc/blob/2a010020a30e908e9f289f1bc3687c65a82e3e85/data/china_airports_ground.geojson)。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。[原始点位](../frontend/src/indoor/osm.json)与[派生路网](../backend/navigation/t2-graph.json)按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。页面“地图说明”内也能下载。
@@ -83,6 +83,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | --- | --- |
 | GET /api/v2/t2/catalog | 返回高德、行程问答和机票识别（`vision_ready`）的配置状态、目录、模型版本和区域点。配置状态只说明本地是否填了 Key，不能证明权限或配额有效。 |
 | POST /api/v2/access/places | `query`、`scope`（origin、t2、metro）、`share_with_amap: true`。返回可选择的 POI 名称、地址与经纬度。 |
+| POST /api/v2/access/compare | `origin`（lng、lat）、`crs: GCJ-02`、`international`、`share_with_amap: true` 和可选的带时区 `departure_at`。返回按用时排序的 `options`，含出行方式 `travel`、入口 `entry`、终点 `destination` 和路线各字段。另有 `unavailable` 及 `walking_allowed`。 |
 | POST /api/v2/access/route | `origin` 与 `destination` 为 lng、lat，`crs` 为 GCJ-02，`mode` 为 driving、transit 或 walking，可选带时区的 `departure_at`，要求明确授权。返回路线折线、逐段说明、距离、持续秒数和到达时间。 |
 | POST /api/v2/t2/ticket/scan | 经同意后设置 `X-Share-With-OpenAI: true`，使用 multipart/form-data 的 `file` 字段提交单张图片。返回票面字段、可填入行程的值和核对提示。 |
 | POST /api/v2/t2/plan | 示例见下。返回 `schedule`、`distance_m`、`stages`、`step_free` 与版本。服务端会保留账号的无台阶约束。 |
@@ -91,7 +92,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | POST /api/v2/t2/equipment/move | 提交 `loan_id`、`floor`、`x`、`z` 更新 T2 模型内的位置。 |
 | POST /api/v2/t2/equipment/return | 提交 `loan_id` 和同类取还点的 `station_id`，返回库存快照。 |
 | POST /api/v2/t2/equipment/nearest | 提交 `position`（含 `floor`、`x`、`z`）及 `kind`（`trolley` 或 `wheelchair`）。按借用状态推荐领取或归还点。 |
-| POST /api/v2/t2/ask | `trip` 参数同 plan，`question` 为问题，`position` 可选。设备问题在本地查库存，可传 `share_with_model: false`。其余问题要求显式传入 `share_with_model: true`，只发送问题和服务端生成的室内摘要。 |
+| POST /api/v2/t2/ask | 必填 `question`，可带 `trip`（同 plan）、`position`、`road`（方式和时长）、`live`（模拟时钟与预计到达的毫秒时间戳、当前阶段）和最多四轮 `history`。设备查询在本地处理。仅当 `share_with_model: true` 且模型可用时可向模型发送问题、对话上下文及行程摘要。 |
 | GET /api/v2/t2/graph | 下载版本化的 T2 派生路网。 |
 
 ```json
@@ -125,8 +126,9 @@ cd frontend
 pnpm install --frozen-lockfile
 pnpm t2:export --check
 node tests/indoor.test.mjs
+node tests/live.test.mjs
 pnpm build
 cd ..
 ```
 
-修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应及嵌入页面。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标验证三个模式，再核对真实下客点与现场接驳。
+修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应。用 `python tests/browser_journey.py` 检查本地演示全程、Live 和移动端交互。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标比较各交通方式，再核对真实下客点与现场接驳。

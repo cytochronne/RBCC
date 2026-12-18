@@ -1,4 +1,4 @@
-"""DeepSeek credentials are only used by the server, on the official endpoint."""
+"""Server-side chat credentials. Provider keys are restricted to their official endpoints."""
 
 import ctypes
 import getpass
@@ -9,7 +9,8 @@ from pathlib import Path
 
 STORE = Path(__file__).resolve().parents[1] / ".rbcc" / "deepseek.bin"
 ENDPOINT = "https://api.deepseek.com/chat/completions"
-DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-chat"
+OPENAI = "https://api.openai.com/v1/chat/completions"
 
 
 class Blob(ctypes.Structure):
@@ -50,9 +51,12 @@ def config():
         try:
             key = _read_local(STORE.read_bytes())
         except (UnicodeError, OSError):
-            return None
-    if key:
+            key = None
+    if key and key.strip():
         return ENDPOINT, os.getenv("DEEPSEEK_MODEL") or DEFAULT_MODEL, key.strip()
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if key:
+        return OPENAI, os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini", key
     return None
 
 

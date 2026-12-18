@@ -1,91 +1,338 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Clock3, Send, Sparkles, Trash2, X } from "lucide-react";
 import { request } from "../model";
-import { Clock3, ArrowRight, X, PlaneTakeoff, ShoppingBag } from "lucide-react";
 import type { AccessLeg } from "./Access";
+import type { Position } from "./equipment";
 import {
   type Result,
   type Settings,
   type Selection,
+  china,
   fetchTrip,
   tripInput,
   time,
   mins,
 } from "./trip";
-
-import type { Position } from "./equipment";
+import "./advisor.css";
 
 type Props = {
+  open?: boolean;
   position: Position;
   carrying: boolean;
   locate(id: string): void;
   settings: Settings;
   leg: AccessLeg | null;
   shops: Selection[];
-  result: Result;
+  result?: Result;
   enabled: boolean;
   start: number;
   delay: number;
   apply: (minutes: number) => void;
   close: () => void;
   openShops: () => void;
+  live?: { clock: number; eta: number; stage: string };
+  findFacility?: (query: string) => void;
 };
 
-// Compare using the same server-side PAJP request. Do not send the outdoor
-// address, coordinates or provider credentials to a chat model.
-export function Advisor({
-  position,
-  carrying,
-  locate,
-  settings,
-  leg,
-  shops,
-  result,
-  enabled,
-  start,
-  delay,
-  apply,
-  close,
-  openShops,
-}: Props) {
+type Turn = {
+  question: string;
+  answer: string;
+  station_id?: string;
+  facility?: string;
+  local?: boolean;
+  failed?: boolean;
+};
+
+export function Advisor(props: Props) {
+  const {
+    open = true,
+    position,
+    carrying,
+    locate,
+    settings,
+    leg,
+    shops,
+    result,
+    enabled,
+    start,
+    close,
+    live,
+    findFacility,
+  } = props;
   const [question, write] = useState("");
-  const [answer, reply] = useState("");
-  const [waiting, wait] = useState(false);
-  const [station, setStation] = useState<string>();
+  const [turns, update] = useState<Turn[]>([]);
+  const [pending, wait] = useState("");
+  const [offline, setOffline] = useState(false);
+  const [trial, toggle] = useState(true);
+  const log = useRef<HTMLDivElement>(null);
+  const cloud = enabled && !offline;
+
+  useEffect(() => {
+    if (open && log.current && (turns.length || pending))
+      log.current.scrollTop = log.current.scrollHeight;
+  }, [open, turns, pending]);
+
   async function send(text: string) {
-    if (!text.trim() || waiting) return;
-    wait(true);
-    reply("");
-    setStation(undefined);
+    const prompt = text.trim();
+    if (!prompt || pending) return;
+    write("");
+    wait(prompt);
+    toggle(false);
+    // Only the last four opted-in model exchanges can become model context.
+    // Equipment answers, private profile data and road addresses stay out.
+    const history = cloud
+      ? turns
+          .filter((t) => !t.local && !t.station_id && !t.failed)
+          .slice(-4)
+          .map((t) => ({
+            question: t.question,
+            answer: t.answer.slice(0, 1200),
+          }))
+      : [];
     try {
       const response = await request("v2/t2/ask", {
-        trip: tripInput(settings, start, shops),
-        question: text.trim(),
+        ...(result && { trip: tripInput(settings, start, shops) }),
+        ...(result &&
+          live && {
+            live: { clock: live.clock, eta: live.eta, stage: live.stage },
+          }),
+        ...(leg && {
+          road: {
+            mode: leg.travel,
+            duration_s: Math.round(leg.duration_s),
+          },
+        }),
+        question: prompt,
+        history,
         position: { floor: position.floor, x: position.x, z: position.z },
-        share_with_model: enabled,
+        share_with_model: cloud,
       });
-      reply(response.answer);
-      setStation(response.station_id);
+      update((old) => [
+        ...old,
+        {
+          ...response,
+          question: prompt,
+          local: !!response.local || !!response.kind,
+        },
+      ]);
     } catch (e) {
-      reply(
-        e instanceof Error && !(e instanceof TypeError)
-          ? e.message
-          : "问答暂时不可用，请稍后重试。",
-      );
+      const detail =
+        e instanceof Error && !(e instanceof TypeError) ? e.message : "";
+      update((old) => [
+        ...old,
+        {
+          question: prompt,
+          answer: detail.includes("Too many")
+            ? "提问有些频繁，请稍等一分钟。"
+            : detail || "暂时连不上行程助手，请稍后再试。",
+          failed: true,
+        },
+      ]);
     } finally {
-      wait(false);
+      wait("");
     }
   }
+
+  const eta =
+    live?.eta ?? (result ? Date.parse(result.schedule.arrival_at) : 0);
+  const margin = result
+    ? Math.floor((china(settings.cutoff_at) - eta) / 60000)
+    : 0;
+  const prompts = [
+    ...(result
+      ? ["来得及登机吗？", "还能喝咖啡吗？"]
+      : ["打车还是地铁？", "怎么开始规划？"]),
+    ...(leg ? ["路上要多久？"] : []),
+    "找洗手间",
+    ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
+  ];
+  return (
+    <section
+      hidden={!open}
+      className="t2-info t2-advisor gm-chat"
+      aria-label="行程助手"
+    >
+      <header>
+        <span className="chat-logo">
+          <Sparkles size={19} />
+        </span>
+        <div>
+          <h2>行程助手</h2>
+          <small>
+            {live ? "随行中 · " + time(live.clock) : "广州白云 T2"} ·{" "}
+            {cloud ? "AI 问答" : "本地问答"}
+          </small>
+        </div>
+        {turns.length > 0 && (
+          <button
+            className="t2-quiet"
+            type="button"
+            aria-label="清空对话"
+            title="清空对话"
+            disabled={!!pending}
+            onClick={() => {
+              update([]);
+              write("");
+              toggle(true);
+            }}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+        <button
+          className="t2-quiet"
+          type="button"
+          aria-label="关闭助手"
+          onClick={close}
+        >
+          <X size={20} />
+        </button>
+      </header>
+      {result && (
+        <div className="chat-status" data-tight={margin < settings.buffer_min}>
+          <b>{settings.gate}</b> 预计 {time(eta, start)} 抵达
+          <strong>
+            {margin < 0 ? "预计晚 " + -margin : "距截止余 " + margin} 分钟
+          </strong>
+          {live && <small>当前 · {live.stage}</small>}
+        </div>
+      )}
+      <div className="t2-question">
+        <div className="chat-log" ref={log} role="log" aria-label="对话记录">
+          {!turns.length && !pending && (
+            <div className="chat-welcome">
+              {result
+                ? margin < 0
+                  ? "时间很紧，请先联系航司确认登机或改签。"
+                  : "我可以帮你算算还剩多少时间，也可以在地图上找设施。"
+                : "你好，准备去白云机场吗？可以先聊聊怎么去 T2，或问我在哪里找设施。"}
+            </div>
+          )}
+          {turns.map((turn, i) => (
+            <div className="chat-turn" key={i}>
+              <p className="chat-mine">{turn.question}</p>
+              <p className="chat-reply">{turn.answer}</p>
+              {cloud && turn.local && !turn.station_id && (
+                <small>本地参考</small>
+              )}
+              {i === turns.length - 1 && !pending && (
+                <>
+                  {turn.station_id && (
+                    <button
+                      className="chat-action"
+                      onClick={() => locate(turn.station_id!)}
+                    >
+                      在地图上查看 <ArrowRight size={15} />
+                    </button>
+                  )}
+                  {turn.facility && findFacility && (
+                    <button
+                      className="chat-action"
+                      onClick={() => findFacility(turn.facility!)}
+                    >
+                      查找{turn.facility} <ArrowRight size={15} />
+                    </button>
+                  )}
+                  {turn.failed && (
+                    <button
+                      className="chat-action"
+                      onClick={() => send(turn.question)}
+                    >
+                      重试
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          ))}
+          {pending && (
+            <div className="chat-turn">
+              <p className="chat-mine">{pending}</p>
+              <div role="status">正在查看行程…</div>
+            </div>
+          )}
+        </div>
+      </div>
+      {result && (
+        <div className="chat-trial">
+          <button
+            className="t2-quiet"
+            aria-expanded={trial}
+            onClick={() => toggle(!trial)}
+          >
+            <Clock3 size={15} /> 晚到机场会怎样？{" "}
+            <span>{trial ? "收起" : "试算"}</span>
+          </button>
+          {open && trial && <Delay {...props} result={result} />}
+        </div>
+      )}
+      <div className="chat-prompts">
+        {prompts.map((q) => (
+          <button key={q} disabled={!!pending} onClick={() => send(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+      <form
+        className="chat-compose"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(question);
+        }}
+      >
+        <input
+          maxLength={600}
+          aria-label="询问行程"
+          placeholder="问路线、时间或附近设施…"
+          value={question}
+          onChange={(e) => write(e.target.value)}
+        />
+        <button aria-label="发送" disabled={!!pending || !question.trim()}>
+          <Send size={16} />
+        </button>
+      </form>
+      <footer>
+        {enabled && (
+          <label>
+            <input
+              type="checkbox"
+              checked={cloud}
+              onChange={(e) => setOffline(!e.target.checked)}
+            />{" "}
+            AI
+          </label>
+        )}
+        <small>
+          {cloud
+            ? "发送问题、近 4 轮 AI 对话与行程摘要。请勿输入隐私信息。"
+            : "本地估算，不含实时航班和排队信息。"}
+        </small>
+      </footer>
+    </section>
+  );
+}
+
+function Delay({
+  settings,
+  shops,
+  start,
+  delay,
+  result,
+  apply,
+  openShops,
+  leg,
+}: Props & { result: Result }) {
   const [test, setTest] = useState(delay || 15);
   const [preview, show] = useState<Result>();
   const [error, warn] = useState("");
   useEffect(() => {
+    warn("");
     if (test === delay) {
       show(result);
       return;
     }
     const abort = new AbortController();
     show(undefined);
-    warn("");
     const id = setTimeout(async () => {
       try {
         const next = await fetchTrip(
@@ -111,129 +358,37 @@ export function Advisor({
       abort.abort();
     };
   }, [test, settings, start, delay, shops, result]);
-  const s = result.schedule,
-    trial = preview?.schedule;
-  const available = Math.floor(s.margin_s / 60) - settings.buffer_min;
-  const lost = s.visits.filter((v) =>
+  const trial = preview?.schedule;
+  const lost = result.schedule.visits.filter((v) =>
     trial?.excluded.some((e) => e.id === v.id),
   );
+  const base = start - delay * 60000;
   return (
-    <section className="t2-info t2-advisor" aria-label="行程助手">
-      <div className="t2-row">
-        <h2>行程助手</h2>
-        <button className="t2-quiet" aria-label="关闭助手" onClick={close}>
-          <X />
+    <>
+      {leg && (
+        <p>
+          室外与室内合计约{" "}
+          {mins(
+            leg.duration_s +
+              (settings.transfer + delay) * 60 +
+              result.schedule.elapsed_s,
+          )}
+          。
+        </p>
+      )}
+      {settings.gate.startsWith("A") && (
+        <button onClick={openShops} className="t2-quiet">
+          {result.schedule.visits.length
+            ? "已安排 " + result.schedule.visits.map((v) => v.name).join("、")
+            : "查看商店"}{" "}
+          <ArrowRight size={14} />
         </button>
-      </div>
-      <p>基于当前行程估算 · 不含实时排队</p>
-      <div className="equipment-prompts">
-        {(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]).map(
-          (q) => (
-            <button
-              key={q}
-              disabled={waiting}
-              onClick={() => {
-                write(q);
-                send(q);
-              }}
-            >
-              {q}
-            </button>
-          ),
-        )}
-      </div>
-      <form
-        className="t2-question"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(question);
-        }}
-      >
-        <input
-          maxLength={600}
-          aria-label="询问行程"
-          placeholder={enabled ? "还有时间买杯咖啡吗？" : "哪里能借行李车？"}
-          value={question}
-          disabled={waiting}
-          onChange={(e) => {
-            write(e.target.value);
-            setStation(undefined);
-            reply("");
-          }}
-        />
-        <button disabled={waiting || !question.trim()}>
-          {waiting ? "回答中…" : "发送"}
-        </button>
-        <small>
-          设备取还查询使用本地演示库存。
-          {enabled
-            ? "其他问题和室内行程摘要会提供给 AI 服务，请勿输入隐私信息。"
-            : "当前可离线查询行李车和轮椅。"}
-        </small>
-        {answer && <p role="status">{answer}</p>}
-        {station && (
-          <button
-            className="equipment-locate"
-            type="button"
-            onClick={() => locate(station)}
-          >
-            在地图上查看 <ArrowRight />
-          </button>
-        )}
-      </form>
-      <h3>
-        <PlaneTakeoff />
-        还能赶上登机吗？
-      </h3>
-      <p>
-        {leg &&
-          "从出发到登机口共约 " +
-            mins(
-              leg.duration_s + (settings.transfer + delay) * 60 + s.elapsed_s,
-            ) +
-            "。"}
-        预计 {time(Date.parse(s.arrival_at), start)} 到达 {settings.gate}。
-        {s.status === "late"
-          ? "按计划将晚于登机截止时间，请尽快联系航司确认能否登机或改签。"
-          : available < 0
-            ? "未达到预留目标，请直接前往登机口。"
-            : "扣除提前 " +
-              settings.buffer_min +
-              " 分钟的要求，还可用 " +
-              available +
-              " 分钟。"}
-      </p>
-      <h3>
-        <ShoppingBag />
-        免税店怎么安排？
-      </h3>
-      <p>
-        {settings.gate.startsWith("B")
-          ? "这条国内出发路线无法进入国际免税区。"
-          : s.visits.length
-            ? "国际查验后前往 3F 集中区，已安排 " +
-              s.visits.map((v) => v.name).join("、") +
-              "，共停留 " +
-              mins(s.dwell_s) +
-              "。"
-            : "国际查验后可到 3F 集中区。系统会按营业时间和登机预留安排购物。"}
-        {s.excluded.length > 0 && "有 " + s.excluded.length + " 家未能排入。"}
-        {settings.gate.startsWith("A") && (
-          <button onClick={openShops} className="t2-quiet">
-            查看商店 <ArrowRight />
-          </button>
-        )}
-      </p>
-      <h3>
-        <Clock3 />
-        如果晚到机场呢？
-      </h3>
+      )}
       <div className="t2-tests">
         {[0, 15, 30, 60].map((n) => (
           <button
             key={n}
             onClick={() => {
-              warn("");
               show(undefined);
               setTest(n);
             }}
@@ -247,10 +402,9 @@ export function Advisor({
       <p aria-live="polite">
         {error ||
           (trial
-            ? "改为 " +
-              time(start + (test - delay) * 60000, start - delay * 60000) +
-              " 进航站楼，" +
-              time(Date.parse(trial.arrival_at), start - delay * 60000) +
+            ? time(base + test * 60000, base) +
+              " 进楼，" +
+              time(Date.parse(trial.arrival_at), base) +
               " 到登机口。" +
               (trial.margin_s < 0
                 ? "预计晚到 " + mins(-trial.margin_s) + "。"
@@ -271,6 +425,6 @@ export function Advisor({
             ? "将到达时间延后 " + test + " 分钟"
             : "恢复原到达时间"}
       </button>
-    </section>
+    </>
   );
 }

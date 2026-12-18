@@ -3,7 +3,7 @@ import type { Timed, Stage } from "./trip";
 import type { Position } from "./equipment";
 
 // Interpolate by distance so short bends and long corridors have the same pace.
-function along(stage: Timed, progress: number): Position {
+export function along(stage: Timed, progress: number): Position {
   const path = stage.path_xz;
   const lengths = path
     .slice(1)

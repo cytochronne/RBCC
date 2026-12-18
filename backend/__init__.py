@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-WEB_VERSION = "2.3.1"
+WEB_VERSION = "2.4.0"
 
 
 def load_local_settings(path: Path):
@@ -14,6 +14,7 @@ def load_local_settings(path: Path):
         "DEEPSEEK_MODEL",
         "OPENAI_API_KEY",
         "OPENAI_VISION_MODEL",
+        "OPENAI_CHAT_MODEL",
         "AMAP_WEB_SERVICE_KEY",
         "RBCC_STAFF_KEY",
         "RBCC_OFFLINE",
