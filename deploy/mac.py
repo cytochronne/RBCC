@@ -282,7 +282,7 @@ def show_invite(url: str, *, lan: bool, relay: bool = False):
 def _share():
     from . import relay
 
-    print("云途 · 内网穿透  优先使用 Pinggy，失败后尝试 Cloudflare。请勿公开分享网址。", flush=True)
+    print("云途 · 内网穿透  优先使用 Cloudflare，失败后尝试 Pinggy。请勿公开分享网址。", flush=True)
     settings = model_settings()
     _prepare_store()
     db = PILOT / "share.sqlite"
@@ -300,7 +300,7 @@ def _share():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--share", action="store_true", help="通过 Pinggy 或 Cloudflare 内网穿透分享给手机")
+    parser.add_argument("--share", action="store_true", help="通过 Cloudflare 或 Pinggy 内网穿透分享给手机")
     parser.add_argument("--domain", help="已解析到本机的校内分享域名，如 yuntu.example.edu")
     parser.add_argument("--cert", metavar="PATH", help="对应的完整 PEM 证书链文件")
     parser.add_argument("--key", metavar="PATH", help="对应的私钥文件，仅本人可读")

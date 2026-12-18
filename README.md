@@ -24,7 +24,7 @@ python3 -m venv .venv
 ./Yuntu-Share.command
 ```
 
-这个入口只用内网穿透。首次自动准备 Pinggy 工具。若连接失败，会再尝试 Cloudflare。两者都失败时显示原因并停止。完整链接持有人能使用 Mac 上的 AI 额度，请只发给参与演示的人并使用虚构资料。按 **Control + C** 结束。详见[跨网分享](doc/campus.md)。
+这个入口只用内网穿透。优先连接 Cloudflare，失败后才准备并尝试 Pinggy。两者都失败时显示原因并停止。完整链接持有人能使用 Mac 上的 AI 额度，请只发给参与演示的人并使用虚构资料。按 **Control + C** 结束。详见[跨网分享](doc/campus.md)。
 
 ## Mac 校园网扫码试用
 

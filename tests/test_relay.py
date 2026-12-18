@@ -204,14 +204,14 @@ class RelayTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 invite.write_invite(target, bad + path, lan=True, relay=True)
 
-    def test_pinggy_child_gets_only_loopback_port_and_success_skips_cloudflare(self):
+    def test_pinggy_child_gets_only_loopback_port_after_cloudflare_failure(self):
         origin = "https://fixture-test.a.pinggy-free.link"
         process = Mock()
         process.poll.return_value = None
         process.stdout = io.BytesIO(f"YUNTU_PINGGY {origin}\n".encode())
         os.environ["OPENAI_API_KEY"] = "never-pass-this"
         with (
-            patch.object(relay, "connector") as backup,
+            patch.object(relay, "connector", side_effect=relay.Unavailable("test failure")) as primary,
             patch.object(relay, "_ensure_pinggy"),
             patch.object(subprocess, "Popen", return_value=process) as launch,
             relay.public_link(self.folder, 19461) as (url, child),
@@ -220,20 +220,21 @@ class RelayTest(unittest.TestCase):
             self.assertIs(child, process)
             self.assertEqual(launch.call_args.args[0][-1], "19461")
             self.assertNotIn("never-pass-this", str(launch.call_args))
-            backup.assert_not_called()
+            primary.assert_called_once_with(self.folder)
         process.terminate.assert_called_once()
 
-    def test_second_provider_only_on_first_tunnel_failure(self):
+    def test_cloudflare_success_skips_pinggy(self):
         process = Mock()
         process.poll.return_value = None
         process.stdout = io.BytesIO(f"INF | {self.origin} |\nINF Registered tunnel connection\n".encode())
         with (
-            patch.object(relay, "_ensure_pinggy", side_effect=relay.Unavailable("test failure")),
-            patch.object(relay, "connector", return_value="cloudflared") as fallback,
+            patch.object(relay, "_ensure_pinggy") as backup,
+            patch.object(relay, "connector", return_value="cloudflared") as primary,
             patch.object(subprocess, "Popen", return_value=process),
             relay.public_link(self.folder, 19461) as (url, child),
         ):
-            fallback.assert_called_once()
+            primary.assert_called_once_with(self.folder)
+            backup.assert_not_called()
             self.assertIs(child, process)
             self.assertEqual(url, self.origin)
         process.terminate.assert_called_once()

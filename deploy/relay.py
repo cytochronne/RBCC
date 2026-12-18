@@ -219,15 +219,15 @@ def public_link(folder, port):
     # Only establishment failures may try the other tunnel. Never fall back to
     # binding a LAN interface, or treat an app exception as a provider error.
     with ExitStack() as stack:
-        print("正在连接 Pinggy…", flush=True)
+        print("正在连接 Cloudflare…", flush=True)
         try:
-            connection = stack.enter_context(tunnel(None, port, timeout=20))
+            connection = stack.enter_context(tunnel(connector(folder), port))
         except Unavailable as first:
-            print(f"Pinggy 未连接。{first} 正在尝试 Cloudflare…", flush=True)
+            print(f"Cloudflare 未连接。{first} 正在尝试 Pinggy…", flush=True)
             try:
-                connection = stack.enter_context(tunnel(connector(folder), port))
+                connection = stack.enter_context(tunnel(None, port, timeout=20))
             except Unavailable as second:
-                raise ConfigurationError(f"Cloudflare 未连接。{second} 两条隧道均未建立。") from None
+                raise ConfigurationError(f"Pinggy 未连接。{second} 两条隧道均未建立。") from None
         yield connection
 
 
