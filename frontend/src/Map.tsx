@@ -1,3 +1,4 @@
+import { Scene } from "./navigation/Scene";
 import { ClockBar } from "./LiveClock";
 import {
   elapsedText,
@@ -138,6 +139,7 @@ export default function Terminal({
   chatOpen: boolean;
   focus?: { id: string; sequence: number };
 }) {
+  const [three, setThree] = useState(false);
   const [manual, level] = useState<string | null>(null);
   const [picked, pick] = useState("");
   const [full, expand] = useState(false);
@@ -376,6 +378,14 @@ export default function Terminal({
           <b />
           Facilities
         </div>
+        <div className="map-dimensions" role="group" aria-label="Map view">
+          <button aria-pressed={!three} onClick={() => setThree(false)}>
+            2D
+          </button>
+          <button aria-pressed={three} onClick={() => setThree(true)}>
+            3D
+          </button>
+        </div>
         {walking && (
           <button
             className="route-trigger"
@@ -497,319 +507,372 @@ export default function Terminal({
       <div
         className="canvas"
         onWheel={(e) => {
-          if (e.ctrlKey) changeZoom(e.deltaY > 0 ? -0.25 : 0.25);
+          if (!three && e.ctrlKey) changeZoom(e.deltaY > 0 ? -0.25 : 0.25);
         }}
       >
-        <svg
-          className="airport"
-          viewBox={[
-            -42 + pan[0] + 602 * (1 - 1 / zoom),
-            -26 + pan[1] + 333 * (1 - 1 / zoom),
-            1204 / zoom,
-            666 / zoom,
-          ].join(" ")}
-          onPointerDown={(e) => {
-            if (zoom > 1) {
-              drag.current = [e.clientX, e.clientY, ...pan];
-              if (e.target === e.currentTarget)
-                e.currentTarget.setPointerCapture(e.pointerId);
+        {three ? (
+          <Scene
+            view={{ g, floor }}
+            focusPoint={
+              picked && g.nodes[picked]?.floor_id === floor
+                ? [g.nodes[picked].x_m, 0, g.nodes[picked].y_m]
+                : undefined
             }
-          }}
-          onPointerUp={() => (drag.current = undefined)}
-          onPointerLeave={() => (drag.current = undefined)}
-          onPointerMove={(e) => {
-            if (drag.current && e.buttons) {
-              const [x, y, a, b] = drag.current,
-                k = 1204 / zoom / e.currentTarget.clientWidth;
-              const bound = (v: number, l: number) =>
-                Math.min(l, Math.max(-l, v));
-              move([
-                bound(a + (x - e.clientX) * k, 602 * (1 - 1 / zoom)),
-                bound(b + (y - e.clientY) * k, 333 * (1 - 1 / zoom)),
-              ]);
-            }
-          }}
-        >
-          <g dangerouslySetInnerHTML={base} pointerEvents="none" />
-          {!s.alert &&
-            pieces.map((p, i) => (
-              <g key={i}>
-                <polyline
-                  points={p.join(" ")}
-                  fill="none"
-                  stroke="white"
-                  strokeWidth="12"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                <polyline
-                  points={p.join(" ")}
-                  fill="none"
-                  stroke={
-                    route[i].end <= t && !overview ? "#99aecb" : "#2961ae"
-                  }
-                  strokeWidth="7"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {p
-                  .slice(1)
-                  .map(
-                    ([x, y], j) =>
-                      Math.hypot(x - p[j][0], y - p[j][1]) > 60 && (
-                        <path
-                          key={j}
-                          transform={
-                            "translate(" +
-                            (x + p[j][0]) / 2 +
-                            " " +
-                            (y + p[j][1]) / 2 +
-                            ") rotate(" +
-                            (Math.atan2(y - p[j][1], x - p[j][0]) * 180) /
-                              Math.PI +
-                            ")"
-                          }
-                          d="M-4 -4L1 0 -4 4"
-                          fill="none"
-                          stroke="white"
-                          strokeWidth="2.4"
-                        />
-                      ),
-                  )}
-              </g>
-            ))}
-          {Object.entries(g.facilities)
-            .filter(([_, f]) => f.floor_id === floor)
-            .map(([id, f]) => {
-              const [x, y] = xy(id),
-                I = facilityIcons[f.type] || Info;
-              const gate = f.type === "gate",
-                sec = f.type === "security";
-              const active =
-                id === picked ||
-                (!s.missed &&
-                  (id === s.gate || plan.steps.some((st) => st.dst === id)));
-              const off = s.unavailable.includes(id) || s.waits[id] === null;
-              const coffee = f.type === "coffee" || f.type === "food";
-              const color = off
-                ? "#8a96a7"
-                : active
-                  ? "#244d87"
-                  : coffee
-                    ? "#ad622f"
-                    : "#455e79";
-              const compact = hideLabels.includes(id);
-              const label = gate ? id : f.type === "wc" ? "WC" : f.name;
-              const w = sec
-                ? 187
-                : gate
-                  ? 94
-                  : compact
-                    ? 36
-                    : Math.max(65, label.length * 8.5 + 40);
-              const bg = off
-                ? "#e0e6ee"
-                : active
-                  ? "#2961ae"
-                  : coffee
-                    ? "#fff2da"
-                    : sec
-                      ? "#dbe9fb"
-                      : "#f4f8fd";
-              const fg = active && !off ? "white" : color;
-              const wait = s.waits[id];
-              return (
+            onPick={pick}
+            back={() => setThree(false)}
+            overlay={{
+              lines: pieces.map((path) =>
+                path.map(([x, z]) => [x * factor, 0, z * factor]),
+              ),
+              traveler:
+                !overview && floor === here
+                  ? [position[0] * factor, 0, position[1] * factor]
+                  : undefined,
+              pins: Object.entries(g.facilities)
+                .filter(([, f]) => f.floor_id === floor)
+                .map(([id, f]) => {
+                  const transfer =
+                    !s.missed &&
+                    plan.events.some(
+                      (e) =>
+                        e.edge_id &&
+                        (e.src === id || e.dst === id) &&
+                        g.nodes[e.src].floor_id !== g.nodes[e.dst].floor_id,
+                    );
+                  const stop =
+                    plan.steps.some((st) => st.dst === id) ||
+                    id === (s.preview || s.profile).origin;
+                  return {
+                    id,
+                    name: f.type === "gate" ? id : f.name,
+                    point: [g.nodes[id].x_m, 0, g.nodes[id].y_m],
+                    priority: id === picked ? 4 : stop ? 3 : transfer ? 2 : 0,
+                  };
+                }),
+            }}
+          />
+        ) : (
+          <svg
+            className="airport"
+            viewBox={[
+              -42 + pan[0] + 602 * (1 - 1 / zoom),
+              -26 + pan[1] + 333 * (1 - 1 / zoom),
+              1204 / zoom,
+              666 / zoom,
+            ].join(" ")}
+            onPointerDown={(e) => {
+              if (zoom > 1) {
+                drag.current = [e.clientX, e.clientY, ...pan];
+                if (e.target === e.currentTarget)
+                  e.currentTarget.setPointerCapture(e.pointerId);
+              }
+            }}
+            onPointerUp={() => (drag.current = undefined)}
+            onPointerLeave={() => (drag.current = undefined)}
+            onPointerMove={(e) => {
+              if (drag.current && e.buttons) {
+                const [x, y, a, b] = drag.current,
+                  k = 1204 / zoom / e.currentTarget.clientWidth;
+                const bound = (v: number, l: number) =>
+                  Math.min(l, Math.max(-l, v));
+                move([
+                  bound(a + (x - e.clientX) * k, 602 * (1 - 1 / zoom)),
+                  bound(b + (y - e.clientY) * k, 333 * (1 - 1 / zoom)),
+                ]);
+              }
+            }}
+          >
+            <g dangerouslySetInnerHTML={base} pointerEvents="none" />
+            {!s.alert &&
+              pieces.map((p, i) => (
+                <g key={i}>
+                  <polyline
+                    points={p.join(" ")}
+                    fill="none"
+                    stroke="white"
+                    strokeWidth="12"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  <polyline
+                    points={p.join(" ")}
+                    fill="none"
+                    stroke={
+                      route[i].end <= t && !overview ? "#99aecb" : "#2961ae"
+                    }
+                    strokeWidth="7"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  {p
+                    .slice(1)
+                    .map(
+                      ([x, y], j) =>
+                        Math.hypot(x - p[j][0], y - p[j][1]) > 60 && (
+                          <path
+                            key={j}
+                            transform={
+                              "translate(" +
+                              (x + p[j][0]) / 2 +
+                              " " +
+                              (y + p[j][1]) / 2 +
+                              ") rotate(" +
+                              (Math.atan2(y - p[j][1], x - p[j][0]) * 180) /
+                                Math.PI +
+                              ")"
+                            }
+                            d="M-4 -4L1 0 -4 4"
+                            fill="none"
+                            stroke="white"
+                            strokeWidth="2.4"
+                          />
+                        ),
+                    )}
+                </g>
+              ))}
+            {Object.entries(g.facilities)
+              .filter(([_, f]) => f.floor_id === floor)
+              .map(([id, f]) => {
+                const [x, y] = xy(id),
+                  I = facilityIcons[f.type] || Info;
+                const gate = f.type === "gate",
+                  sec = f.type === "security";
+                const active =
+                  id === picked ||
+                  (!s.missed &&
+                    (id === s.gate || plan.steps.some((st) => st.dst === id)));
+                const off = s.unavailable.includes(id) || s.waits[id] === null;
+                const coffee = f.type === "coffee" || f.type === "food";
+                const color = off
+                  ? "#8a96a7"
+                  : active
+                    ? "#244d87"
+                    : coffee
+                      ? "#ad622f"
+                      : "#455e79";
+                const compact = hideLabels.includes(id);
+                const label = gate ? id : f.type === "wc" ? "WC" : f.name;
+                const w = sec
+                  ? 187
+                  : gate
+                    ? 94
+                    : compact
+                      ? 36
+                      : Math.max(65, label.length * 8.5 + 40);
+                const bg = off
+                  ? "#e0e6ee"
+                  : active
+                    ? "#2961ae"
+                    : coffee
+                      ? "#fff2da"
+                      : sec
+                        ? "#dbe9fb"
+                        : "#f4f8fd";
+                const fg = active && !off ? "white" : color;
+                const wait = s.waits[id];
+                return (
+                  <g
+                    key={id}
+                    className="poi"
+                    role="button"
+                    aria-label={gate ? id : f.name + " " + id}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") pick(id);
+                    }}
+                    transform={"translate(" + x + " " + y + ")"}
+                    onClick={() => pick(picked === id ? "" : id)}
+                  >
+                    <title>
+                      {f.name}
+                      {off ? " · Unavailable" : ""}
+                    </title>
+                    <rect
+                      x={-w / 2}
+                      y="-17"
+                      width={w}
+                      height={sec ? 52 : 35}
+                      rx="10"
+                      stroke={active ? "white" : "#c2d0e0"}
+                      strokeWidth="1.8"
+                      fill={bg}
+                    />
+                    <I
+                      size={20}
+                      x={-w / 2 + 8}
+                      y={-10}
+                      color={fg}
+                      strokeWidth={2.2}
+                    />
+                    {!compact && (
+                      <text
+                        x="12"
+                        y="6"
+                        textAnchor="middle"
+                        fontSize={gate ? 22 : 15.5}
+                        fontWeight={700}
+                        fill={fg}
+                      >
+                        {label}
+                      </text>
+                    )}
+                    {sec && (
+                      <text y={28} fontSize="16" textAnchor="middle" fill={fg}>
+                        {off ? "Closed" : "Wait now · " + wait + " min"}
+                      </text>
+                    )}
+                    {id === s.gate && (
+                      <circle
+                        cx={w / 2 - 2}
+                        cy={-13}
+                        r="7"
+                        fill="#d8a34a"
+                        stroke="#fff"
+                        strokeWidth="2"
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            {floor === here &&
+              !overview &&
+              !s.alert &&
+              desk &&
+              seg?.kind === "queue" && (
                 <g
-                  key={id}
-                  className="poi"
-                  role="button"
-                  aria-label={gate ? id : f.name + " " + id}
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") pick(id);
-                  }}
-                  transform={"translate(" + x + " " + y + ")"}
-                  onClick={() => pick(picked === id ? "" : id)}
+                  pointerEvents="none"
+                  transform={`translate(${desk.x} ${desk.y + desk.front})`}
                 >
-                  <title>
-                    {f.name}
-                    {off ? " · Unavailable" : ""}
-                  </title>
+                  <path
+                    d={`M${-desk.offset} 0 H${desk.offset}`}
+                    stroke="#2961ae"
+                    strokeDasharray="6 5"
+                    strokeWidth="4"
+                  />
+                  {[0.25, 0.5, 0.75, 1]
+                    .filter((n) => n > ratio + 0.11)
+                    .map((n) => (
+                      <circle
+                        key={n}
+                        cx={desk.offset * (n * 2 - 1)}
+                        cy={0}
+                        r={8}
+                        fill="#89a1bf"
+                        stroke="white"
+                        strokeWidth="2"
+                      />
+                    ))}
+                </g>
+              )}
+            {floor === here &&
+              !overview &&
+              !s.alert &&
+              desk &&
+              phase?.baggage && (
+                <g
+                  className="bag-belt"
+                  transform={`translate(${desk.x} ${desk.y + 47})`}
+                  pointerEvents="none"
+                >
                   <rect
-                    x={-w / 2}
-                    y="-17"
-                    width={w}
-                    height={sec ? 52 : 35}
-                    rx="10"
-                    stroke={active ? "white" : "#c2d0e0"}
-                    strokeWidth="1.8"
-                    fill={bg}
+                    x="-84"
+                    y="-15"
+                    width="108"
+                    height="30"
+                    rx="15"
+                    fill="#364959"
+                    stroke="#fff"
+                    strokeWidth="3"
                   />
-                  <I
-                    size={20}
-                    x={-w / 2 + 8}
-                    y={-10}
-                    color={fg}
-                    strokeWidth={2.2}
+                  <path
+                    d="M-74 0 H15"
+                    stroke="#90a5b3"
+                    strokeWidth="17"
+                    strokeDasharray="4 6"
+                    strokeDashoffset={-100 * phase.progress}
                   />
-                  {!compact && (
-                    <text
-                      x="12"
-                      y="6"
-                      textAnchor="middle"
-                      fontSize={gate ? 22 : 15.5}
-                      fontWeight={700}
-                      fill={fg}
-                    >
-                      {label}
-                    </text>
-                  )}
-                  {sec && (
-                    <text y={28} fontSize="16" textAnchor="middle" fill={fg}>
-                      {off ? "Closed" : "Wait now · " + wait + " min"}
-                    </text>
-                  )}
-                  {id === s.gate && (
-                    <circle
-                      cx={w / 2 - 2}
-                      cy={-13}
-                      r="7"
-                      fill="#d8a34a"
+                  <g transform={`translate(${10 - 80 * phase.progress} 0)`}>
+                    <rect
+                      x="-17"
+                      y="-19"
+                      width="34"
+                      height="38"
+                      rx="8"
+                      fill="#ffcf6c"
                       stroke="#fff"
                       strokeWidth="2"
                     />
-                  )}
+                    <Luggage x={-14} y={-14} size={28} color="#66410a" />
+                  </g>
                 </g>
-              );
-            })}
-          {floor === here &&
-            !overview &&
-            !s.alert &&
-            desk &&
-            seg?.kind === "queue" && (
-              <g
-                pointerEvents="none"
-                transform={`translate(${desk.x} ${desk.y + desk.front})`}
-              >
-                <path
-                  d={`M${-desk.offset} 0 H${desk.offset}`}
-                  stroke="#2961ae"
-                  strokeDasharray="6 5"
-                  strokeWidth="4"
-                />
-                {[0.25, 0.5, 0.75, 1]
-                  .filter((n) => n > ratio + 0.11)
-                  .map((n) => (
-                    <circle
-                      key={n}
-                      cx={desk.offset * (n * 2 - 1)}
-                      cy={0}
-                      r={8}
-                      fill="#89a1bf"
-                      stroke="white"
-                      strokeWidth="2"
-                    />
-                  ))}
-              </g>
-            )}
-          {floor === here &&
-            !overview &&
-            !s.alert &&
-            desk &&
-            phase?.baggage && (
-              <g
-                className="bag-belt"
-                transform={`translate(${desk.x} ${desk.y + 47})`}
-                pointerEvents="none"
-              >
-                <rect
-                  x="-84"
-                  y="-15"
-                  width="108"
-                  height="30"
-                  rx="15"
-                  fill="#364959"
-                  stroke="#fff"
-                  strokeWidth="3"
-                />
-                <path
-                  d="M-74 0 H15"
-                  stroke="#90a5b3"
-                  strokeWidth="17"
-                  strokeDasharray="4 6"
-                  strokeDashoffset={-100 * phase.progress}
-                />
-                <g transform={`translate(${10 - 80 * phase.progress} 0)`}>
-                  <rect
-                    x="-17"
-                    y="-19"
-                    width="34"
-                    height="38"
-                    rx="8"
-                    fill="#ffcf6c"
-                    stroke="#fff"
-                    strokeWidth="2"
-                  />
-                  <Luggage x={-14} y={-14} size={28} color="#66410a" />
-                </g>
-              </g>
-            )}
-          {floor === here && !overview && !s.alert && plan.steps.length > 0 && (
-            <g
-              className={live ? "traveler live-dot" : "traveler"}
-              data-draggable={draggable}
-              aria-label={live ? "Live position" : "Preview position"}
-              transform={"translate(" + position[0] + " " + position[1] + ")"}
-              pointerEvents={draggable ? "all" : "none"}
-              onPointerDown={(e) => {
-                if (!draggable || !e.isPrimary || e.button !== 0) return;
-                e.stopPropagation();
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                pointer.current = {
-                  id: e.pointerId,
-                  x: e.clientX,
-                  y: e.clientY,
-                };
-                pick("");
-                hold(true);
-              }}
-              onPointerMove={(e) => {
-                if (pointer.current) aim(snap(e));
-              }}
-              onPointerUp={(e) => drop(e)}
-              onPointerCancel={(e) => drop(e, true)}
-              onLostPointerCapture={(e) => drop(e, true)}
-            >
-              {live ? (
-                <>
-                  <circle r="47" fill="transparent" />
-                  <circle r="36" fill="#dc3e38" opacity=".16" />
-                  <circle
-                    r="17"
-                    stroke="white"
-                    strokeWidth="5"
-                    fill="#d52f2b"
-                  />
-                  {s.stationary && (
-                    <path
-                      d="M-5 -7V7 M5 -7V7"
-                      stroke="white"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  <circle r="34" fill="#2961ae" opacity=".15" />
-                  <circle r="22" fill="#213e69" stroke="#fff" strokeWidth="4" />
-                  <PersonStanding x={-15} y={-15} size={30} color="white" />
-                </>
               )}
-            </g>
-          )}
-        </svg>
+            {floor === here &&
+              !overview &&
+              !s.alert &&
+              plan.steps.length > 0 && (
+                <g
+                  className={live ? "traveler live-dot" : "traveler"}
+                  data-draggable={draggable}
+                  aria-label={live ? "Live position" : "Preview position"}
+                  transform={
+                    "translate(" + position[0] + " " + position[1] + ")"
+                  }
+                  pointerEvents={draggable ? "all" : "none"}
+                  onPointerDown={(e) => {
+                    if (!draggable || !e.isPrimary || e.button !== 0) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    pointer.current = {
+                      id: e.pointerId,
+                      x: e.clientX,
+                      y: e.clientY,
+                    };
+                    pick("");
+                    hold(true);
+                  }}
+                  onPointerMove={(e) => {
+                    if (pointer.current) aim(snap(e));
+                  }}
+                  onPointerUp={(e) => drop(e)}
+                  onPointerCancel={(e) => drop(e, true)}
+                  onLostPointerCapture={(e) => drop(e, true)}
+                >
+                  {live ? (
+                    <>
+                      <circle r="47" fill="transparent" />
+                      <circle r="36" fill="#dc3e38" opacity=".16" />
+                      <circle
+                        r="17"
+                        stroke="white"
+                        strokeWidth="5"
+                        fill="#d52f2b"
+                      />
+                      {s.stationary && (
+                        <path
+                          d="M-5 -7V7 M5 -7V7"
+                          stroke="white"
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <circle r="34" fill="#2961ae" opacity=".15" />
+                      <circle
+                        r="22"
+                        fill="#213e69"
+                        stroke="#fff"
+                        strokeWidth="4"
+                      />
+                      <PersonStanding x={-15} y={-15} size={30} color="white" />
+                    </>
+                  )}
+                </g>
+              )}
+          </svg>
+        )}
         {phase && !overview && !picked && !s.stationary && floor === here && (
           <div className="process-badge">
             <phase.Icon />
@@ -835,24 +898,26 @@ export default function Terminal({
             </button>
           ))}
         </div>
-        <div className="magnify tools">
-          <button title="Zoom in" onClick={() => changeZoom(0.5)}>
-            <Plus />
-          </button>
-          <button title="Zoom out" onClick={() => changeZoom(-0.5)}>
-            <Minus />
-          </button>
-          <button
-            title="Follow traveler"
-            onClick={() => {
-              level(overview ? here : null);
-              reset();
-              pick("");
-            }}
-          >
-            <LocateFixed />
-          </button>
-        </div>
+        {!three && (
+          <div className="magnify tools">
+            <button title="Zoom in" onClick={() => changeZoom(0.5)}>
+              <Plus />
+            </button>
+            <button title="Zoom out" onClick={() => changeZoom(-0.5)}>
+              <Minus />
+            </button>
+            <button
+              title="Follow traveler"
+              onClick={() => {
+                level(overview ? here : null);
+                reset();
+                pick("");
+              }}
+            >
+              <LocateFixed />
+            </button>
+          </div>
+        )}
         {selected && (
           <div
             className={

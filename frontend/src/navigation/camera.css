@@ -1,0 +1,129 @@
+.scene-host {
+  container: terminal / inline-size;
+}
+.scene-host canvas {
+  cursor: grab;
+}
+.scene-host canvas:active {
+  cursor: grabbing;
+}
+.scene-host canvas:focus-visible {
+  outline-offset: -3px;
+}
+.scene-host .scene-labels .scene-pin {
+  top: 0;
+  left: 0;
+  min-height: 0;
+  max-width: min(210px, 65cqw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 9px;
+  letter-spacing: 0.01em;
+  box-shadow: 0 1px 5px #21385229;
+}
+.scene-host .scene-labels button.scene-pin:hover,
+.scene-host .scene-labels button.scene-pin:focus-visible {
+  background: #152e50;
+  color: #fff;
+}
+.camera-toolbar {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: #fffffff5;
+  border: 1px solid #132f4b25;
+  box-shadow: 0 3px 14px #172a4217;
+  border-radius: 14px;
+  max-width: calc(100% - 20px);
+}
+.camera-toolbar button {
+  min-width: 0;
+  min-height: 0;
+  color: #253952;
+  background: transparent;
+  border: none;
+  height: 37px;
+  padding: 0 9px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+  white-space: nowrap;
+}
+.camera-toolbar button svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.camera-toolbar button:hover {
+  background: #e9eff9;
+}
+.camera-toolbar button[aria-pressed="true"] {
+  background: #1d4a91;
+  color: white;
+}
+.camera-toolbar button:focus-visible,
+.scene-host button.scene-pin:focus-visible {
+  outline: 2px solid #ea7c4a;
+  outline-offset: 1px;
+}
+.camera-toolbar button span {
+  display: none;
+}
+.camera-recovery {
+  display: flex;
+  gap: 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .camera-spinner {
+    animation: camera-busy 1.3s linear infinite;
+  }
+}
+@keyframes camera-busy {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (min-width: 980px) {
+  .canvas:has(.scene-host),
+  .planner-model:has(.scene-host) {
+    container-type: inline-size;
+  }
+  @container (min-width: 820px) {
+    .camera-toolbar button span {
+      display: inline;
+    }
+  }
+}
+@media (max-width: 760px) {
+  .camera-toolbar {
+    bottom: 6px;
+    right: 6px;
+    max-width: calc(100% - 12px);
+  }
+  .camera-toolbar button {
+    width: 39px;
+    padding: 0;
+    height: 38px;
+  }
+}
+.scene-host .scene-traveler {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #e5532d;
+  box-shadow:
+    0 1px 5px #65240e40,
+    0 0 0 5px #e65b3024;
+  pointer-events: none;
+}

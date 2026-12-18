@@ -1,3 +1,4 @@
+import { RoutePlanner } from "./navigation/RoutePlanner";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -322,6 +323,7 @@ function Departure({
   done: (p: Passenger) => void;
   back: () => void;
 }) {
+  const [planner, showPlanner] = useState(false);
   const [online, checkedIn] = useState(false),
     [bag, checkBag] = useState(true),
     [counter, atDesk] = useState(true);
@@ -431,6 +433,16 @@ function Departure({
           {error}
         </p>
       )}
+      <button
+        type="button"
+        disabled={busy}
+        className="guest-action"
+        onClick={() => showPlanner(true)}
+      >
+        <PlaneTakeoff />
+        Plan a route from home
+      </button>
+      {planner && <RoutePlanner close={() => showPlanner(false)} />}
       <button disabled={busy} className="primary entry-action">
         Open my trip
         <ArrowRight />
@@ -718,6 +730,7 @@ export function SessionGate({
             {error}
           </p>
         )}
+        <a className="t2-entry" href="/t2"><PlaneTakeoff size={17}/> Baiyun T2 · 3D trip planner</a>
         <small className="entry-note">
           Yungang airport simulation · Use sample data only
         </small>

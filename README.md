@@ -4,6 +4,18 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 [![Yuntu · From the metro to the gate](demo/Yuntu-EN.jpg)](demo/Yuntu-EN.mp4)
 
+## 白云 T2 行程规划
+
+启动后直接打开 [白云 T2 新版](http://127.0.0.1:8770/t2) 或点击原工作台的 **Baiyun T2**。在 **到机场** 核对高德路线，在 **调整** 输入机票时间，再选择免税店或用 **行程助手** 试算晚到。原 T2 模型支持 2D 和 3D，室内动线、队列与商店位置仍为预演数据。详见[启动方法、数据来源、API 与回归测试](doc/baiyun-t2.md)。
+
+## GateMate · 全程导航开发分支
+
+[室外与室内衔接、模型规范、API 和验收步骤](doc/navigation.md) · [本机接口文档](http://127.0.0.1:8770/docs#/Navigation)
+
+- 在 **Before you go → Plan a route from home** 或工作台 **From home** 打开独立规划器。高德驾车、室内模型规划、完整衔接分别可用，取决于服务 Key 和本地航站楼数据包。当前没有随仓库发布白云机场实测数据。
+- 工作台的 **2D / 3D** 共用原行程。这里的 3D 由云港模拟楼层生成，仅用于验证交互。独立规划器加载外部 GLB 与路网。
+- 更新后执行 `.venv/bin/python -m pip install -r requirements.txt`。后端启动时读取根目录 `.env`，参照 [.env.example](.env.example) 补充缺少的变量。已有文件不要覆盖。高德和 DeepSeek 密钥独立，均不提交到 Git。
+
 ## 运行云途 Demo
 
 [英文演示视频](demo/Yuntu-EN.mp4) · [英文字幕 SRT](demo/Yuntu-EN.srt) · [英文字幕 WebVTT](demo/Yuntu-EN.vtt) · [旧版双语演示](demo/Yuntu-ZH-EN.mp4)

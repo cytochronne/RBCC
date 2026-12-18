@@ -1,0 +1,123 @@
+.t2-floor-map {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  user-select: none;
+  color: #182238;
+  background:
+    radial-gradient(#dce3ed 0.7px, transparent 0.9px) 0 0/20px 20px,
+    #faf9f6;
+}
+
+.t2-floor-map > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  outline-offset: -4px;
+}
+
+.t2-floor-map > svg:active {
+  cursor: grabbing;
+}
+
+.t2-floor-map .fm-dot,
+.t2-floor-map .fm-traveler {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #7c91ac;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.t2-floor-map .fm-dot.fm-active {
+  width: 12px;
+  height: 12px;
+  border: 3px solid #225de2;
+  background: #fff;
+  box-shadow: 0 0 0 2px white;
+}
+
+.t2-floor-map .fm-traveler {
+  width: 16px;
+  height: 16px;
+  background: #ec693d;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 6px #ec693d2b;
+}
+
+.t2-floor-map .fm-caption {
+  display: block;
+  position: absolute;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: #fffffff2;
+  border: 1px solid #dce3ed;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.t2-floor-map span.fm-caption {
+  pointer-events: none;
+}
+
+.t2-floor-map .fm-caption.fm-ambient {
+  color: #526680;
+  background: transparent;
+  border-color: transparent;
+  text-shadow:
+    0 1px white,
+    0 -1px white,
+    1px 0 white,
+    -1px 0 white;
+}
+
+.t2-floor-map .fm-caption.fm-active {
+  background: #225de2;
+  border-color: #225de2;
+  color: white;
+  line-height: 25px;
+  box-shadow: 0 2px 6px #225de22b;
+}
+
+.t2-floor-map button.fm-caption:is(:hover, :focus-visible) {
+  color: white;
+  border-color: #182238;
+  background: #182238;
+}
+
+.t2-floor-map .fm-tools {
+  position: absolute;
+  display: flex;
+  right: 10px;
+  bottom: 9px;
+  padding: 3px;
+  border: 1px solid #dce3ed;
+  border-radius: 14px;
+  background: #fffffff5;
+  box-shadow: 0 3px 14px #18223814;
+}
+.t2-floor-map .fm-tools button {
+  min-width: 0;
+  padding: 0;
+  width: 38px;
+  height: 37px;
+  border-radius: 10px;
+  border: 0;
+  color: #182238;
+  background: transparent;
+}
+.t2-floor-map .fm-tools button:hover {
+  color: #225de2;
+  background: #eef3fe;
+}

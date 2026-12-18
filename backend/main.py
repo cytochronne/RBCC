@@ -19,6 +19,7 @@ from .airport import ROOT, AIRPORT, LIFT_ID
 from . import accounts, rehearsal
 from .journey import fresh, apply_command, restore, view
 from .runtime import ModelError
+from .navigation import access, api as navigation, t2
 
 DB = Path(os.getenv("RBCC_DB", ROOT / ".rbcc" / "sessions.sqlite"))
 WEB = ROOT / "frontend"
@@ -41,6 +42,9 @@ def connect():
 
 
 app.include_router(accounts.routes(connect))
+app.include_router(navigation.routes(connect))
+app.include_router(access.routes(connect))
+app.include_router(t2.routes(connect))
 
 
 @app.exception_handler(RequestValidationError)
@@ -238,6 +242,7 @@ def demo_video():
 app.mount("/demo", StaticFiles(directory=ROOT / "demo"), name="demo_media")
 
 
+@app.get("/t2")
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
