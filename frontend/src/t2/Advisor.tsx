@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Send, Sparkles, Trash2, X } from "lucide-react";
-import { request } from "../model";
 import { gateFloor } from "../indoor/plan";
 import type { AccessLeg } from "./Access";
 import type { Position } from "./equipment";
@@ -63,7 +62,9 @@ type Props = {
   live?: { clock: number; eta: number; stage: string };
   findFacility?: (query: string) => void;
   progress?: unknown;
+  journeyKey: number;
   routeKey: string;
+  askRequest: (body: object) => Promise<Reply>;
   onConfirm: (proposal: Proposal) => Promise<void>;
   busy?: boolean;
 };
@@ -76,11 +77,10 @@ type Turn = {
   priority?: Priority;
   routeKey?: string;
   local?: boolean;
-  failed?: boolean;
   sources?: Source[];
 };
 
-type Reply = Omit<Turn, "question" | "failed"> & {
+export type Reply = Omit<Turn, "question" | "routeKey"> & {
   kind?: string;
   proposals?: Proposal[];
   selected?: string;
@@ -96,6 +96,22 @@ type Preview = {
 };
 
 export function Advisor(props: Props) {
+  // Keep the passenger's sharing preference across trips. A new journey gets
+  // its own log, draft, model context, outstanding requests and candidate cards.
+  const [offline, setOffline] = useState(false);
+  return (
+    <Conversation
+      key={props.journeyKey}
+      {...props}
+      cloud={props.enabled && !offline}
+      setOffline={setOffline}
+    />
+  );
+}
+
+function Conversation(
+  props: Props & { cloud: boolean; setOffline: (offline: boolean) => void },
+) {
   const {
     open = true,
     position,
@@ -112,13 +128,16 @@ export function Advisor(props: Props) {
     findFacility,
     progress,
     routeKey,
+    askRequest,
+    cloud,
+    setOffline,
     onConfirm,
     busy,
   } = props;
   const [question, write] = useState("");
   const [turns, update] = useState<Turn[]>([]);
   const [pending, wait] = useState("");
-  const [offline, setOffline] = useState(false);
+  const [failure, setFailure] = useState<Pick<Turn, "question" | "answer">>();
   const [trial, toggle] = useState(true);
   const [preview, show] = useState<Preview>();
   const [confirming, confirmBusy] = useState(false);
@@ -126,13 +145,13 @@ export function Advisor(props: Props) {
   const [notice, notify] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
-  const cloud = enabled && !offline;
   const disabled = !!pending || confirming || !!busy;
 
-  // The conversation survives closing the panel. A candidate belongs only to
-  // the journey it was computed for, including the original live position.
+  // Closing the panel and rerouting both preserve this journey's conversation.
+  // Only requests and actions for the current route can still be used.
   useLayoutEffect(() => {
     show(undefined);
+    setFailure(undefined);
     warn("");
     notify("");
     wait("");
@@ -143,9 +162,9 @@ export function Advisor(props: Props) {
   }, [routeKey]);
 
   useEffect(() => {
-    if (open && log.current && (turns.length || pending))
+    if (open && log.current && (turns.length || pending || failure))
       log.current.scrollTop = log.current.scrollHeight;
-  }, [open, turns, pending, preview, error, notice]);
+  }, [open, turns, pending, failure, preview, error, notice]);
 
   function dismiss(message: string) {
     show(undefined);
@@ -179,6 +198,7 @@ export function Advisor(props: Props) {
     const current = revision.current;
     write("");
     wait(prompt);
+    setFailure(undefined);
     warn("");
     notify("");
     toggle(false);
@@ -186,7 +206,7 @@ export function Advisor(props: Props) {
     // Equipment answers, private profile data and road addresses stay out.
     const history = cloud
       ? turns
-          .filter((t) => !t.local && !t.station_id && !t.priority && !t.failed)
+          .filter((t) => !t.local && !t.station_id && !t.priority)
           .slice(-4)
           .map((t) => ({
             question: t.question,
@@ -194,7 +214,7 @@ export function Advisor(props: Props) {
           }))
       : [];
     try {
-      const response: Reply = await request("v2/t2/ask", {
+      const response = await askRequest({
         ...(result && { trip: tripInput(settings, start, shops) }),
         flight_number: settings.flight_number || undefined,
         progress,
@@ -251,16 +271,12 @@ export function Advisor(props: Props) {
       if (current !== revision.current) return;
       const detail =
         e instanceof Error && !(e instanceof TypeError) ? e.message : "";
-      update((old) => [
-        ...old,
-        {
-          question: prompt,
-          answer: detail.includes("Too many")
-            ? "提问有些频繁，请稍等一分钟。"
-            : detail || "暂时连不上行程助手，请稍后再试。",
-          failed: true,
-        },
-      ]);
+      setFailure({
+        question: prompt,
+        answer: detail.includes("Too many")
+          ? "提问有些频繁，请稍等一分钟。"
+          : detail || "暂时连不上行程助手，请稍后再试。",
+      });
     } finally {
       if (current === revision.current) wait("");
     }
@@ -322,7 +338,7 @@ export function Advisor(props: Props) {
             {cloud ? "AI 问答" : "本地问答"}
           </small>
         </div>
-        {turns.length > 0 && (
+        {(turns.length > 0 || failure) && (
           <button
             className="t2-quiet"
             type="button"
@@ -331,6 +347,7 @@ export function Advisor(props: Props) {
             disabled={disabled}
             onClick={() => {
               update([]);
+              setFailure(undefined);
               write("");
               dismiss("");
               toggle(true);
@@ -362,7 +379,7 @@ export function Advisor(props: Props) {
       )}
       <div className="t2-question">
         <div className="chat-log" ref={log} role="log" aria-label="对话记录">
-          {!turns.length && !pending && (
+          {!turns.length && !pending && !failure && (
             <div className="chat-welcome">
               {result
                 ? margin < 0
@@ -376,6 +393,7 @@ export function Advisor(props: Props) {
               <p className="chat-mine">{turn.question}</p>
               <p className="chat-reply">{turn.answer}</p>
               {i === turns.length - 1 &&
+                !failure &&
                 turn.priority &&
                 turn.routeKey === routeKey &&
                 !urgent && (
@@ -389,34 +407,29 @@ export function Advisor(props: Props) {
               {cloud && turn.local && !turn.station_id && (
                 <small>本地参考</small>
               )}
-              {i === turns.length - 1 && !disabled && (
-                <>
-                  {turn.station_id && (
-                    <button
-                      className="chat-action"
-                      onClick={() => locate(turn.station_id!)}
-                    >
-                      在地图上查看 <ArrowRight size={15} />
-                    </button>
-                  )}
-                  {turn.facility && findFacility && (
-                    <button
-                      className="chat-action"
-                      onClick={() => findFacility(turn.facility!)}
-                    >
-                      查找{turn.facility} <ArrowRight size={15} />
-                    </button>
-                  )}
-                  {turn.failed && (
-                    <button
-                      className="chat-action"
-                      onClick={() => send(turn.question)}
-                    >
-                      重试
-                    </button>
-                  )}
-                </>
-              )}
+              {i === turns.length - 1 &&
+                turn.routeKey === routeKey &&
+                !disabled &&
+                !failure && (
+                  <>
+                    {turn.station_id && (
+                      <button
+                        className="chat-action"
+                        onClick={() => locate(turn.station_id!)}
+                      >
+                        在地图上查看 <ArrowRight size={15} />
+                      </button>
+                    )}
+                    {turn.facility && findFacility && (
+                      <button
+                        className="chat-action"
+                        onClick={() => findFacility(turn.facility!)}
+                      >
+                        查找{turn.facility} <ArrowRight size={15} />
+                      </button>
+                    )}
+                  </>
+                )}
             </div>
           ))}
           {preview && (
@@ -444,6 +457,19 @@ export function Advisor(props: Props) {
           {notice && (
             <div className="chat-notice" role="status">
               {notice}
+            </div>
+          )}
+          {failure && (
+            <div className="chat-turn">
+              <p className="chat-mine">{failure.question}</p>
+              <p className="chat-reply">{failure.answer}</p>
+              <button
+                className="chat-action"
+                disabled={disabled}
+                onClick={() => send(failure.question)}
+              >
+                重试
+              </button>
             </div>
           )}
           {pending && (

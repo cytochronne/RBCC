@@ -42,6 +42,18 @@ class Support(TravelProfilePatch):
         # Include legacy age bands, but reveal nothing about unrelated support data.
         return any(v is not None for v in (self.age_group, self.walk_mps, self.wheelchair))
 
+    def indoor_pace(self) -> float | None:
+        """Demo estimate in m/s, kept out of stored data and public responses."""
+        if self.walk_mps is not None:  # Explicit values from older clients.
+            return self.walk_mps
+        if self.wheelchair:
+            return 48 / 60
+        if self.age_group is None:
+            return None  # Let the planner choose its usual route-specific default.
+        # Illustrative metres per minute, not a measurement of any traveller.
+        metres_per_minute = {"under16": 57, "young": 72, "adult": 68, "senior": 54}
+        return metres_per_minute[self.age_group] / 60
+
     @model_validator(mode="after")
     def derive_group(self):
         # Old profiles only contain the group selected on registration.

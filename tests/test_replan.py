@@ -105,6 +105,30 @@ class ReplanTest(unittest.TestCase):
         self.assertEqual(next_leg.path_xz[0], drop)
         self.assertEqual(updated.schedule.status, "late")
 
+    def test_drag_allows_subsecond_position_at_legacy_maximum_pace(self):
+        q = trip()
+        plan = replan.build(q, walk_mps=2)
+        first = plan.stages[0]
+        exact = [a + (b - a) * 1.99 / first.walk_s for a, b in zip(first.path_xz[0], first.path_xz[-1])]
+        updated = replan.build(q, progress=cursor(plan, 1, position=exact, drop=[exact[0]+1, exact[1]]),
+                               walk_mps=2)
+        self.assertEqual(updated.stages[0].path_xz[-1], exact)
+
+    def test_drag_to_building_uses_its_entrance_without_crossing_security(self):
+        q = trip(gate="B267", bag=False)
+        plan = replan.build(q)
+        at_desk = reached(plan, "checkin") + 5
+        for target, entrance in (([-94, 86], [-94, 79.75]), ([-74, -14], [-74, -7.75])):
+            updated = replan.build(q, progress=cursor(plan, at_desk, drop=target))
+            self.check_result(q, updated)
+            relocation = stage_of(updated, "relocate")
+            self.assertEqual(relocation.path_xz[-1], entrance)
+            self.assertTrue(relocation.name.endswith("入口"))
+            self.assertEqual(stage_of(updated, "checkin").service_s, stage_of(plan, "checkin").service_s - 5)
+            self.assertEqual(updated.stages[updated.stages.index(relocation)+1].path_xz[0], entrance)
+        with self.assertRaises(HTTPException):
+            replan.build(q, progress=cursor(plan, reached(plan, "security")+600, drop=[-94, 86]))
+
     def test_no_drag_across_checkpoint_even_when_standing_on_it(self):
         q = trip()
         plan = replan.build(q)

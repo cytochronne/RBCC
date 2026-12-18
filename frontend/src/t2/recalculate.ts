@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { request } from "../model";
-import type { Proposal } from "./Advisor";
+import { ApiError, request } from "../model";
+import type { Proposal, Reply } from "./Advisor";
 import type { Position } from "./equipment";
 import type { useLive } from "./live";
 import type { Overlay } from "../navigation/Scene";
@@ -12,6 +12,8 @@ import {
   type Selection,
 } from "./trip";
 
+class UnverifiedRoute extends Error {}
+
 type Live = ReturnType<typeof useLive>;
 type Change = {
   drop?: [number, number];
@@ -19,17 +21,7 @@ type Change = {
   finish_stop?: boolean;
 };
 type Replacement = {
-  trip: Pick<
-    Settings,
-    | "gate"
-    | "island"
-    | "step_free"
-    | "stairs"
-    | "bag"
-    | "online"
-    | "buffer_min"
-    | "stops"
-  > & { shops: Selection[] };
+  trip: ReturnType<typeof tripInput>;
   result: Result;
 };
 
@@ -41,12 +33,17 @@ export function useRecalculate(
   live: Live,
   traveler: Position | undefined,
   device: string | undefined,
+  journeyId: number,
   accept: (settings: Settings, shops: Selection[], result: Result) => void,
 ) {
   const [busy, wait] = useState(false);
   const [notice, announce] = useState("");
   const initialHold = useRef(false);
+  const [dragging, dragActive] = useState(false);
+  const [stale, setStale] = useState<Result>();
+  const recovered = useRef<{ source: Result; verified: Replacement }>();
   const key = [
+    journeyId,
     result?.route_sig,
     live.active,
     live.seekRevision,
@@ -56,6 +53,10 @@ export function useRecalculate(
   const latest = useRef(key);
   latest.current = key;
   const lock = useRef(false);
+  useEffect(() => {
+    recovered.current = undefined;
+    setStale(undefined);
+  }, [result, journeyId]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => announce(""), 4400);
@@ -75,6 +76,80 @@ export function useRecalculate(
           route_sig: result.route_sig,
         }
       : undefined;
+  // Ask and move with the exact route the server signed. Recovery is limited
+  // to a verified copy of this route, never a fresh plan from the entrance.
+  async function submit(action: "ask" | "recalculate", body: object) {
+    const path = "v2/t2/" + action;
+    if (!result) return request(path, body);
+    const original = {
+      trip: result.signedInput ?? tripInput(settings, start, shops),
+      result,
+    };
+    const signed =
+      recovered.current?.source === result
+        ? recovered.current.verified
+        : original;
+    const transmit = (route: Replacement) =>
+      request(path, {
+        ...body,
+        trip: route.trip,
+        progress: progress && {
+          ...progress,
+          stages: route.result.stages,
+          route_sig: route.result.route_sig,
+        },
+      });
+    try {
+      return await transmit(signed);
+    } catch (error) {
+      if (
+        !(error instanceof ApiError) ||
+        error.status !== 409 ||
+        !progress ||
+        key !== latest.current ||
+        (!error.routeStale &&
+          (action !== "ask" || !error.message.includes("行程已变化")))
+      ) {
+        throw error;
+      }
+    }
+    const cannotResume = () => {
+      if (key === latest.current) {
+        setStale(result);
+        live.setHolding(true);
+      }
+      return new UnverifiedRoute(
+        "当前路线无法安全恢复，已停在原位。请重新规划本次行程。",
+      );
+    };
+    if (!signed.result.recovery_token) throw cannotResume();
+    let verified: Replacement;
+    try {
+      verified = await request("v2/t2/recover", {
+        trip: signed.trip,
+        progress: {
+          ...progress,
+          stages: signed.result.stages,
+          route_sig: signed.result.route_sig,
+        },
+        recovery_token: signed.result.recovery_token,
+      });
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 409 || e.status === 422))
+        throw cannotResume();
+      throw e;
+    }
+    if (key !== latest.current) throw Error("行程已切换，已取消上次操作。");
+    recovered.current = { source: result, verified };
+    try {
+      return await transmit(verified);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.routeStale)
+        throw cannotResume();
+      throw e;
+    }
+  }
+
   async function replace(change: Change) {
     if (lock.current || !result) throw Error("正在更新行程，请稍候。");
     if (live.active && live.phase === "arrived")
@@ -83,11 +158,7 @@ export function useRecalculate(
     wait(true);
     if (live.active) live.setHolding(true);
     try {
-      const reply: Replacement = await request("v2/t2/recalculate", {
-        trip: tripInput(settings, start, shops),
-        progress,
-        ...change,
-      });
+      const reply: Replacement = await submit("recalculate", change);
       if (key !== latest.current) throw Error("行程已经变化，请重新试算。");
       const { trip, result: next } = reply;
       const nextSettings: Settings = {
@@ -107,7 +178,7 @@ export function useRecalculate(
           progress ? live.indoor + progress.spent_s : live.spent,
           !!change.drop,
         );
-      accept(nextSettings, trip.shops, next);
+      accept(nextSettings, trip.shops, { ...next, signedInput: trip });
       announce(
         change.drop
           ? "已从新位置重新规划，点「继续赶路」出发"
@@ -116,8 +187,13 @@ export function useRecalculate(
             : "已更新路线 · " + trip.gate,
       );
     } catch (e) {
-      if (key === latest.current && live.active)
-        live.setHolding(change.drop ? initialHold.current : live.holding);
+      if (
+        key === latest.current &&
+        live.active &&
+        !change.drop &&
+        !(e instanceof UnverifiedRoute)
+      )
+        live.setHolding(live.holding);
       throw e;
     } finally {
       lock.current = false;
@@ -143,17 +219,27 @@ export function useRecalculate(
     !busy && progress && !live.blocked
       ? {
           onDragStart: () => {
+            dragActive(true);
             initialHold.current = live.holding;
             live.setHolding(true);
             announce("");
           },
-          onDragCancel: () => live.setHolding(initialHold.current),
-          onDrop: (x, z) => direct({ drop: [x, z] }),
+          onDragCancel: () => {
+            dragActive(false);
+            live.setHolding(initialHold.current);
+          },
+          onDrop: (x, z) => {
+            dragActive(false);
+            direct({ drop: [x, z] });
+          },
         }
       : {};
   return {
-    busy,
+    busy: busy || dragging,
+    dragging,
     notice,
+    expired: !!result && stale === result,
+    askRequest: (body: object): Promise<Reply> => submit("ask", body),
     progress,
     key,
     drag,

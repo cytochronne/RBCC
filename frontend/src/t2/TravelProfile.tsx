@@ -5,7 +5,6 @@ import {
   Footprints,
   LockKeyhole,
   SlidersHorizontal,
-  Timer,
   X,
 } from "lucide-react";
 import { request } from "../model";
@@ -34,11 +33,7 @@ export function ProfileEntry({
       </span>
       <span>
         <strong>出行偏好</strong>
-        <small>
-          {configured
-            ? "已应用个人设置 · 详情已隐藏"
-            : "年龄、步速与通行协助 · 选填"}
-        </small>
+        <small>{configured ? "已应用偏好" : "选填"} · 自动估算步速</small>
       </span>
       <b>
         {configured ? "修改" : "设置"} <ChevronRight />
@@ -47,14 +42,9 @@ export function ProfileEntry({
   );
 }
 
-const presets = [
-  { name: "慢行", speed: 0.8 },
-  { name: "日常", speed: 1.1 },
-  { name: "快走", speed: 1.4 },
-];
 type Patch = {
   age?: number | null;
-  walk_mps?: number | null;
+  walk_mps: null;
   wheelchair?: boolean | null;
 };
 
@@ -71,8 +61,6 @@ export function TravelProfile({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [age, setAge] = useState("");
-  const [pace, setPace] = useState<number | "estimate">();
-  const [seconds, setSeconds] = useState("");
   const [assistance, setAssistance] = useState<boolean>();
   const [clearing, clear] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,30 +68,25 @@ export function TravelProfile({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  const estimate = pace === "estimate";
-  const speed = estimate
-    ? +seconds >= 50 && +seconds <= 200
-      ? Math.round(10000 / +seconds) / 100
-      : undefined
-    : pace;
-  const fiveHundred = speed && Math.ceil(500 / speed / 60);
-  const changed = !!age || pace != null || assistance != null;
+  const changed = !!age || assistance != null;
   async function save() {
     if (busy || (!clearing && !changed)) return;
-    const patch: Patch = clearing
-      ? { age: null, walk_mps: null, wheelchair: null }
-      : {
-          ...(age && { age: +age }),
-          ...(speed && { walk_mps: speed }),
-          wheelchair: assistance,
-        };
+    const patch: Patch = {
+      age: clearing ? null : age ? Number(age) : undefined,
+      wheelchair: clearing ? null : assistance,
+      // Remove legacy manual speeds, even on a partial edit.
+      walk_mps: null,
+    };
     setBusy(true);
     warn("");
     try {
       const result = await request("account/travel-profile", patch);
       applied(result.configured);
     } catch {
-      warn("偏好没有保存。请检查网络或登录状态后重试。");
+      warn(
+        (clearing ? "清除失败。" : "保存失败。") +
+          "请检查网络或登录状态后重试。",
+      );
     } finally {
       setBusy(false);
     }
@@ -124,11 +107,13 @@ export function TravelProfile({
         </span>
         <div>
           <h2 id="travel-title">出行偏好</h2>
-          <p>
-            {configured
-              ? "为保护隐私，原值不显示。只修改本次填写的项目。"
-              : "全部选填，可在「个人需求」中修改。"}
-          </p>
+          {!clearing && (
+            <p>
+              {configured
+                ? "原设置已隐藏，未填写的项目保持不变。"
+                : "两项均可选填，跳过也能规划行程。"}
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -149,13 +134,15 @@ export function TravelProfile({
       >
         {clearing ? (
           <div className="travel-clear-note" role="alert">
-            <strong>确定清除这三项偏好？</strong>
-            <p>
-              年龄、步速与轮椅需求将清除。其他个人资料与这次选择的停留不变。
-            </p>
+            <strong>确定清除出行偏好？</strong>
+            <p>将清除年龄和轮椅需求，保留其他个人资料与本次停留安排。</p>
           </div>
         ) : (
           <fieldset disabled={busy} className="travel-fields">
+            <p className="travel-pace">
+              <Footprints aria-hidden />
+              系统按年龄段和通行需求自动估算步速。未设置偏好时使用默认值。
+            </p>
             <label className="travel-age">
               <span>
                 年龄 <small>岁</small>
@@ -172,61 +159,6 @@ export function TravelProfile({
                 onChange={(e) => setAge(e.target.value)}
               />
             </label>
-            <fieldset>
-              <legend>平时走得多快？</legend>
-              <div className="travel-options">
-                {presets.map(({ name, speed: value }) => (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-label={name}
-                    aria-pressed={pace === value}
-                    onClick={() => setPace(pace === value ? undefined : value)}
-                  >
-                    {name}
-                    <small>{value} 米/秒</small>
-                  </button>
-                ))}
-              </div>
-              <button
-                className="travel-estimate"
-                type="button"
-                aria-expanded={estimate}
-                onClick={() => setPace(estimate ? undefined : "estimate")}
-              >
-                <Timer />
-                按百米用时估算
-              </button>
-              {estimate && (
-                <label className="travel-seconds">
-                  走 100 米约
-                  <input
-                    aria-label="走 100 米的秒数"
-                    type="number"
-                    min="50"
-                    max="200"
-                    required
-                    inputMode="numeric"
-                    placeholder="50–200"
-                    value={seconds}
-                    onChange={(e) => setSeconds(e.target.value)}
-                  />
-                  秒
-                </label>
-              )}
-              {speed ? (
-                <output>
-                  <Footprints />按 {speed} 米/秒估算，走 500 米约 {fiveHundred}{" "}
-                  分钟。
-                </output>
-              ) : (
-                <p>
-                  {estimate
-                    ? "请填 50 至 200 秒，按平时在平地行走的速度估算。"
-                    : "用于估算航站楼内步行时间。年龄只作记录，不决定步速。"}
-                </p>
-              )}
-            </fieldset>
             <fieldset>
               <legend>需要轮椅协助吗？</legend>
               <div className="travel-options">
@@ -254,7 +186,7 @@ export function TravelProfile({
                 {guest
                   ? "访客偏好仅在本次会话内有效，切换账号后不保留。"
                   : "偏好会保存至当前账号，下次登录继续使用。"}
-                这三项资料由服务端加密保存，不发送给 AI。请使用演示数据。
+                这两项资料由服务端加密保存，不发送给 AI。请使用演示数据。
               </span>
             </p>
           </fieldset>
@@ -277,7 +209,11 @@ export function TravelProfile({
           <button
             type="button"
             disabled={busy}
-            onClick={() => (clearing ? clear(false) : close())}
+            onClick={() => {
+              warn("");
+              if (clearing) clear(false);
+              else close();
+            }}
           >
             {configured ? "取消" : "跳过"}
           </button>
@@ -286,7 +222,13 @@ export function TravelProfile({
             className="primary"
             disabled={busy || (!clearing && !changed)}
           >
-            {busy ? "保存中…" : clearing ? "确认清除" : "保存偏好"}
+            {clearing
+              ? busy
+                ? "清除中…"
+                : "确认清除"
+              : busy
+                ? "保存中…"
+                : "保存偏好"}
           </button>
         </footer>
       </form>

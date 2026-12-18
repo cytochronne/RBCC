@@ -1,21 +1,29 @@
 """T2 candidate plans. The agent can preview, never move a traveler or commit a trip."""
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import time
+import zlib
 from dataclasses import dataclass, field
+from datetime import UTC
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from . import advisor, priority
 from .agent_tools import Changes
+from .models import Data
 from .t2 import (
     Cursor,
     Question,
+    Recovery,
     Result,
     Stage,
     Stop,
@@ -26,8 +34,8 @@ from .t2 import (
     walking_speed,
 )
 
-# Ephemeral and local to the single-process desktop demo. No stored conversations,
-# credentials, addresses or positions. Restarting invalidates outstanding previews.
+# Standalone planner calls have no account session. HTTP requests always pass
+# a session key derived by the server, shared across restarts and workers.
 _KEY = secrets.token_bytes(32)
 STALE = "行程已变化或方案已失效，请重新试算。"
 STOPS = {
@@ -85,13 +93,20 @@ def change(trip: Trip, edit: Changes) -> Trip:
     return Trip.model_validate(data)
 
 
-def _digest(*items) -> str:
-    return hmac.new(_KEY, json.dumps(items, separators=(",", ":"), sort_keys=True).encode(),
+def _digest(*items, secret=None) -> str:
+    return hmac.new(_KEY if secret is None else secret,
+                    json.dumps(items, separators=(",", ":"), sort_keys=True).encode(),
                     hashlib.sha256).hexdigest()
 
 
 def _key(trip):
     data = trip.model_dump(mode="json")
+    # JS Date serializes UTC instants to millisecond precision. Signing a
+    # timezone spelling would reject the same departure after a UI update.
+    for field_name in ("start_at", "cutoff_at"):
+        data[field_name] = getattr(trip, field_name).astimezone(UTC).isoformat(timespec="milliseconds")
+    if trip.step_free:
+        data["stairs"] = False
     if trip.gate.startswith("A") or trip.bag or not trip.online:
         data["island"] = trip.island or graph()["gate_islands"].get(trip.gate)
     if not data["island"]:
@@ -99,21 +114,30 @@ def _key(trip):
     return data
 
 
-def signature(owner, trip: Trip, stages: list[Stage], *, profile=()):
+def signature(owner, trip: Trip, stages: list[Stage], *, profile=(), secret=None):
     # JSON numbers round-trip through JS (integer-looking doubles / negative zero).
     steps = [s.model_dump() for s in stages]
     for step in steps:
         # Paths may be assembled with integral scene coordinates or parsed
         # back as floats. Discard sub-micrometre serialization differences.
         step["path_xz"] = [[round(float(n), 7) or 0.0 for n in p] for p in step["path_xz"]]
-        step["distance_m"] = round(float(step["distance_m"]), 7)
-    return _digest("route", version(), owner, _key(trip), steps, *profile)
+        step["distance_m"] = round(float(step["distance_m"]), 7) or 0.0
+    return _digest("route", version(), owner, _key(trip), steps, *profile, secret=secret)
 
 
-def validate(owner, trip, cursor: Cursor | None, *, profile=()):
+def _stale_route():
+    return HTTPException(409, "当前路线已失效，请重新规划。", headers={"X-Route-Stale": "1"})
+
+
+def validate(owner, trip, cursor: Cursor | None, *, profile=(), secret=None):
     if cursor and (not trip or not hmac.compare_digest(
-            cursor.route_sig, signature(owner, trip, cursor.stages, profile=profile))):
-        raise HTTPException(409, STALE)
+            cursor.route_sig, signature(owner, trip, cursor.stages, profile=profile, secret=secret))):
+        raise _stale_route()
+
+
+class _Snapshot(Data):
+    trip: Trip
+    result: Result
 
 
 @dataclass
@@ -123,6 +147,7 @@ class Planner:
     trolley: bool
     walk_mps: float | None = field(default=None, repr=False)
     profile_wheelchair: bool = field(default=False, repr=False)
+    secret: bytes = field(default_factory=lambda: _KEY, repr=False)
 
     def _profile(self):
         # Bind the MAC, never the client-readable candidate, to the private
@@ -132,7 +157,7 @@ class Planner:
         return self.walk_mps, self.profile_wheelchair
 
     def validate(self, trip, cursor):
-        validate(self.owner, trip, cursor, profile=self._profile())
+        validate(self.owner, trip, cursor, profile=self._profile(), secret=self.secret)
 
     def speed(self, trip: Trip | None) -> float:
         return walking_speed(self.assisted or self.trolley or bool(trip and trip.step_free), self.walk_mps)
@@ -151,12 +176,66 @@ class Planner:
             )
         result = replan.build(q, lifts_only=self.trolley and not self.assisted and not trip.step_free,
                               progress=progress, walk_mps=self.speed(trip))
-        result.route_sig = signature(self.owner, trip, result.stages, profile=self._profile())
+        result.route_sig = signature(self.owner, trip, result.stages, profile=self._profile(),
+                                     secret=self.secret)
         return result
+
+    def _receipt(self, route_sig):
+        # Authenticated client-held recovery only. No database of trips or positions.
+        key = hmac.digest(self.secret, b"t2-recovery-v1", "sha256")
+        return AESSIV(key), [self.owner.encode(), version().encode(), route_sig.encode(),
+                             bytes((self.assisted, self.trolley))]
+
+    def seal(self, trip: Trip, result: Result):
+        cipher, context = self._receipt(result.route_sig)
+        data = _Snapshot(trip=trip, result=result).model_dump_json(exclude={"result": {"recovery_token"}})
+        sealed = cipher.encrypt(zlib.compress(data.encode()), context)
+        result.recovery_token = base64.urlsafe_b64encode(sealed).decode()
+        return result
+
+    def recover(self, query: Recovery):
+        from . import replan
+        progress = query.progress
+        cipher, context = self._receipt(progress.route_sig)
+        try:
+            sealed = base64.b64decode(query.recovery_token, altchars=b"-_", validate=True)
+            if base64.urlsafe_b64encode(sealed).decode() != query.recovery_token:
+                raise _stale_route()
+            snapshot = _Snapshot.model_validate_json(zlib.decompress(cipher.decrypt(sealed, context)))
+            trip, result = snapshot.trip, snapshot.result
+            if result.route_sig != progress.route_sig or result.map_version != version():
+                raise _stale_route()
+            trusted = progress.model_copy(update={"stages": result.stages})
+            # The received trip may have lost optional settings. Never import
+            # edits to a different flight, or treat its stages as authority.
+            old, new = _key(trip), _key(query.trip)
+            if any(old[k] != new[k] for k in ("origin", "gate", "start_at", "cutoff_at")):
+                raise _stale_route()
+            self.validate(trip, trusted)
+            left = trusted.spent_s
+            for s in trusted.stages:
+                if left < s.walk_s:
+                    if trusted.position:
+                        replan._split(s, left, trusted.position)
+                    break
+                if left < s.walk_s + s.service_s:
+                    if trusted.position and math.dist(trusted.position, s.path_xz[-1]) > 1e-6:
+                        raise _stale_route()
+                    break
+                left -= s.walk_s + s.service_s
+            else:
+                raise _stale_route()
+        except (InvalidTag, ValueError, binascii.Error, zlib.error, HTTPException):
+            raise _stale_route() from None
+        # Restore the exact issued route. Splitting it now could invalidate
+        # both the visible marker and a candidate awaiting confirmation.
+        result.recovery_token = query.recovery_token
+        return {"trip": trip, "result": result,
+                "spent_s": trusted.spent_s, "delay_s": trusted.delay_s}
 
     def _sign(self, trip, value):
         return _digest("preview", self.owner, self.assisted, self.trolley, version(), _key(trip), value,
-                       *self._profile())
+                       *self._profile(), secret=self.secret)
 
     def encode(self, trip, candidate):
         data = {**candidate, "until": int(time.time()) + 1800}

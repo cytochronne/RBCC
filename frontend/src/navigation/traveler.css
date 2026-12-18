@@ -1,25 +1,41 @@
 .t2-floor-map .fm-traveler.traveler-drag-handle,
 .scene-host .scene-traveler.traveler-drag-handle {
+  --grab-radius: 20px;
+  width: calc(2 * var(--grab-radius));
+  height: calc(2 * var(--grab-radius));
+  border: none;
+  background: transparent;
+  box-shadow: none;
   touch-action: none;
   pointer-events: auto;
   cursor: grab;
   user-select: none;
   -webkit-touch-callout: none;
-  z-index: 1;
+  z-index: 2;
+}
+.scene-host .scene-traveler.traveler-drag-handle {
+  top: calc(-1 * var(--grab-radius));
+  left: calc(-1 * var(--grab-radius));
 }
 .traveler-drag-handle::after {
   content: "";
   position: absolute;
-  inset: -8px;
+  inset: calc(var(--grab-radius) - 10px);
+  background: #ed502c;
+  border: 3px solid white;
+  box-shadow:
+    0 1px 5px #65240e50,
+    0 0 0 5px #ed502c33;
   border-radius: 50%;
 }
-@media (pointer: coarse) {
-  .traveler-drag-handle::after {
-    inset: -15px;
+@media (any-pointer: coarse) {
+  .t2-floor-map .fm-traveler.traveler-drag-handle,
+  .scene-host .scene-traveler.traveler-drag-handle {
+    --grab-radius: 24px;
   }
 }
-.traveler-drag-handle:focus-visible,
-.traveler-drag-handle:hover {
+.traveler-drag-handle:focus-visible::after,
+.traveler-drag-handle:hover::after {
   outline: 2px solid #b9451d;
   outline-offset: 3px;
 }
@@ -27,11 +43,15 @@
   cursor: grabbing;
   opacity: 0.63;
 }
+.scene-host[data-moving-traveler] ~ .camera-toolbar,
+.t2-floor-map[data-moving-traveler] .fm-tools {
+  pointer-events: none;
+}
 .traveler-drag-layer {
   --mark: #e34e22;
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   overflow: hidden;
   cursor: grabbing;
   touch-action: none;

@@ -128,6 +128,7 @@ class TravelProfileTest(unittest.TestCase):
             )
         self.status(True)
         self.assertIsNone(self.support().walk_mps)
+        self.assertEqual(self.support().indoor_pace(), 68 / 60)
         self.update(walk_mps=1.25, wheelchair=True)
         self.assertEqual(self.support().age_group, "adult")
         self.update(age=71)
@@ -143,6 +144,7 @@ class TravelProfileTest(unittest.TestCase):
         self.assertEqual(staff.json(), old | {"age_group": "senior", "wheelchair": True})
         self.update(age=None, walk_mps=None, wheelchair=None, configured=False)
         self.status(False)
+        self.assertIsNone(self.support().indoor_pace())
         self.assertEqual(
             self.support().model_dump(exclude_none=True), {"pregnant": False, "disability": True}
         )

@@ -3,7 +3,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent,
   type RefObject,
 } from "react";
 import { inFloor, type P } from "../indoor/terminal";
@@ -24,7 +23,7 @@ type Gesture = {
   from: Point;
   pointer?: Point & { id: number };
   cancel?: () => void;
-  active: boolean;
+  events: AbortController;
 };
 type Preview = {
   at: Point;
@@ -55,13 +54,17 @@ export function Traveler({
   const enabled = !!(overlay.traveler && overlay.onDrop);
   const gesture = useRef<Gesture>();
   const [preview, show] = useState<Preview>();
+  const latest = useRef({ ground, drop: overlay.onDrop });
+  latest.current = { ground, drop: overlay.onDrop };
 
   function finish(point?: P) {
     const g = gesture.current;
     gesture.current = undefined;
-    if (!g?.active) return;
+    if (!g) return;
+    g.events.abort();
+    delete g.host.dataset.movingTraveler;
     show(undefined);
-    if (point && overlay.onDrop) overlay.onDrop(point[0], point[1]);
+    if (point && latest.current.drop) latest.current.drop(point[0], point[1]);
     else g.cancel?.();
   }
 
@@ -83,42 +86,65 @@ export function Traveler({
       x: r.left + r.width / 2 - map.left,
       y: r.top + r.height / 2 - map.top,
     };
-    gesture.current = {
+    const events = new AbortController();
+    const g: Gesture = {
       host,
       from,
       pointer,
       cancel: overlay.onDragCancel,
-      active: false,
+      events,
     };
-    return gesture.current;
+    gesture.current = g;
+    // Freeze on contact, before the next Live tick or camera animation.
+    // Native capture runs before the SVG wheel listener and OrbitControls.
+    host.dataset.movingTraveler = "";
+    const options = { capture: true, passive: false, signal: events.signal };
+    function block(e: Event) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    host.addEventListener("wheel", block, options);
+    if (pointer) {
+      // Keep tracking the original contact if a browser releases capture
+      // over an overlay. Do not let a second finger pan the map.
+      host.addEventListener("pointerdown", block, options);
+      window.addEventListener("pointermove", drag, options);
+      window.addEventListener("pointerup", drag, options);
+      window.addEventListener("pointercancel", drag, options);
+    }
+    takeOver();
+    overlay.onDragStart?.();
+    return g;
   }
 
   function move(g: Gesture, x: number, y: number) {
-    if (!g.active) {
-      g.active = true;
-      takeOver();
-      overlay.onDragStart?.();
-    }
     const { width, height } = g.host.getBoundingClientRect();
     const at = { x: limit(x, width), y: limit(y, height) };
-    const goal = at.x === x && at.y === y ? ground(x, y) : undefined;
+    const goal =
+      at.x === x && at.y === y ? latest.current.ground(x, y) : undefined;
     const point = goal && inFloor(goal, floor) ? goal : undefined;
     show({ at, point, width, height });
     return point;
   }
 
-  function drag(event: PointerEvent<HTMLSpanElement>, release = false) {
+  function drag(event: PointerEvent) {
     const g = gesture.current;
     if (!g?.pointer || g.pointer.id !== event.pointerId) return;
+    if (
+      event.type === "pointercancel" ||
+      (event.type === "pointermove" &&
+        event.pointerType === "mouse" &&
+        !(event.buttons & 1))
+    )
+      return finish();
+    event.stopPropagation();
+    if (event.cancelable) event.preventDefault();
     const dx = event.clientX - g.pointer.x,
       dy = event.clientY - g.pointer.y;
-    const distance = Math.hypot(dx, dy);
-    if (!g.active && distance < 4) {
-      if (release) finish();
-      return;
-    }
+    const release = event.type === "pointerup";
+    if (release && Math.hypot(dx, dy) < 3) return finish();
     const point = move(g, g.from.x + dx, g.from.y + dy);
-    if (release) finish(distance >= 4 ? point : undefined);
+    if (release) finish(point);
   }
 
   function keyboard(e: KeyboardEvent<HTMLSpanElement>) {
@@ -138,7 +164,7 @@ export function Traveler({
     const g = gesture.current ?? prepare(e.currentTarget);
     const at = preview?.at ?? g.from;
     if (confirm) {
-      if (!g.active) move(g, at.x, at.y);
+      if (!preview) move(g, at.x, at.y);
       else if (at.x === g.from.x && at.y === g.from.y) finish();
       else if (preview?.point) finish(preview.point);
       return;
@@ -175,31 +201,27 @@ export function Traveler({
           e.preventDefault();
           e.stopPropagation();
           e.currentTarget.focus({ preventScroll: true });
-          e.currentTarget.setPointerCapture(e.pointerId);
-          prepare(e.currentTarget, {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Window listeners still cover browsers that reject capture.
+          }
+          const start = prepare(e.currentTarget, {
             id: e.pointerId,
             x: e.clientX,
             y: e.clientY,
           });
+          move(start, start.from.x, start.from.y);
         }}
-        onPointerMove={(e) => drag(e)}
-        onPointerUp={(e) => drag(e, true)}
-        onLostPointerCapture={(e) => {
-          if (gesture.current?.pointer?.id === e.pointerId) finish();
+        onContextMenu={(e) => e.preventDefault()}
+        onBlur={() => {
+          if (!gesture.current?.pointer) finish();
         }}
-        onPointerCancel={(e) => {
-          if (gesture.current?.pointer?.id === e.pointerId) finish();
-        }}
-        onBlur={() => finish()}
         onKeyDown={keyboard}
         onClick={(e) => e.stopPropagation()}
       />
       {g && preview && (
-        <div
-          className="traveler-drag-layer"
-          data-valid={!!preview.point}
-          onWheelCapture={(e) => e.stopPropagation()}
-        >
+        <div className="traveler-drag-layer" data-valid={!!preview.point}>
           <span
             className="traveler-drag-link"
             style={{

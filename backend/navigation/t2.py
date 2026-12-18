@@ -4,6 +4,7 @@ The only positional handoff is a passenger-selected public entrance. No
 geographic coordinate is projected onto the unsurveyed model.
 """
 
+import hmac
 import json
 import math
 from contextlib import closing
@@ -164,6 +165,12 @@ class Recalculate(Data):
     finish_stop: bool = False
 
 
+class Recovery(Data):
+    trip: Trip
+    progress: Cursor
+    recovery_token: str = Field(min_length=1, max_length=256 * 1024)
+
+
 class Result(Data):
     schedule: Schedule
     map_version: str
@@ -171,6 +178,7 @@ class Result(Data):
     distance_m: float
     stages: list[Stage]
     route_sig: str = ""
+    recovery_token: str = ""
 
 
 @lru_cache(maxsize=1)
@@ -357,7 +365,7 @@ def routes(connect):
     def download():
         return FileResponse(GRAPH, filename="t2-graph.json")
 
-    def planner(request, *, asking=False, immediate=False):
+    def planner(request, *, asking=False, immediate=False, has_trip=True):
         with closing(connect()) as db:
             owner = accounts.current(db, request)
             if not owner:
@@ -367,16 +375,32 @@ def routes(connect):
                 accounts.limit(db, request, "t2-immediate" if immediate else "t2-assistant")
             support = accounts.support_for(db, owner)
             carrying = equipment.held_kind(db, owner)
+            # Keep only an installation key on disk. The per-session key
+            # survives worker restarts but is revoked on logout or expiry.
+            # Pre-trip facility lookups cannot create or resume a route.
+            # Keep them available even when key storage is unavailable.
+            route_options = {}
+            if has_trip:
+                root = accounts.key_file(db, "live-routes", create=True)
+                if len(root) < 32:
+                    raise HTTPException(503, "暂时无法验证行程，请稍后重试。")
+                route_options["secret"] = hmac.digest(root, accounts.digest(request).encode(), "sha256")
         profile_wheelchair = bool(support and support.wheelchair)
         return proposals.Planner(
             owner, assisted=profile_wheelchair or carrying == "wheelchair", trolley=carrying == "trolley",
-            walk_mps=support.walk_mps if support else None,
+            walk_mps=support.indoor_pace() if support else None,
             profile_wheelchair=profile_wheelchair,
+            **route_options,
         )
 
     @api.post("/plan")
     def itinerary(request: Request, query: Trip) -> Result:
-        return planner(request).build(query)
+        session = planner(request)
+        return session.seal(query, session.build(query))
+
+    @api.post("/recover")
+    def recover(request: Request, query: Recovery):
+        return planner(request).recover(query)
 
     @api.post("/recalculate")
     def recalculate(request: Request, query: Recalculate):
@@ -405,7 +429,7 @@ def routes(connect):
                 raise HTTPException(422, "缺少待确认的方案或当前位置。")
         except ValidationError:
             raise HTTPException(422, "行程进度无效，请重新规划。") from None
-        return {"result": result, "trip": trip}
+        return {"result": session.seal(trip, result), "trip": trip}
 
     def recommend(request: Request, position, **kwargs):
         with closing(connect()) as db, db:
@@ -422,7 +446,8 @@ def routes(connect):
     def ask(request: Request, query: Question) -> dict:
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
-        passenger = planner(request, asking=True, immediate=bool(intent.urgent(query.question)))
+        passenger = planner(request, asking=True, immediate=bool(intent.urgent(query.question)),
+                            has_trip=query.trip is not None)
         passenger.validate(query.trip, query.progress)
         if query.trip:
             baseline = query.trip.model_copy(update={"stops": []}) if query.progress else query.trip

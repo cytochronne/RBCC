@@ -378,10 +378,14 @@ export function LiveBar({
   stages,
   settings,
   follow,
+  replay,
+  restart,
   close,
   ask,
 }: {
   finish: () => void;
+  replay: () => void;
+  restart?: () => void;
   busy: boolean;
   live: Live;
   leg: AccessLeg | null;
@@ -415,6 +419,12 @@ export function LiveBar({
   }
   return (
     <footer className="journey-live" aria-label="Live 行程" aria-busy={busy}>
+      {restart && (
+        <div className="live-break" role="alert">
+          <span>原路线已失效</span>
+          <button onClick={restart}>保留机票，从起点重新规划</button>
+        </div>
+      )}
       {atStop && (
         <div className="live-break">
           <b>{current.name}</b>
@@ -451,14 +461,7 @@ export function LiveBar({
           <button
             disabled={busy}
             className="run"
-            onClick={
-              done
-                ? () => {
-                    live.begin();
-                    follow();
-                  }
-                : live.togglePause
-            }
+            onClick={done ? replay : live.togglePause}
           >
             {done ? <RotateCcw /> : live.running ? <Pause /> : <Play />}
             {done ? "重播" : live.running ? "暂停时间" : "继续时间"}

@@ -181,6 +181,10 @@ export function T2App() {
   const [profileOpen, openProfile] = useState(false);
   const [profileConfigured, setProfileConfigured] = useState(false);
   const [planned, setPlanned] = useState(false);
+  const [journeyId, setJourneyId] = useState(0);
+  function newJourney() {
+    setJourneyId((id) => id + 1);
+  }
   const [tab, select] = useState<Tab>("ticket"),
     [closed, collapse] = useState(false),
     [fold, toggle] = useState(false),
@@ -298,6 +302,7 @@ export function T2App() {
     live,
     traveler,
     held?.kind,
+    journeyId,
     (next, visits, route) => {
       adopted.current = next;
       previousTrip.current = { settings: next, shops: visits, start };
@@ -600,7 +605,27 @@ export function T2App() {
       jump(stage, startPin);
     }
   }
+  function freshItinerary(previous: Settings) {
+    // An urgent detour and its repeat count belong to the completed run.
+    return {
+      ...previous,
+      stops: previous.stops
+        ?.filter((s) => !s.urgent)
+        .map((s) => ({ ...s, occurrence: 1 })),
+    };
+  }
   function update(next: Settings, visits?: Selection[]) {
+    if (
+      !planned ||
+      live.active ||
+      next.flight_number !== settings.flight_number ||
+      next.cutoff_at.slice(0, 10) !== cutoff_at.slice(0, 10) ||
+      next.gate !== gate ||
+      next.origin !== origin
+    ) {
+      newJourney();
+      if (planned) next = freshItinerary(next);
+    }
     live.end();
     const resetAccess = next.gate[0] !== gate[0] && leg;
     if (resetAccess) {
@@ -652,6 +677,13 @@ export function T2App() {
     failed: string[] = [],
     flight: Settings = settings,
   ) {
+    if (
+      !planned ||
+      live.active ||
+      leg?.origin.id !== next.origin.id ||
+      leg?.departure_at !== next.departure_at
+    )
+      newJourney();
     live.end();
     motion.pause();
     setOptions(routes);
@@ -679,10 +711,12 @@ export function T2App() {
     followLive();
   }
   function endLive() {
+    newJourney();
     live.end();
     // Preserve confirmed preferences for a new trip, not the previous
     // passenger trace, queue progress or time already spent in a cafe.
-    if (changedInLive.current) set({ ...settings });
+    if (changedInLive.current || settings.stops?.some((s) => s.urgent))
+      set(freshItinerary(settings));
     pickTab(leg ? "overview" : "in");
     motion.goTo(0, 0);
     track(true);
@@ -889,6 +923,7 @@ export function T2App() {
                   ready={catalog.amap_ready}
                   settings={settings}
                   onArrival={(next) => {
+                    newJourney();
                     live.end();
                     changeLeg(null);
                     setOptions([]);
@@ -1274,7 +1309,7 @@ export function T2App() {
               locate={locateStation}
             />
           )}
-          {(replan.busy || replan.notice) && !advisor && (
+          {!replan.dragging && (replan.busy || replan.notice) && !advisor && (
             <div className="live-message" role="status">
               {replan.busy ? "正在重算剩余路线…" : replan.notice}
             </div>
@@ -1286,6 +1321,8 @@ export function T2App() {
               }
               open={advisor}
               busy={replan.busy}
+              journeyKey={journeyId}
+              askRequest={replan.askRequest}
               progress={replan.progress}
               routeKey={replan.key}
               onConfirm={replan.confirm}
@@ -1312,6 +1349,7 @@ export function T2App() {
               close={() => ask(false)}
               openShops={() => pickTab("shops")}
               apply={(n) => {
+                if (live.active) newJourney();
                 live.end();
                 postpone(n);
                 pickTab("in");
@@ -1366,8 +1404,25 @@ export function T2App() {
           stages={stages}
           follow={followLive}
           close={endLive}
+          replay={() => {
+            newJourney();
+            live.begin();
+            followLive();
+          }}
           busy={replan.busy}
           finish={replan.finish}
+          restart={
+            replan.expired
+              ? () => {
+                  newJourney();
+                  live.end();
+                  ask(false);
+                  receive(undefined);
+                  set({ ...settings });
+                  pickTab(leg ? "overview" : "in");
+                }
+              : undefined
+          }
           ask={() => {
             if (!advisor) toggleAdvisor();
           }}

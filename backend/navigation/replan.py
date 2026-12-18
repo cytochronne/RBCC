@@ -57,14 +57,15 @@ def _length(path):
 def _split(stage, elapsed, position):
     """Interpolate by length, as in motion.ts. Preserve sub-second browser positions."""
     path = stage.path_xz
-    left = _length(path) * t2.SCALE * elapsed / stage.walk_s
+    per_second = _length(path) * t2.SCALE / stage.walk_s
+    left = per_second * elapsed
     for i, (a, b) in enumerate(pairwise(path)):
         length = math.dist(a, b)
         if position is not None:
             # The fractional second can round across a bend. Match the actual
             # segment so that neither side of the split cuts through the corner.
             offset = math.dist(a, position)
-            if abs(offset - left) <= 1.5 * t2.SCALE and abs(
+            if abs(offset - left) <= max(1.5 * t2.SCALE, per_second) + 1e-7 and abs(
                 offset + math.dist(position, b) - length
             ) < 1e-7:
                 return [*path[:i + 1], position], [position, *path[i + 1:]]
@@ -108,6 +109,24 @@ def _paused(prefix, stage):
 
 def _medical(name):
     return "急救" in name or "AED" in name.upper()
+
+
+def _drop_target(floor, requested):
+    """Dragging onto a facility footprint means standing at its public door."""
+    x, z = requested
+    graph = t2.graph()
+    for cx, cz, width, depth in graph["walk_areas"][floor]:
+        if abs(cx - x) > width / 2 or abs(cz - z) > depth / 2:
+            continue
+        # Match the actual entrance exported with this building. Never snap
+        # between aisles, to the other side of a checkpoint, or into a void.
+        for point in graph["amenities"]:
+            if point["floor"] != floor:
+                continue
+            dx, dz = abs(point["x"] - cx), abs(point["z"] - cz)
+            if (dx == 0 and dz == depth / 2 + 1.25) or (dz == 0 and dx == width / 2 + 1.25):
+                return [point["x"], point["z"]], point["name"]
+    return requested, None
 
 
 def _played(progress, stops, shops):
@@ -159,7 +178,11 @@ def _played(progress, stops, shops):
             if progress.drop and not stage.stop_id and stage.kind != "shop":
                 if stage.next_floor:
                     raise HTTPException(422, "正在换层，请到达后再调整位置。")
-                prefix.append(_history(stage.floor, stage.path_xz, stage.walk_s, used))
+                partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
+                if stage.kind in CONTROLS:
+                    partial.name = stage.name
+                    partial.desc = "已暂停，返回原办理点后继续。"
+                prefix.append(partial)
             else:
                 updated = stage.model_copy(update={"service_s": used if progress.drop else service})
                 if (stage.stop_id or stage.kind == "shop") and updated.service_s != stage.service_s:
@@ -170,19 +193,24 @@ def _played(progress, stops, shops):
                     # Keep the agreed way back to the aisle on early departure.
                     tail = progress.stages[len(prefix)].path_xz
         if progress.drop:
+            destination, place = _drop_target(stage.floor, progress.drop)
             # At a checkpoint itself the geometry admits both directions. Only
             # a completed procedure unlocks its far side, and it is one-way.
             for control in progress.stages:
                 if (control.floor == stage.floor and control.path_xz[-1] == anchor
                         and control.kind in {"screen", "customs", "border", "security"}):
                     direction = 1 if stage.floor in {"B1", "B2"} else -1
-                    ahead = (progress.drop[1] - anchor[1]) * direction > 0
+                    ahead = (destination[1] - anchor[1]) * direction > 0
                     if control.kind == "security":
-                        ahead = paths.zone(stage.floor, *progress.drop) != "public"
+                        ahead = paths.zone(stage.floor, *destination) != "public"
                     if ahead != any(s.kind == control.kind for s in prefix):
                         raise HTTPException(422, "不能越过检查点调整位置。")
-            paths.validate_drag(stage.floor, anchor, progress.drop)
-            prefix.append(_history(stage.floor, [anchor, progress.drop], 0, drag=True))
+            paths.validate_drag(stage.floor, anchor, destination)
+            moved = _history(stage.floor, [anchor, destination], 0, drag=True)
+            if place:
+                moved.name = place + "入口"
+                moved.desc = "已移至设施入口，可随时继续赶路。"
+            prefix.append(moved)
             tail = None
         return prefix, tail
     if progress.drop or progress.queue_s is not None:

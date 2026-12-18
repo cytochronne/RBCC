@@ -98,11 +98,12 @@ def check(page, url, width):
     button("设置出行偏好").click()
     expect(dialog).to_be_visible()
     dialog.get_by_role("spinbutton", name="年龄（岁）").fill("73")
-    button("慢行").click()
+    expect(dialog.get_by_role("spinbutton")).to_have_count(1)
+    expect(dialog).to_contain_text("自动估算")
     button("需要轮椅").click()
     capture("dialog")
     saved = submit(profile, "保存偏好")
-    assert saved.request.post_data_json == {"age": 73, "walk_mps": 0.8, "wheelchair": True}
+    assert saved.request.post_data_json == {"age": 73, "walk_mps": None, "wheelchair": True}
     assert saved.json() == {"configured": True}
     assert len(writes) == 1
     expect(dialog).not_to_be_visible()
@@ -166,19 +167,18 @@ def check(page, url, width):
     expect(visits).to_contain_text("45 分钟")
     capture("combined")
 
-    # A custom pace distinct from both defaults must also change detour durations.
+    # Changing assistance retains the age and uses the automatic estimate.
     home()
     button("设置出行偏好").click()
     expect(dialog.get_by_role("spinbutton", name="年龄（岁）")).to_have_value("")
     expect(button("需要轮椅")).to_have_attribute("aria-pressed", "false")
-    button("按百米用时估算").click()
-    dialog.get_by_label("走 100 米的秒数").fill("100")
+    button("不需要").click()
     estimate = submit(profile, "保存偏好").request.post_data_json
-    assert estimate == {"walk_mps": 1} and len(writes) == 2
+    assert estimate == {"walk_mps": None, "wheelchair": False} and len(writes) == 2
     expect(dialog).not_to_be_visible()
     button("喝咖啡").click()
-    _, route = itinerary("试跑全程", "B268", 1)
-    assisted(route)
+    _, route = itinerary("试跑全程", "B268", 54 / 60)
+    assert not route["step_free"]
     assert any(s["kind"] == "cafe" for s in route["stages"])
     # The same private settings are reachable after planning. Clearing from
     # the account dialog recalculates the trip without discarding the cafe.

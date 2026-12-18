@@ -77,6 +77,10 @@ export type Stage = {
 export type Timed = Stage & { start: number; end: number };
 export type Result = {
   route_sig: string;
+  recovery_token?: string;
+  // The input signed together with these stages. Never rebuild a signed trip
+  // from view defaults (e.g. automatic check-in island) after a route change.
+  signedInput?: ReturnType<typeof tripInput>;
   map_version: string;
   step_free: boolean;
   distance_m: number;
@@ -165,11 +169,12 @@ export async function fetchTrip(
   shops: Selection[],
   signal: AbortSignal,
 ): Promise<Result> {
+  const signedInput = tripInput(settings, start, shops);
   const res = await fetch("/api/v2/t2/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal,
-    body: JSON.stringify(tripInput(settings, start, shops)),
+    body: JSON.stringify(signedInput),
   });
   if (!res.ok)
     throw Error(
@@ -179,5 +184,5 @@ export async function fetchTrip(
           ? "行程无法生成，请核对时间、登机口和停留安排。"
           : "行程服务暂不可用。",
     );
-  return res.json();
+  return { ...(await res.json()), signedInput };
 }
