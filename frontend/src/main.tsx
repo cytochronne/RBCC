@@ -74,6 +74,7 @@ import {
 import "./live-actions.css";
 import "./navigation/navigation.css";
 
+import { T2App } from "./t2/App";
 const usable = (s: State) =>
   !s.alert && ["ok", "tight"].includes(s.plan.status);
 
@@ -280,6 +281,7 @@ function TripOverview({
           </div>
         </div>
         <div className="flight-buttons">
+          <a href="/t2" className="t2-mini">Baiyun T2</a>
           {s.mode === "plan" && (
             <button
               className="home-route"
@@ -1806,7 +1808,7 @@ function App(session: SessionProps) {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <SessionGate>
+  window.location.pathname === "/t2" ? <T2App/> : <SessionGate>
     {(session) => <App key={session.passenger.journey_id} {...session} />}
   </SessionGate>,
 );

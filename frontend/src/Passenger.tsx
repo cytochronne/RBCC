@@ -730,6 +730,7 @@ export function SessionGate({
             {error}
           </p>
         )}
+        <a className="t2-entry" href="/t2"><PlaneTakeoff size={17}/> Baiyun T2 · 3D trip planner</a>
         <small className="entry-note">
           Yungang airport simulation · Use sample data only
         </small>

@@ -1,0 +1,261 @@
+"""Baiyun T2 rehearsal: trusted model corridors -> PAJP -> timed playback.
+
+The only positional handoff is a passenger-selected public entrance. No
+geographic coordinate is projected onto the historical, unsurveyed model.
+"""
+
+import json
+import math
+from contextlib import closing
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import AwareDatetime, Field, field_validator
+
+from .. import accounts
+from . import amap
+from .itinerary import Schedule, ShopStop, solve_itinerary
+from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
+
+# One logical area, not inferred storefront coordinates. Point lies on the
+# existing post-screening transfer aisle. Units below are original scene units.
+ZONE = [37.0, -37.0]
+SCALE = 0.4
+DIRECTORY = "https://www.baiyunport.com/byairport-web/shops?type=4"
+GRAPH = Path(__file__).with_name("t2-graph.json")
+
+
+class Shop(Data):
+    id: Id
+    name: str
+    category: str
+    opens: str = "07:00"
+    closes: str = "23:00"
+
+
+SHOPS = [
+    Shop(id="beauty", name="免税香化", category="香水与美妆"),
+    Shop(id="tumi", name="TUMI", category="旅行箱包"),
+    Shop(id="coach", name="COACH", category="皮具与配饰"),
+    Shop(id="mcm", name="MCM", category="箱包"),
+    Shop(id="marc", name="MARCJACOBS", category="时尚精品"),
+    Shop(id="ferragamo", name="菲拉格慕", category="鞋履与皮具"),
+    Shop(id="chloe", name="Chloe", category="时尚精品"),
+    Shop(id="boutique", name="免税精品", category="综合精品"),
+    Shop(id="general", name="免税烟酒综合", category="综合免税", opens="00:00", closes="24:00"),
+]
+
+
+class Catalog(Data):
+    amap_ready: bool
+    map_version: str
+    source: Literal["training"] = "training"
+    directory: str = DIRECTORY
+    shops: list[Shop]
+    zone_xz: list[float]
+
+
+class Selection(Data):
+    id: Id
+    minutes: int = Field(ge=1, le=60)
+
+
+class Trip(Data):
+    gate: str = Field(pattern=r"^[AB][0-9]{2,3}(?:,[AB]?[0-9]{2,3})?$")
+    origin: Literal["B1", "1F", "3F"]
+    online: bool = False
+    bag: bool = True
+    step_free: bool = False
+    start_at: AwareDatetime
+    cutoff_at: AwareDatetime
+    buffer_min: int = Field(default=10, ge=0, le=120)
+    shops: list[Selection] = Field(default_factory=list, max_length=5)
+
+    @field_validator("start_at", "cutoff_at", mode="before")
+    @classmethod
+    def iso_time(cls, value):
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if isinstance(value, datetime) and not 2 <= value.year <= 9998:
+            raise ValueError("Time outside supported range.")
+        return value
+
+
+class Stage(Data):
+    name: str
+    desc: str
+    kind: str
+    floor: str
+    next_floor: str | None = None
+    path_xz: list[list[float]]
+    distance_m: float
+    walk_s: int
+    service_s: int
+
+
+class Result(Data):
+    schedule: Schedule
+    map_version: str
+    step_free: bool
+    distance_m: float
+    stages: list[Stage]
+
+
+@lru_cache(maxsize=1)
+def graph():
+    return json.loads(GRAPH.read_text(encoding="utf-8"))
+
+
+def version():
+    return "T2-" + graph()["source_sha256"][:16]
+
+
+def xyz(point):
+    return [point[0] / SCALE, 0.0, point[1] / SCALE]
+
+
+def corridor(q):
+    """Build a directed corridor through mandatory controls with a shopping alternative."""
+    data = graph()
+    key = f"{q.gate[0]}/{q.origin}/{int(q.step_free)}/{int(q.bag)}/{int(q.online)}"
+    prefix = data["procedures"][key]
+    info = data["instructions"]
+    landing = info[prefix[-1]["poi"]]["id"]
+    pier = data["piers"].get(f"{q.gate}/{landing}")
+    if not pier:
+        raise HTTPException(422, "登机口不在当前 T2 模型中。")
+    steps = [{**s, **info[s["poi"]]} for s in prefix + pier]
+    nodes, edges, labels, checkpoints = {}, [], {}, []
+
+    def node(key, floor, pt):
+        nodes[key] = Node(floor=floor, xyz_m=xyz(pt))
+        return key
+
+    def connect(src, dst, path, label, kind="walk", service=0):
+        edge_id = f"e{len(edges)}"
+        distance = sum(math.dist(a, b) for a, b in zip(path, path[1:])) / SCALE
+        edges.append(Edge(
+            id=edge_id, src=src, dst=dst, distance_m=distance, extra_s=service,
+            via_m=[xyz(point) for point in path[1:-1]], kind=kind,
+            step_free=kind != "escalator",
+        ))
+        labels[edge_id] = label
+
+    start = steps[0]
+    previous = node("entry", start["f"], start["path"][0])
+    for index, step in enumerate(steps[1:], 1):
+        path, floor = step["path"], step["f"]
+        assert nodes[previous] == Node(floor=floor, xyz_m=xyz(path[0]))
+        transfer = step.get("next")
+        if len(path) > 1:
+            dest = node(f"p{index}", floor, path[-1])
+            connect(previous, dest, path, step, service=0 if transfer else step["service"])
+            if transfer == "4F" and q.shops:
+                # The same corridor can be traversed directly or via the zone.
+                # On an accessible itinerary the nearest lift can require a detour.
+                zone = node("duty", floor, ZONE)
+                connect(previous, zone, [*path[:2], ZONE], {
+                    "name": "国际出发免税集中区", "kind": "duty",
+                    "desc": "通过国际查验后进入免税区。区域示意，具体店面请看现场导视。",
+                })
+                connect(zone, dest, [ZONE, *path[-2:]], step)
+            previous = dest
+        if transfer:
+            dest = node(f"landing{index}", transfer, path[-1])
+            kind = "elevator" if step["kind"] == "lift" else "escalator"
+            connect(previous, dest, [path[-1]], step, kind, step["service"])
+            previous = dest
+        if step["kind"] in {"checkin", "bag", "customs", "border", "security"}:
+            checkpoints.append(previous)
+    floors = sorted({n.floor for n in nodes.values()})
+    pack = Manifest(
+        schema_version=1, airport="CAN", terminal="T2", source="training", frame="glTF-m-Y-up",
+        floors=[Floor(id=f, name=f, model_sha256=data["source_sha256"]) for f in floors],
+        nodes=nodes, edges=edges,
+        entries=[Entry(id="public", name=start["name"], node="entry", transfer_s=0)],
+        gates=[Gate(id="scanner", name=q.gate, node=previous, checkpoints=checkpoints)],
+    )
+    return pack, labels
+
+
+def plan(q: Trip) -> Result:
+    if q.shops and not q.gate.startswith("A"):
+        raise HTTPException(422, "国内出发路线无法进入国际出发免税区。")
+    directory = {shop.id: shop for shop in SHOPS}
+    stops = []
+    for item in q.shops:
+        shop = directory.get(item.id)
+        if not shop:
+            raise HTTPException(422, "未找到这家免税店。")
+        stops.append(ShopStop(
+            id=item.id, name=shop.name, node="duty", duration_min=item.minutes,
+            opens=shop.opens, closes=shop.closes,
+        ))
+    pack, labels = corridor(q)
+    leg, schedule = solve_itinerary(
+        pack, version(), pack.entries[0], pack.gates[0], q.step_free,
+        (48 if q.step_free else 68) / 60, start=q.start_at, cutoff=q.cutoff_at,
+        buffer_min=q.buffer_min, stops=stops,
+    )
+    stages = []
+    for segment in leg.segments:
+        label = labels[segment.edge_id]
+        path = [[round(x * SCALE, 4), round(z * SCALE, 4)] for x, _, z in segment.points_m]
+        if segment.kind != "walk":
+            if stages and stages[-1].kind == label["kind"] and stages[-1].next_floor is None:
+                stages[-1].service_s = segment.duration_s
+                stages[-1].next_floor = segment.to_floor
+                continue
+            service = segment.duration_s
+        else:
+            service = 0 if label.get("next") else label.get("service", 0)
+        stages.append(Stage(
+            name=label["name"], desc=label["desc"], kind=label["kind"], floor=segment.from_floor,
+            next_floor=segment.to_floor if segment.kind != "walk" else None,
+            path_xz=path, distance_m=segment.distance_m,
+            walk_s=segment.duration_s - service, service_s=service,
+        ))
+        if label["kind"] == "duty":
+            for visit in schedule.visits:
+                wait = int((visit.start_at - visit.arrival_at).total_seconds())
+                stages.append(Stage(
+                    name=visit.name, desc=f"免税集中区内停留 {visit.duration_s // 60} 分钟。" +
+                    (f"预计等候开店 {math.ceil(wait/60)} 分钟。" if wait else ""),
+                    kind="shop", floor="3F", path_xz=[ZONE], distance_m=0.0,
+                    walk_s=0, service_s=wait + visit.duration_s,
+                ))
+    if sum(s.walk_s + s.service_s for s in stages) != schedule.elapsed_s:
+        raise HTTPException(500, "路线时间不一致，无法生成预演。")
+    return Result(
+        schedule=schedule, map_version=version(), step_free=q.step_free,
+        distance_m=leg.distance_m, stages=stages,
+    )
+
+
+def routes(connect):
+    api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
+
+    @api.get("/catalog")
+    def catalog() -> Catalog:
+        return Catalog(amap_ready=amap.configured(), map_version=version(), shops=SHOPS, zone_xz=ZONE)
+
+    @api.get("/graph")
+    def download():
+        return FileResponse(GRAPH, filename="t2-graph.json")
+
+    @api.post("/plan")
+    def preview(request: Request, query: Trip) -> Result:
+        with closing(connect()) as db:
+            owner = accounts.current(db, request)
+            if not owner:
+                raise HTTPException(401, "请刷新页面，重新进入行程。")
+            support = accounts.support_for(db, owner)
+        if support and support.wheelchair:
+            query.step_free = True
+        return plan(query)
+
+    return api

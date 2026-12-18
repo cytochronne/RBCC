@@ -513,6 +513,11 @@ export default function Terminal({
         {three ? (
           <Scene
             view={{ g, floor }}
+            focusPoint={
+              picked && g.nodes[picked]?.floor_id === floor
+                ? [g.nodes[picked].x_m, 0, g.nodes[picked].y_m]
+                : undefined
+            }
             onPick={pick}
             back={() => setThree(false)}
             overlay={{

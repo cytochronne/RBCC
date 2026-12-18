@@ -1,4 +1,4 @@
-"""Amap Web Service driving v5. Never pass raw response bodies, URLs or keys to clients."""
+"""Amap Web Service transport and the original v5 driving preview."""
 
 import logging
 import os
@@ -9,11 +9,14 @@ from fastapi import HTTPException
 from .models import Geo, OutdoorLeg
 
 ENDPOINT = "https://restapi.amap.com/v5/direction/driving"
+# Amap reports quota and routing failures in HTTP 200 responses as well.
+QUOTA_CODES = {"10003", "10004", "10010", "10014", "10019", "10020", "10021", "10044"}
+NO_ROUTE_CODES = {"20800", "20801", "20802", "20803"}
 
 
 def _hide_coordinates(record):
     # httpx at INFO logs the full query string, including the key and addresses.
-    return ENDPOINT not in record.getMessage()
+    return "https://restapi.amap.com/" not in record.getMessage()
 
 
 logging.getLogger("httpx").addFilter(_hide_coordinates)
@@ -49,24 +52,46 @@ def parse(data):
     return OutdoorLeg(distance_m=distance, duration_s=duration, polyline=points)
 
 
-def driving(origin: Geo, destination: Geo) -> OutdoorLeg:
+def fetch(endpoint: str, params: dict) -> dict:
+    """Only server-selected endpoints receive the Web Service key."""
     if not configured():
         raise HTTPException(503, "Amap unavailable. Check AMAP_WEB_SERVICE_KEY and RBCC_OFFLINE.")
     try:
         response = httpx.get(
-            ENDPOINT,
-            params={
-                "origin": coordinate(origin),
-                "destination": coordinate(destination),
-                "key": os.environ["AMAP_WEB_SERVICE_KEY"].strip(),
-                "show_fields": "cost,polyline",
-            },
+            endpoint,
+            params={**params, "key": os.environ["AMAP_WEB_SERVICE_KEY"].strip()},
             timeout=8,
             follow_redirects=False,
         )
+        if response.status_code == 429:
+            raise HTTPException(429, "Amap request limit reached. Please try again later.")
         response.raise_for_status()
-        return parse(response.json())
+        data = response.json()
+    except ImportError:
+        raise HTTPException(503, "Amap proxy transport unavailable.") from None
     except httpx.TimeoutException:
         raise HTTPException(504, "Amap timed out. Please try again.") from None
-    except (httpx.HTTPError, TypeError, ValueError, KeyError, AttributeError, OverflowError):
+    except (httpx.HTTPError, httpx.InvalidURL, TypeError, ValueError, KeyError, RecursionError):
+        raise HTTPException(502, "Amap did not return a usable response.") from None
+    if not isinstance(data, dict):
+        raise HTTPException(502, "Amap did not return a usable response.")
+    code = str(data.get("infocode", "10000"))
+    if code in QUOTA_CODES:
+        raise HTTPException(429, "Amap request limit reached. Please try again later.")
+    if code in NO_ROUTE_CODES:
+        raise HTTPException(422, "No route found. Try different points or another travel mode.")
+    if data.get("status") != "1" or code != "10000":
+        raise HTTPException(502, "Amap rejected the request. Check the Web Service key and quota.")
+    return data
+
+
+def driving(origin: Geo, destination: Geo) -> OutdoorLeg:
+    data = fetch(ENDPOINT, {
+        "origin": coordinate(origin),
+        "destination": coordinate(destination),
+        "show_fields": "cost,polyline",
+    })
+    try:
+        return parse(data)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
         raise HTTPException(502, "Amap did not return a usable driving route.") from None

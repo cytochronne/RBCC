@@ -1,0 +1,322 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  X,
+  PlaneTakeoff,
+  ArrowRight,
+  ShoppingBag,
+  MapPinned,
+  Check,
+  Plus,
+} from "lucide-react";
+import { gates } from "../indoor/plan";
+import {
+  type Settings,
+  type Catalog,
+  type Selection,
+  type Result,
+  china,
+  entrances,
+  time,
+} from "./trip";
+import type { AccessLeg } from "./Access";
+
+export function Ticket({
+  settings,
+  leg,
+  submit,
+  close,
+  locked,
+}: {
+  settings: Settings;
+  leg: AccessLeg | null;
+  submit: (s: Settings) => void;
+  close: () => void;
+  locked: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [draft, set] = useState(settings);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  const update = (fields: Partial<Settings>) =>
+    set((s) => ({ ...s, ...fields }));
+  const willReset =
+    leg && leg.mode !== "transit" && draft.gate[0] !== settings.gate[0];
+  const start =
+    leg && !willReset
+      ? Date.parse(leg.arrival_at) + draft.transfer * 60000
+      : china(draft.start_at);
+  const horizon = china(draft.cutoff_at) - start;
+  const valid = Number.isFinite(horizon) && Math.abs(horizon) <= 86400_000;
+  return (
+    <dialog
+      ref={dialog}
+      className="t2-dialog"
+      aria-label="行程设置"
+      onCancel={close}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) submit(draft);
+        }}
+      >
+        <div className="t2-row">
+          <h2>
+            <PlaneTakeoff /> 行程设置
+          </h2>
+          <button
+            type="button"
+            className="t2-quiet"
+            onClick={close}
+            aria-label="关闭设置"
+          >
+            <X />
+          </button>
+        </div>
+        <p>
+          北京时间 ·
+          使用机票上的截止时间。登机口分区沿用原模型，现场请核对航班屏。
+        </p>
+        <div className="t2-pair">
+          <label>
+            登机口
+            <select
+              value={draft.gate}
+              onChange={(e) => update({ gate: e.target.value })}
+            >
+              {["A", "B"].map((prefix) => (
+                <optgroup
+                  key={prefix}
+                  label={prefix === "A" ? "国际出发 · A" : "国内出发 · B"}
+                >
+                  {gates
+                    .filter((g) => g.ref.startsWith(prefix))
+                    .map((g) => (
+                      <option key={g.ref} value={g.ref}>
+                        {g.ref}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <label>
+            室内起点
+            <select
+              disabled={!!leg && !willReset}
+              value={draft.origin}
+              onChange={(e) =>
+                update({ origin: e.target.value as Settings["origin"] })
+              }
+            >
+              {Object.entries(entrances).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {willReset && (
+          <p className="t2-warn">
+            出发区已更换，请重新确认高德下客点。保存后会清除原室外路线。
+          </p>
+        )}
+        {leg && !willReset ? (
+          <label>
+            下车至室内起点预留（分钟）
+            <input
+              type="number"
+              required
+              min={0}
+              max={120}
+              value={draft.transfer}
+              onChange={(e) => update({ transfer: +e.target.value })}
+            />
+          </label>
+        ) : (
+          <label>
+            到达室内起点
+            <input
+              required
+              type="datetime-local"
+              value={draft.start_at}
+              onChange={(e) => update({ start_at: e.target.value })}
+            />
+          </label>
+        )}
+        <label>
+          登机截止
+          <input
+            required
+            type="datetime-local"
+            value={draft.cutoff_at}
+            onChange={(e) => update({ cutoff_at: e.target.value })}
+          />
+        </label>
+        <label>
+          提前到登机口（分钟）
+          <input
+            type="number"
+            required
+            min={0}
+            max={120}
+            value={draft.buffer_min}
+            onChange={(e) => update({ buffer_min: +e.target.value })}
+          />
+        </label>
+        <div className="t2-checks">
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.bag}
+              onChange={(e) => update({ bag: e.target.checked })}
+            />
+            有托运
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.online}
+              onChange={(e) => update({ online: e.target.checked })}
+            />
+            已线上值机
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              disabled={locked}
+              checked={draft.step_free || locked}
+              onChange={(e) => update({ step_free: e.target.checked })}
+            />
+            无台阶
+          </label>
+        </div>
+        {!valid ? (
+          <p className="t2-warn" role="alert">
+            请填写完整时间，起点与截止时间需在 24 小时内。
+          </p>
+        ) : (
+          horizon <= 0 && <p className="t2-warn">到达时已超过登机截止时间。</p>
+        )}
+        <button type="submit" className="t2-submit" disabled={!valid}>
+          更新行程 <ArrowRight />
+        </button>
+      </form>
+    </dialog>
+  );
+}
+
+export function Shops({
+  catalog,
+  international,
+  selected,
+  change,
+  result,
+  locate,
+  edit,
+}: {
+  catalog: Catalog;
+  international: boolean;
+  selected: Selection[];
+  change: (s: Selection[]) => void;
+  result?: Result;
+  locate: () => void;
+  edit: () => void;
+}) {
+  return (
+    <div className="t2-stores">
+      <div className="t2-row">
+        <h2>出发免税店</h2>
+        <button onClick={locate} className="t2-quiet">
+          <MapPinned />
+          定位区域
+        </button>
+      </div>
+      <p>
+        3F 国际查验后 · 各店共用集中区示意点。营业时间来自
+        <a href={catalog.directory} target="_blank" rel="noreferrer">
+          机场目录
+        </a>
+        ，以现场为准。
+      </p>
+      {!international ? (
+        <p className="t2-warn">
+          国内出发无法进入国际免税区。
+          <button onClick={edit} className="t2-quiet">
+            查看行程
+          </button>
+        </p>
+      ) : (
+        <p>最多选 5 家。时间紧张或闭店时，系统会跳过可选停留。</p>
+      )}
+      {catalog.shops.map((shop) => {
+        const pick = selected.find((s) => s.id === shop.id);
+        const visit = result?.schedule.visits.find((v) => v.id === shop.id);
+        const excluded = result?.schedule.excluded.find(
+          (v) => v.id === shop.id,
+        );
+        return (
+          <div className="t2-store" data-selected={!!pick} key={shop.id}>
+            <div className="t2-row">
+              <ShoppingBag />
+              <div>
+                <strong>{shop.name}</strong>
+                <small>
+                  {shop.category} ·{" "}
+                  {shop.closes === "24:00"
+                    ? "全天"
+                    : shop.opens + "–" + shop.closes}
+                </small>
+              </div>
+              <button
+                className="t2-add"
+                aria-pressed={!!pick}
+                aria-label={(pick ? "移除" : "加入") + shop.name}
+                disabled={!international || (!pick && selected.length >= 5)}
+                onClick={() =>
+                  change(
+                    pick
+                      ? selected.filter((v) => v !== pick)
+                      : [...selected, { id: shop.id, minutes: 10 }],
+                  )
+                }
+              >
+                {pick ? <Check /> : <Plus />}
+              </button>
+            </div>
+            {pick && (
+              <div className="t2-row t2-dwell">
+                <span>
+                  {visit
+                    ? time(Date.parse(visit.start_at)) + " 到店"
+                    : excluded
+                      ? "已跳过 · 营业或时间限制"
+                      : "计算中…"}
+                </span>
+                <select
+                  aria-label={shop.name + "停留时间"}
+                  value={pick.minutes}
+                  onChange={(e) =>
+                    change(
+                      selected.map((v) =>
+                        v === pick ? { ...v, minutes: +e.target.value } : v,
+                      ),
+                    )
+                  }
+                >
+                  {[5, 10, 15, 20, 30, 45, 60].map((m) => (
+                    <option key={m} value={m}>
+                      {m} 分钟
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

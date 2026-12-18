@@ -4,6 +4,10 @@ RBCC 的目标是帮助旅客提前规划行程、在 2D 地图上预演，并�
 
 [![Yuntu · From the metro to the gate](demo/Yuntu-EN.jpg)](demo/Yuntu-EN.mp4)
 
+## 白云 T2 行程规划
+
+启动后直接打开 [白云 T2 新版](http://127.0.0.1:8770/t2) 或点击原工作台的 **Baiyun T2**。在 **到机场** 核对高德路线，在 **调整** 输入机票时间，再选择免税店或用 **行程助手** 试算晚到。原 T2 模型支持 2D 和 3D，室内动线、队列与商店位置仍为预演数据。详见[启动方法、数据来源、API 与回归测试](doc/baiyun-t2.md)。
+
 ## GateMate · 全程导航开发分支
 
 [室外与室内衔接、模型规范、API 和验收步骤](doc/navigation.md) · [本机接口文档](http://127.0.0.1:8770/docs#/Navigation)
