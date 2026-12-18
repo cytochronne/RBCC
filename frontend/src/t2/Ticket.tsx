@@ -8,6 +8,7 @@ import {
   Check,
   Plus,
 } from "lucide-react";
+import { TicketScan } from "./TicketScan";
 import { gates } from "../indoor/plan";
 import {
   type Settings,
@@ -27,6 +28,7 @@ export function Ticket({
   close,
   locked,
   setup = false,
+  ready = true,
 }: {
   settings: Settings;
   leg: AccessLeg | null;
@@ -34,8 +36,10 @@ export function Ticket({
   close: () => void;
   locked: boolean;
   setup?: boolean;
+  ready?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [scanning, setScanning] = useState(false);
   const [draft, set] = useState(settings);
   useEffect(() => {
     dialog.current?.showModal();
@@ -50,6 +54,7 @@ export function Ticket({
       : china(draft.start_at);
   const horizon = china(draft.cutoff_at) - start;
   const valid =
+    !scanning &&
     !!draft.gate &&
     Number.isFinite(horizon) &&
     (setup || Math.abs(horizon) <= 86400_000);
@@ -64,9 +69,7 @@ export function Ticket({
         <div className="new-trip">
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
           <h1>规划出发路线</h1>
-          <p>
-            按登机牌填写信息，计算从出发地到登机口的时间。所有时间均为北京时间。
-          </p>
+          <p>后台识别后不保存图片。也可按北京时间手动填写。</p>
         </div>
       ) : (
         <>
@@ -86,11 +89,37 @@ export function Ticket({
           <p>北京时间 · 使用登机牌上的截止时间，请以现场航班屏为准。</p>
         </>
       )}
+      <TicketScan
+        ready={ready}
+        busy={scanning}
+        setBusy={setScanning}
+        draft={draft}
+        update={update}
+      />
       <div className="t2-pair">
+        <label>
+          航班号（选填）
+          <input
+            type="text"
+            autoComplete="off"
+            maxLength={8}
+            placeholder="如 CZ3101"
+            disabled={scanning}
+            value={draft.flight_number || ""}
+            onChange={(e) =>
+              update({
+                flight_number: e.target.value
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]/g, ""),
+              })
+            }
+          />
+        </label>
         <label>
           登机口
           <select
             required
+            disabled={scanning}
             value={draft.gate}
             onChange={(e) => update({ gate: e.target.value })}
           >
@@ -113,25 +142,25 @@ export function Ticket({
             ))}
           </select>
         </label>
-        {!setup && (
-          <label>
-            室内起点
-            <select
-              disabled={!!leg && !willReset}
-              value={draft.origin}
-              onChange={(e) =>
-                update({ origin: e.target.value as Settings["origin"] })
-              }
-            >
-              {Object.entries(entrances).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
+      {!setup && (
+        <label>
+          室内起点
+          <select
+            disabled={!!leg && !willReset}
+            value={draft.origin}
+            onChange={(e) =>
+              update({ origin: e.target.value as Settings["origin"] })
+            }
+          >
+            {Object.entries(entrances).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {!setup && (
         <>
           {willReset && (
@@ -169,6 +198,7 @@ export function Ticket({
         <input
           required
           type="datetime-local"
+          disabled={scanning}
           value={draft.cutoff_at}
           onChange={(e) => update({ cutoff_at: e.target.value })}
         />
@@ -212,6 +242,7 @@ export function Ticket({
         </label>
       </div>
       {!setup &&
+        !scanning &&
         (!valid ? (
           <p className="t2-warn" role="alert">
             请填写完整时间，起点与截止时间需在 24 小时内。

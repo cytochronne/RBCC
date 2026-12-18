@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend import __main__ as launcher, main
+from backend import __main__ as launcher
+from backend import main
 
 
 class WebStartup(unittest.TestCase):
@@ -22,11 +23,16 @@ class WebStartup(unittest.TestCase):
 
     def test_launcher_checks_the_running_server(self):
         from io import BytesIO
+
         for endpoints, expected in [
             (b'{"paths":{"/api/journeys":{}}}', False),
             (b'{"paths":{"/api/v2/t2/plan":{},"/api/journeys":{}}}', False),
-            (b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{}}}', True),
-            (b'not an API', False),
+            (b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{}}}', False),
+            (
+                b'{"paths":{"/api/v2/t2/plan":{},"/api/v2/t2/ask":{},"/api/v2/t2/ticket/scan":{}}}',
+                True,
+            ),
+            (b"not an API", False),
         ]:
             with patch.object(launcher, "urlopen", return_value=BytesIO(endpoints)):
                 self.assertEqual(launcher.ready("http://127.0.0.1:8770/"), expected)

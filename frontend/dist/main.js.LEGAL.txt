@@ -83,11 +83,13 @@ lucide-react/dist/esm/icons/plane-takeoff.js:
 lucide-react/dist/esm/icons/plus.js:
 lucide-react/dist/esm/icons/rotate-ccw.js:
 lucide-react/dist/esm/icons/route.js:
+lucide-react/dist/esm/icons/scan-line.js:
 lucide-react/dist/esm/icons/search.js:
 lucide-react/dist/esm/icons/settings-2.js:
 lucide-react/dist/esm/icons/shield-check.js:
 lucide-react/dist/esm/icons/shopping-bag.js:
 lucide-react/dist/esm/icons/train-front.js:
+lucide-react/dist/esm/icons/undo-2.js:
 lucide-react/dist/esm/icons/x.js:
 lucide-react/dist/esm/lucide-react.js:
   /**

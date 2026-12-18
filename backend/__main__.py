@@ -17,7 +17,8 @@ def ready(url):
     try:
         with urlopen(url + "openapi.json", timeout=0.5) as response:
             schema = json.load(response)
-            return all(path in schema["paths"] for path in ("/api/v2/t2/plan", "/api/v2/t2/ask"))
+            endpoints = ("/api/v2/t2/plan", "/api/v2/t2/ask", "/api/v2/t2/ticket/scan")
+            return all(path in schema["paths"] for path in endpoints)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

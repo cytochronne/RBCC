@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import accounts
+from . import accounts, tickets
 from .navigation import access, t2
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,7 @@ def connect():
 app.include_router(accounts.routes(connect))
 app.include_router(access.routes(connect))
 app.include_router(t2.routes(connect))
+app.include_router(tickets.routes(connect))
 
 
 @app.exception_handler(RequestValidationError)

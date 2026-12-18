@@ -22,6 +22,7 @@ export const entrances: Record<Origin, string> = {
   "1F": "1F 接驳下客点",
 };
 export type Settings = {
+  flight_number?: string;
   origin: Origin;
   gate: string;
   online: boolean;

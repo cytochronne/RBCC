@@ -423,6 +423,7 @@ export function T2App() {
             {tab === "ticket" && (
               <Ticket
                 setup
+                ready={!!passenger}
                 settings={settings}
                 submit={update}
                 leg={null}
@@ -439,6 +440,8 @@ export function T2App() {
                   <div className="t2-row">
                     <div>
                       <strong>
+                        {settings.flight_number &&
+                          settings.flight_number + " · "}
                         {gate} · {intl ? "国际" : "国内"}出发
                       </strong>
                       <small>{cutoff_at.replace("T", " ")} 截止登机</small>
@@ -533,6 +536,8 @@ export function T2App() {
                         </div>
                       </div>
                       <div className="t2-ticketnote">
+                        {settings.flight_number &&
+                          settings.flight_number + " · "}
                         {online ? "已线上值机" : "需值机"} ·{" "}
                         {bag ? "有托运" : "无托运"} · 提前 {buffer_min} 分钟
                       </div>
