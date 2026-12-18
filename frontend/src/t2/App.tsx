@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MessageCircle,
+  ShoppingCart,
+  Play,
+  Pause,
   CircleUserRound,
   ArrowRight,
   ArrowUpDown,
@@ -28,6 +31,7 @@ import {
 } from "lucide-react";
 import {
   layout,
+  departureDoor,
   floors,
   titles,
   osm,
@@ -59,7 +63,11 @@ import {
   timed,
 } from "./trip";
 import { Advisor } from "./Advisor";
+import { EquipmentPanel } from "./EquipmentPanel";
+import { useEquipment, useLoanPosition, type Position } from "./equipment";
+import { useJourneyMotion } from "./motion";
 import "./t2.css";
+import "./equipment.css";
 
 const tabs = [
   ["ticket", "行程", PlaneTakeoff],
@@ -147,6 +155,19 @@ export function T2App() {
     [edit, showEdit] = useState(false),
     [info, explain] = useState(false);
   const [finding, find] = useState(false);
+  const [equipmentOnly, filterEquipment] = useState(false);
+  const [gearOpen, openGear] = useState(false);
+  const [atStation, confirmAt] = useState<Location>();
+  const [onRoute, track] = useState(false);
+  const equipment = useEquipment(
+    passenger?.guest ? "guest" : (passenger?.user_id ?? undefined),
+    (p) => {
+      confirmAt(p);
+      track(false);
+      show(p.f);
+    },
+  );
+  const { held } = equipment;
   const [facility, highlight] = useState<Location>();
   const [view, show] = useState<Floor>(),
     [focus, aim] = useState<number[]>(),
@@ -171,10 +192,19 @@ export function T2App() {
   const schedule = result?.schedule,
     total = schedule?.elapsed_s || 0;
   const stages = useMemo(() => timed(result?.stages ?? []), [result]);
-  const [step, setStep] = useState(0);
-  const index = Math.min(step, Math.max(0, stages.length - 1));
-  const active = stages[index],
-    floor = view ?? active?.floor ?? origin;
+  const motion = useJourneyMotion(stages, held?.kind === "trolley");
+  const { index, active, walking } = motion;
+  const where: Position | undefined = atStation
+    ? { floor: atStation.f, x: atStation.x, z: atStation.z }
+    : onRoute
+      ? motion.position
+      : (held ?? motion.position);
+  const floor = view ?? where?.floor ?? active?.floor ?? origin;
+  const syncFailed = useLoanPosition(
+    held?.loan_id,
+    onRoute ? motion.position : undefined,
+    walking,
+  );
   const accessible = result?.step_free ?? step_free;
   const model = useMemo(() => {
     const original = layout(gate);
@@ -207,10 +237,26 @@ export function T2App() {
       });
     return data;
   }, [floor, stages, index, catalog, intl, tab, facility]);
-  const now: Overlay =
-    active?.floor === floor
-      ? { ...overlay, traveler: point(active.path_xz[0]) }
-      : overlay;
+  const referenceId = {
+    B2: intl ? "parking东" : "parking西",
+    B1: "metro",
+    "1F": "bus",
+    "2F": "L32F",
+    "3F": "taxi" + departureDoor(intl),
+    "4F": "L54F",
+  }[floor];
+  const reference = model.points.find((p) => p.id === referenceId)!;
+  const position = where
+    ? { floor: where.floor, x: where.x, z: where.z }
+    : { floor, x: reference.x, z: reference.z };
+  const now: Overlay = {
+    ...overlay,
+    traveler: where?.floor === floor ? point([where.x, where.z]) : undefined,
+    equipment: {
+      counts: equipment.counts,
+      carrying: where?.floor === floor ? held?.kind : undefined,
+    },
+  };
   const panel = useRef<HTMLDivElement>(null),
     strip = useRef<HTMLDivElement>(null);
   const badges = schedule
@@ -237,18 +283,59 @@ export function T2App() {
       cancelled = true;
     };
   }, [retry]);
+  const previousTrip = useRef<{
+    settings: Settings;
+    shops: Selection[];
+    start: number;
+  }>();
   useEffect(() => {
     if (!catalog || !planned || !gate) return;
     const controller = new AbortController();
-    receive(undefined);
-    setStep(0);
+    const prev = previousTrip.current;
+    const replan =
+      active &&
+      prev?.settings === settings &&
+      prev.shops === shops &&
+      prev.start === start;
+    motion.pause();
+    if (!replan) {
+      receive(undefined);
+      motion.goTo(0, 0);
+      confirmAt(undefined);
+      track(false);
+    }
     warn("");
     const timer = setTimeout(async () => {
       try {
         const data = await fetchTrip(settings, start, shops, controller.signal);
         if (data.map_version !== catalog.map_version)
           throw Error("地图已更新，请刷新页面。");
-        if (!controller.signal.aborted) receive(data);
+        if (controller.signal.aborted) return;
+        previousTrip.current = { settings, shops, start };
+        if (replan) {
+          // A direct lift can replace two flights. Keep the same journey milestone.
+          const same = data.stages.findIndex(
+            (s) => s.floor === active.floor && s.name === active.name,
+          );
+          const target =
+            same >= 0
+              ? same
+              : data.stages.findIndex(
+                  (s) =>
+                    s.floor === active.floor &&
+                    (s.kind === active.kind ||
+                      (!!s.next_floor && !!active.next_floor)),
+                );
+          const transfer = data.stages.findIndex(
+            (s) => s.next_floor === active.next_floor && !!s.next_floor,
+          );
+          motion.goTo(
+            Math.max(0, target >= 0 ? target : transfer),
+            motion.progress,
+            data.stages,
+          );
+        }
+        receive(data);
       } catch (e) {
         if (!controller.signal.aborted)
           warn(
@@ -269,7 +356,22 @@ export function T2App() {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [catalog, settings, shops, start, planned]);
+  }, [catalog, settings, shops, start, planned, held?.kind]);
+  useEffect(() => {
+    if (motion.blocked && held?.kind === "trolley") {
+      if (motion.position) aim(point([motion.position.x, motion.position.z]));
+      showEquipment();
+    }
+  }, [motion.blocked, held?.kind]);
+  useEffect(() => {
+    if (edit || account) motion.pause();
+  }, [edit, account]);
+  useEffect(() => {
+    confirmAt(undefined);
+    track(false);
+    openGear(false);
+    highlight(undefined);
+  }, [passenger?.guest, passenger?.user_id]);
   useEffect(() => {
     const target = strip.current?.querySelector<HTMLElement>(
       '[aria-pressed="true"]',
@@ -296,6 +398,8 @@ export function T2App() {
       if (e.key === "Escape") {
         ask(false);
         explain(false);
+        openGear(false);
+        motion.dismiss();
         if (!document.querySelector("dialog[open]")) highlight(undefined);
       }
     };
@@ -303,6 +407,8 @@ export function T2App() {
     return () => window.removeEventListener("keydown", escape);
   }, []);
   function pickTab(next: Tab) {
+    motion.pause();
+    closeGear();
     highlight(undefined);
     ask(false);
     explain(false);
@@ -312,14 +418,49 @@ export function T2App() {
     show(next === "shops" ? "3F" : undefined);
     if (panel.current) panel.current.scrollTop = 0;
   }
-  function jump(stage: Timed) {
+  function closeGear() {
+    openGear(false);
+    motion.dismiss();
+  }
+  function showEquipment() {
+    motion.pause();
     highlight(undefined);
+    explain(false);
+    ask(false);
+    openGear(true);
+    if (window.matchMedia("(max-width:780px)").matches) collapse(true);
+    equipment.refresh();
+  }
+  function openDirectory(only: boolean) {
+    if (out) select("in");
+    closeGear();
+    motion.pause();
+    filterEquipment(only);
+    find(true);
+    explain(false);
+    ask(false);
+  }
+  function backToRoute() {
+    closeGear();
+    highlight(undefined);
+    explain(false);
+    ask(false);
     select("in");
-    setStep(stages.indexOf(stage));
     show(undefined);
-    aim(point(stage.path_xz.at(-1)!));
+    aim(undefined);
+    confirmAt(undefined);
+    track(true);
+  }
+  function jump(stage: Timed, atStart = false) {
+    backToRoute();
+    if (motion.goTo(stages.indexOf(stage), atStart ? 0 : 1))
+      aim(point(atStart ? stage.path_xz[0] : stage.path_xz.at(-1)!));
   }
   function inspect(p: Location) {
+    if (out) select("in");
+    motion.pause();
+    closeGear();
+    equipment.clearNotice();
     find(false);
     explain(false);
     ask(false);
@@ -327,6 +468,10 @@ export function T2App() {
     if (window.matchMedia("(max-width:780px)").matches) collapse(true);
     show(p.f);
     aim(point([p.x, p.z]));
+  }
+  function locateStation(id: string) {
+    const p = model.points.find((p) => p.id === id);
+    if (p) inspect(p);
   }
   function pick(id: string) {
     if (id.startsWith("poi:")) {
@@ -341,8 +486,7 @@ export function T2App() {
     const startPin = id.startsWith("start-");
     const stage = stages[Number(id.replace("start-", ""))];
     if (stage) {
-      jump(stage);
-      if (startPin) aim(point(stage.path_xz[0]));
+      jump(stage, startPin);
     }
   }
   function update(next: Settings) {
@@ -389,6 +533,7 @@ export function T2App() {
       overlay={now}
       onPick={pick}
       focusPoint={focus}
+      walking={walking}
       back={() => project(true)}
     />
   );
@@ -408,14 +553,29 @@ export function T2App() {
         </div>
         <button
           className="t2-source"
+          aria-label="地图说明"
           onClick={() => {
             highlight(undefined);
+            closeGear();
+            motion.pause();
             explain(!info);
             ask(false);
           }}
           aria-expanded={info}
         >
-          <Info /> 地图说明
+          <Info /> <span>地图说明</span>
+        </button>
+        <button
+          className="t2-ask equipment-toggle"
+          aria-label="取还设备"
+          title="取还设备"
+          data-held={!!held}
+          aria-expanded={gearOpen}
+          disabled={!passenger}
+          onClick={() => (gearOpen ? closeGear() : showEquipment())}
+        >
+          <ShoppingCart />
+          <span>{held ? held.id + " · 使用中" : "取还设备"}</span>
         </button>
         <button
           className="t2-ask"
@@ -424,6 +584,8 @@ export function T2App() {
           disabled={!result}
           onClick={() => {
             highlight(undefined);
+            closeGear();
+            motion.pause();
             ask(!advisor);
             explain(false);
           }}
@@ -722,6 +884,7 @@ export function T2App() {
                   overlay={now}
                   onPick={pick}
                   focusPoint={focus}
+                  walking={walking}
                 />
               ) : (
                 map3d
@@ -735,6 +898,8 @@ export function T2App() {
                     data-route={stages.some((s) => s.floor === f)}
                     onClick={() => {
                       highlight(undefined);
+                      closeGear();
+                      motion.pause();
                       show(f);
                       aim(undefined);
                     }}
@@ -748,17 +913,15 @@ export function T2App() {
                 className="open-directory"
                 aria-label="查找机场设施"
                 title="查找机场设施"
-                onClick={() => {
-                  find(true);
-                  explain(false);
-                  ask(false);
-                }}
+                onClick={() => openDirectory(false)}
               >
                 <Search />
                 <span>查找设施</span>
               </button>
               {finding && (
                 <FacilitySearch
+                  equipment={equipment}
+                  equipmentOnly={equipmentOnly}
                   points={model.points}
                   floor={floor}
                   select={inspect}
@@ -767,6 +930,7 @@ export function T2App() {
               )}
               {facility && facility.f === floor ? (
                 <FacilityPreview
+                  equipment={equipment}
                   location={facility}
                   close={() => {
                     highlight(undefined);
@@ -815,8 +979,26 @@ export function T2App() {
           >
             {closed ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
+          {gearOpen && (
+            <EquipmentPanel
+              equipment={equipment}
+              position={position}
+              reference={
+                atStation?.name ??
+                (where ? "旅客当前位置" : "以" + reference.name + "为起点")
+              }
+              blocked={motion.blocked}
+              syncFailed={syncFailed}
+              close={closeGear}
+              browse={() => openDirectory(true)}
+              locate={locateStation}
+            />
+          )}
           {advisor && result && (
             <Advisor
+              position={position}
+              carrying={!!held}
+              locate={locateStation}
               enabled={!!catalog?.assistant_ready}
               settings={settings}
               leg={leg}
@@ -881,6 +1063,33 @@ export function T2App() {
               </b>
               <span>{active.desc}</span>
             </div>
+            <button
+              className="t2-play"
+              aria-label={
+                walking
+                  ? "暂停前进"
+                  : motion.finished
+                    ? "从头前进"
+                    : "沿路线前进"
+              }
+              title="加速演示行进路线，不改变行程时间"
+              onClick={() => {
+                if (walking) motion.pause();
+                else {
+                  backToRoute();
+                  motion.resume();
+                }
+              }}
+            >
+              {walking ? <Pause /> : <Play />}
+              <span>
+                {walking
+                  ? "暂停前进"
+                  : motion.finished
+                    ? "从头前进"
+                    : "沿路线前进"}
+              </span>
+            </button>
             <strong className="t2-margin" data-status={schedule.status}>
               {badges}
             </strong>

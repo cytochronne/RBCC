@@ -40,6 +40,43 @@
   cursor: grabbing;
 }
 
+.t2-floor-map .fm-station {
+  color: #fff;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.t2-floor-map .fm-station text {
+  fill: currentColor;
+}
+.t2-floor-map .fm-station[data-count="0"] {
+  color: #48586a;
+}
+.t2-floor-map .fm-station[data-count="0"] rect {
+  fill: #edf1f6;
+  stroke: #8596a9;
+}
+.t2-floor-map .fm-station:focus:not(:focus-visible) {
+  outline: none;
+}
+.t2-floor-map .fm-station:focus-visible rect {
+  stroke: #123f93;
+  stroke-width: 2;
+}
+
+.t2-floor-map .fm-carrying {
+  position: absolute;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: white;
+  background: #b7441b;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #34231b42;
+}
+
 .t2-floor-map .fm-dot,
 .t2-floor-map .fm-traveler {
   position: absolute;

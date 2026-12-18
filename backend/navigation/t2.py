@@ -18,8 +18,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, field_validator
 
-from .. import accounts, deepseek, vision
-from . import amap
+from .. import accounts, deepseek, equipment, vision
+from . import amap, equipment_advice
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
 
@@ -94,14 +94,8 @@ class Trip(Data):
 class Question(Data):
     trip: Trip
     question: str = Field(min_length=1, max_length=600)
-    share_with_model: Literal[True]
-
-    @field_validator("share_with_model", mode="before")
-    @classmethod
-    def explicit_consent(cls, value):
-        if value is not True:
-            raise ValueError("Explicit consent required.")
-        return value
+    share_with_model: bool
+    position: equipment_advice.Position | None = None
 
 
 class Stage(Data):
@@ -137,13 +131,15 @@ def xyz(point):
     return [point[0] / SCALE, 0.0, point[1] / SCALE]
 
 
-def corridor(q):
+def corridor(q, *, lifts_only=False):
     """Build a directed corridor through mandatory controls with a shopping alternative."""
     data = graph()
     key = f"{q.gate[0]}/{q.origin}/{int(q.step_free)}/{int(q.bag)}/{int(q.online)}"
     # Account-level step-free constraints always take precedence, including
     # when an itinerary was first submitted from a guest session.
-    if q.stairs and not q.step_free:
+    if lifts_only:
+        key = f"{q.gate[0]}/{q.origin}/0/{int(q.bag)}/{int(q.online)}/trolley"
+    elif q.stairs and not q.step_free:
         key += "/stairs"
     if q.island:
         key += "/" + q.island
@@ -211,7 +207,7 @@ def corridor(q):
     return pack, labels
 
 
-def plan(q: Trip) -> Result:
+def plan(q: Trip, *, lifts_only=False) -> Result:
     if q.shops and not q.gate.startswith("A"):
         raise HTTPException(422, "国内出发路线无法进入国际出发免税区。")
     directory = {shop.id: shop for shop in SHOPS}
@@ -224,7 +220,7 @@ def plan(q: Trip) -> Result:
             id=item.id, name=shop.name, node="duty", duration_min=item.minutes,
             opens=shop.opens, closes=shop.closes,
         ))
-    pack, labels = corridor(q)
+    pack, labels = corridor(q, lifts_only=lifts_only)
     leg, schedule = solve_itinerary(
         pack, version(), pack.entries[0], pack.gates[0], q.step_free,
         (48 if q.step_free else 68) / 60, start=q.start_at, cutoff=q.cutoff_at,
@@ -338,19 +334,45 @@ def routes(connect):
             if asking:
                 accounts.limit(db, request, "t2-assistant")
             support = accounts.support_for(db, owner)
-        if support and support.wheelchair:
+            carrying = equipment.held_kind(db, owner)
+        if (support and support.wheelchair) or carrying == "wheelchair":
             query.step_free = True
-        return plan(query)
+        # A trolley by itself only requires lifts, not low counters or assistance.
+        lifts_only = carrying == "trolley" and not query.step_free
+        if lifts_only:
+            query.step_free = True
+        return plan(query, lifts_only=lifts_only)
 
     @api.post("/plan")
     def itinerary(request: Request, query: Trip) -> Result:
         return passenger_plan(request, query)
 
+    def recommend(request: Request, position, **kwargs):
+        with closing(connect()) as db, db:
+            owner = accounts.current(db, request)
+            if not owner:
+                raise HTTPException(401, "请刷新页面，重新进入行程。")
+            return equipment_advice.advise(db, owner, position, **kwargs)
+
+    @api.post("/equipment/nearest")
+    def nearest(request: Request, query: equipment_advice.Lookup) -> dict:
+        return recommend(request, query.position, kind=query.kind)
+
     @api.post("/ask")
-    def ask(request: Request, query: Question) -> dict[str, str]:
+    def ask(request: Request, query: Question) -> dict:
         if not query.question.strip():
             raise HTTPException(422, "请先输入问题。")
+        local = equipment_advice.is_equipment_question(query.question)
+        if not local and not query.share_with_model:
+            raise HTTPException(422, "当前仅支持本地查询行李车和轮椅。")
         result = passenger_plan(request, query.trip, asking=True)
+        if local:
+            first = result.stages[0]
+            x, z = first.path_xz[0]
+            return recommend(
+                request, query.position, question=query.question,
+                entry=equipment_advice.Position(floor=first.floor, x=x, z=z),
+            )
         config = deepseek.config()
         if not config:
             raise HTTPException(503, "尚未配置行程问答。")

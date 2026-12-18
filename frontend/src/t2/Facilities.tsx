@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, MapPin, Search, X } from "lucide-react";
+import { ChevronRight, MapPin, RefreshCw, Search, X } from "lucide-react";
 import {
   floors,
   titles,
@@ -9,10 +9,12 @@ import {
   type Location,
 } from "../indoor/plan";
 import { icons } from "../navigation/MapSymbols";
+import type { Equipment } from "./equipment";
 import "./facilities.css";
 
 const categories: Record<string, Kind[]> = {
   全部: [],
+  取还设备: ["trolley", "wheelchair"],
   无障碍: ["wheelchair", "access", "lift", "wc", "parking"],
   交通: [
     "parking",
@@ -53,10 +55,10 @@ const aliases: Partial<Record<Kind, string>> = {
   lift: "电梯 升降机 无障碍 lift elevator",
   escalator: "自动扶梯 escalator",
   stairs: "楼梯 stairs",
-  wheelchair: "轮椅 无障碍 wheelchair",
+  wheelchair: "轮椅 无障碍 取还设备 领取轮椅 归还轮椅 wheelchair",
   family: "母婴室 哺乳室 nursery",
   parking: "停车场 车库 自驾 parking",
-  trolley: "手推车 行李车 trolley",
+  trolley: "手推车 小推车 行李车 取还设备 领取行李车 归还行李车 trolley",
   taxi: "打车 出租车 taxi",
   bus: "大巴 公交 bus",
   cafe: "咖啡 coffee",
@@ -78,21 +80,42 @@ function clean(text: string) {
   return text.normalize("NFKC").replace(/\s+/g, "").toUpperCase();
 }
 
+function Stock({ count, error }: { count?: number; error: string }) {
+  return (
+    <strong
+      className="poi-stock"
+      data-empty={count == null ? undefined : count === 0}
+    >
+      {count == null
+        ? error
+          ? "库存未知"
+          : "查询中…"
+        : count === 0
+          ? "暂无库存"
+          : "可用 " + count}
+    </strong>
+  );
+}
+
 export function FacilitySearch({
   points,
   floor,
+  equipment,
+  equipmentOnly = false,
   select,
   close,
 }: {
   points: Location[];
   floor: Floor;
+  equipment: Equipment;
+  equipmentOnly?: boolean;
   select: (p: Location) => void;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, write] = useState("");
-  const [group, filter] = useState("全部");
+  const [group, filter] = useState(equipmentOnly ? "取还设备" : "全部");
   const [level, choose] = useState("");
   const term = clean(query);
   useEffect(() => {
@@ -215,14 +238,24 @@ export function FacilitySearch({
       <div className="poi-count" role="status">
         {results.length} 项 ·{" "}
         {level ? titles[level as Floor] : floor + " 当前楼层优先"}
+        {group === "取还设备" && " · 演示库存"}
       </div>
       <div className="poi-list" ref={list}>
         {results.map(({ p, name }) => {
           const Icon = icons[p.kind] ?? MapPin;
+          const station = categories.取还设备.includes(p.kind);
           return (
             <button type="button" key={p.id} onClick={() => select(p)}>
               <Icon />
-              <span>{name}</span>
+              <span className={station ? "poi-station" : undefined}>
+                {name}
+                {station && (
+                  <Stock
+                    count={equipment.counts[p.id]}
+                    error={equipment.error}
+                  />
+                )}
+              </span>
               <small>{p.f}</small>
               <ChevronRight />
             </button>
@@ -234,19 +267,87 @@ export function FacilitySearch({
   );
 }
 
+function Station({
+  point,
+  equipment,
+}: {
+  point: Location;
+  equipment: Equipment;
+}) {
+  const { counts, held, busy, notice, error } = equipment;
+  const count = counts[point.id];
+  const returning = held?.kind === point.kind;
+  const canPickup = !held && count > 0;
+  const heldName = held?.kind === "trolley" ? "行李车" : "轮椅";
+  return (
+    <>
+      <div className="poi-inventory">
+        <Stock count={count} error={error} />
+        演示库存
+        <button
+          type="button"
+          className="t2-quiet"
+          aria-label="刷新库存"
+          title="刷新库存"
+          disabled={busy}
+          onClick={() => equipment.refresh()}
+        >
+          <RefreshCw />
+        </button>
+        {held && (
+          <span>
+            持有{heldName} <b>{held.id}</b>
+          </span>
+        )}
+      </div>
+      <p>
+        请到站后再确认。
+        {point.kind === "trolley"
+          ? "行李车请在安检前归还。"
+          : "轮椅服务请在现场联系航司。"}
+      </p>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : (
+        notice && <p role="status">{notice}</p>
+      )}
+      <button
+        type="button"
+        className="primary poi-confirm"
+        disabled={busy || !(returning || canPickup)}
+        onClick={() =>
+          returning ? equipment.giveBack(point) : equipment.pickup(point)
+        }
+      >
+        {returning
+          ? "确认在此归还"
+          : held
+            ? "请先归还" + heldName
+            : "确认在此领取"}
+      </button>
+    </>
+  );
+}
+
 export function FacilityPreview({
   location: p,
+  equipment,
   close,
   chooseIsland,
 }: {
   location: Location;
+  equipment: Equipment;
   close: () => void;
   chooseIsland?: (island: string) => void;
 }) {
   const Icon = icons[p.kind] ?? MapPin;
   const bank = isDesk(p) && p.group;
+  const station = categories.取还设备.includes(p.kind);
   return (
-    <section className="t2-preview-poi" aria-label="设施详情">
+    <section
+      className={station ? "t2-preview-poi poi-equipment" : "t2-preview-poi"}
+      aria-label="设施详情"
+    >
       <div className="t2-row">
         <Icon />
         <b>{p.name}</b>
@@ -260,7 +361,7 @@ export function FacilityPreview({
           <X />
         </button>
       </div>
-      <p>{p.note}</p>
+      {station ? <Station point={p} equipment={equipment} /> : <p>{p.note}</p>}
       {bank && chooseIsland && (
         <button className="apply-bank" onClick={() => chooseIsland(bank)}>
           改走 {bank} 岛，重新规划 <ChevronRight />

@@ -12,7 +12,12 @@ import {
   mins,
 } from "./trip";
 
+import type { Position } from "./equipment";
+
 type Props = {
+  position: Position;
+  carrying: boolean;
+  locate(id: string): void;
   settings: Settings;
   leg: AccessLeg | null;
   shops: Selection[];
@@ -28,6 +33,9 @@ type Props = {
 // Compare using the same server-side PAJP request. Do not send the outdoor
 // address, coordinates or provider credentials to a chat model.
 export function Advisor({
+  position,
+  carrying,
+  locate,
   settings,
   leg,
   shops,
@@ -42,6 +50,31 @@ export function Advisor({
   const [question, write] = useState("");
   const [answer, reply] = useState("");
   const [waiting, wait] = useState(false);
+  const [station, setStation] = useState<string>();
+  async function send(text: string) {
+    if (!text.trim() || waiting) return;
+    wait(true);
+    reply("");
+    setStation(undefined);
+    try {
+      const response = await request("v2/t2/ask", {
+        trip: tripInput(settings, start, shops),
+        question: text.trim(),
+        position: { floor: position.floor, x: position.x, z: position.z },
+        share_with_model: enabled,
+      });
+      reply(response.answer);
+      setStation(response.station_id);
+    } catch (e) {
+      reply(
+        e instanceof Error && !(e instanceof TypeError)
+          ? e.message
+          : "问答暂时不可用，请稍后重试。",
+      );
+    } finally {
+      wait(false);
+    }
+  }
   const [test, setTest] = useState(delay || 15);
   const [preview, show] = useState<Result>();
   const [error, warn] = useState("");
@@ -93,48 +126,61 @@ export function Advisor({
         </button>
       </div>
       <p>基于当前行程估算 · 不含实时排队</p>
-      {enabled && (
-        <form
-          className="t2-question"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!question.trim() || waiting) return;
-            wait(true);
+      <div className="equipment-prompts">
+        {(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]).map(
+          (q) => (
+            <button
+              key={q}
+              disabled={waiting}
+              onClick={() => {
+                write(q);
+                send(q);
+              }}
+            >
+              {q}
+            </button>
+          ),
+        )}
+      </div>
+      <form
+        className="t2-question"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(question);
+        }}
+      >
+        <input
+          maxLength={600}
+          aria-label="询问行程"
+          placeholder={enabled ? "还有时间买杯咖啡吗？" : "哪里能借行李车？"}
+          value={question}
+          disabled={waiting}
+          onChange={(e) => {
+            write(e.target.value);
+            setStation(undefined);
             reply("");
-            try {
-              const response = await request("v2/t2/ask", {
-                trip: tripInput(settings, start, shops),
-                question: question.trim(),
-                share_with_model: true,
-              });
-              reply(response.answer);
-            } catch {
-              reply("问答暂时不可用，请稍后重试。");
-            } finally {
-              wait(false);
-            }
           }}
-        >
-          <input
-            maxLength={600}
-            aria-label="询问行程"
-            placeholder="还有时间买杯咖啡吗？"
-            value={question}
-            disabled={waiting}
-            onChange={(e) => {
-              write(e.target.value);
-              reply("");
-            }}
-          />
-          <button disabled={waiting || !question.trim()}>
-            {waiting ? "回答中…" : "发送"}
+        />
+        <button disabled={waiting || !question.trim()}>
+          {waiting ? "回答中…" : "发送"}
+        </button>
+        <small>
+          设备取还查询使用本地演示库存。
+          {enabled
+            ? "其他问题和室内行程摘要会提供给 AI 服务，请勿输入隐私信息。"
+            : "当前可离线查询行李车和轮椅。"}
+        </small>
+        {answer && <p role="status">{answer}</p>}
+        {station && (
+          <button
+            className="equipment-locate"
+            type="button"
+            onClick={() => locate(station)}
+          >
+            在地图上查看 <ArrowRight />
           </button>
-          <small>
-            发送时会将问题和室内行程摘要提供给 AI 服务。请勿输入证件或私人信息。
-          </small>
-          {answer && <p role="status">{answer}</p>}
-        </form>
-      )}
+        )}
+      </form>
       <h3>
         <PlaneTakeoff />
         还能赶上登机吗？

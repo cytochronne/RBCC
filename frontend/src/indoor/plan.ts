@@ -1,5 +1,6 @@
 import osm from "./osm.json";
 export { osm };
+export { floorOutline } from "./terminal";
 import { stands, walk, unitsPerMetre, type P } from "./terminal";
 export type { P } from "./terminal";
 export const floors = ["B2", "B1", "1F", "2F", "3F", "4F"] as const;
@@ -74,6 +75,7 @@ export interface Location {
   note: string;
   minutes: number;
   optional?: boolean;
+  initiallyEmpty?: boolean;
   label?: string;
   group?: string;
   ref?: string;
@@ -82,6 +84,8 @@ export type Prefs = {
   gate: string;
   origin: "B2" | "B1" | "1F" | "3F";
   stairs?: boolean;
+  // A trolley needs lifts, but does not imply a need for assistance.
+  liftsOnly?: boolean;
   bag: boolean;
   online: boolean;
   accessible: boolean;
@@ -235,6 +239,7 @@ export function layout(ref: string) {
     z: number,
     kind: "wheelchair" | "trolley",
     where: string,
+    initiallyEmpty = false,
   ) {
     const chair = kind === "wheelchair";
     const title = chair ? "轮椅服务点" : "行李车取还点";
@@ -249,7 +254,7 @@ export function layout(ref: string) {
         ? "示意位置。请提前向承运航司申请轮椅协助，到场后联系工作人员。"
         : "示意位置。请在标记处取还行李车，数量以现场为准。",
       0,
-      { label: title },
+      { label: title, initiallyEmpty },
     );
   }
   for (const side of [-1, 1]) {
@@ -598,6 +603,9 @@ export function layout(ref: string) {
       const x = xx * side;
       const gate = intl ? "I" : "D";
       const lane = gate + (j + 1);
+      // Return bays start empty. Park beside the approach, before the first control.
+      equipment("3F", x - 8, intl ? -4 : -24, "trolley",
+        (intl ? "国际联检前 " : "国内安检前 ") + lane, true);
       if (intl) {
         add(
           "3F",
@@ -1199,7 +1207,7 @@ export function plan(pref: Prefs) {
         (p) =>
           p &&
           !pref.closed.includes(p.group!) &&
-          (!pref.accessible || p.kind === "lift"),
+          (!(pref.accessible || pref.liftsOnly) || p.kind === "lift"),
       );
     if (!options.length) return false;
     const p = options[0];
@@ -1272,7 +1280,7 @@ export function plan(pref: Prefs) {
     }
     visit(origin, aisle);
     if (origin === "B2" || origin === "B1") {
-      const direct = pref.accessible && !stops("1F").length;
+      const direct = (pref.accessible || pref.liftsOnly) && !stops("1F").length;
       if (!transfer(origin, direct ? "3F" : "1F", groups, aisle))
         return result(blocked);
       if (!direct) visit("1F", publicAisle["1F"]);

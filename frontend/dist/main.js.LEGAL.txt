@@ -93,8 +93,11 @@ lucide-react/dist/esm/icons/move-right.js:
 lucide-react/dist/esm/icons/navigation-2.js:
 lucide-react/dist/esm/icons/panel-left-close.js:
 lucide-react/dist/esm/icons/panel-left-open.js:
+lucide-react/dist/esm/icons/pause.js:
 lucide-react/dist/esm/icons/plane-takeoff.js:
+lucide-react/dist/esm/icons/play.js:
 lucide-react/dist/esm/icons/plus.js:
+lucide-react/dist/esm/icons/refresh-cw.js:
 lucide-react/dist/esm/icons/rotate-ccw.js:
 lucide-react/dist/esm/icons/route.js:
 lucide-react/dist/esm/icons/scan-line.js:

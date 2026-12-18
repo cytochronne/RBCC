@@ -179,6 +179,7 @@
   .scene-poi:is(
     [data-kind="access"],
     [data-kind="wheelchair"],
+    [data-kind="trolley"],
     [data-kind="lift"],
     [data-kind="wc"],
     [data-kind="escalator"],
@@ -226,4 +227,33 @@
   box-shadow:
     0 0 0 3px #2266dd42,
     0 4px 7px #11366533;
+}
+.scene-labels
+  .scene-poi[data-count="0"]:not(.poi-selected, :hover, :focus-visible) {
+  color: #674f37;
+  --poi-ink: #9c632d;
+  background: #fef6eb;
+  border-color: #e2c9ae;
+}
+.scene-labels .scene-carrying:not([hidden]) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: #1857ad;
+  color: white;
+  box-shadow: 0 2px 6px #172f5440;
+  pointer-events: none;
+}
+.scene-labels .scene-carrying[data-kind="trolley"] {
+  background: #00746c;
+}
+.scene-labels .scene-carrying svg {
+  width: 15px;
+  height: 15px;
 }

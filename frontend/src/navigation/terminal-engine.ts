@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { View, Overlay, Engine } from "./Scene";
 import { makeFloor } from "../indoor/architecture";
 import { mapLabels } from "./map-labels";
+import { equipmentLayer } from "./equipment";
 import type { Floor } from "../indoor/plan";
 
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
@@ -168,6 +169,7 @@ export async function mount(
   }
   const route = routeLayer(scene);
   const selected = routeLayer(scene, true);
+  const equipment = equipmentLayer(scene, view);
   const traveler = new T.Vector3();
   const dot = document.createElement("span");
   dot.className = "scene-traveler";
@@ -368,10 +370,17 @@ export async function mount(
   canvas.addEventListener("keydown", keydown);
   canvas.addEventListener("webglcontextlost", lost);
   resize();
+  let previous: Overlay | undefined;
   function update(data: Overlay) {
-    if (route.update(data.lines)) invalidate();
-    if (selected.update([data.highlighted])) invalidate();
-    if (markers.update(data)) invalidate();
+    const reroute = previous?.lines !== data.lines && route.update(data.lines);
+    if (reroute) invalidate();
+    if (
+      previous?.highlighted !== data.highlighted &&
+      selected.update([data.highlighted])
+    )
+      invalidate();
+    if (markers.update(data, reroute)) schedule();
+    previous = data;
     if (data.traveler) {
       const [x, y, z] = data.traveler;
       if (
@@ -388,6 +397,8 @@ export async function mount(
       dot.hidden = true;
       schedule();
     }
+    if (equipment(data.equipment, dot.hidden ? undefined : traveler))
+      invalidate();
   }
   function focus(point: number[]) {
     follow = false;

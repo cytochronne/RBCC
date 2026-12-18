@@ -22,6 +22,7 @@ type Props = {
   overlay: Overlay;
   onPick: (id: string) => void;
   focusPoint?: number[];
+  walking?: boolean;
 };
 type Camera = { x: number; z: number; zoom: number };
 type MapPin = Pin & { kind?: Kind; below?: boolean };
@@ -33,14 +34,18 @@ const priorities: Partial<Record<Kind, number>> = {
   parking: -1,
   screen: -2,
   taxi: -2,
-  wheelchair: -3,
   lift: -3,
   access: -3,
   stairs: -5,
   escalator: -5,
-  trolley: -5,
 };
 type Box = { x: number; y: number; w: number; h: number };
+type Equipment = NonNullable<Overlay["equipment"]>;
+type Device = NonNullable<Equipment["carrying"]>;
+
+function isStation(p: Location): p is Location & { kind: Device } {
+  return p.kind === "wheelchair" || p.kind === "trolley";
+}
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 const aisles = corridors.map(([a, b]) => `M${a}L${b}`).join("");
@@ -352,16 +357,14 @@ function CarPark() {
                       strokeWidth=".3"
                       fill={reserved ? "#5887bd" : "#bccbdd"}
                     />
-                    {reserved ? (
-                      !(i === 18 && z === 36) && <Accessibility x="-2" y="-2" size="4" color="white" />
-                    ) : (
-                      (i * 41 + z + k) % 4 !== 0 && (
-                        <use
-                          href="#fm-car"
-                          color={["white", "#7097ac", "#edc47c", "#83bdb4", "#436288"][paint]}
-                        />
-                      )
-                    )}
+                    {reserved
+                      ? !(i === 18 && z === 36) && <Accessibility x="-2" y="-2" size="4" color="white" />
+                      : (i * 41 + z + k) % 4 !== 0 && (
+                          <use
+                            href="#fm-car"
+                            color={["white", "#7097ac", "#edc47c", "#83bdb4", "#436288"][paint]}
+                          />
+                        )}
                   </g>
                 );
               })}
@@ -664,8 +667,6 @@ function ShopsAndFacilities({
             "customs",
             "border",
             "carousel",
-            "wheelchair",
-            "trolley",
             "taxi",
             "bus",
             "train",
@@ -730,6 +731,120 @@ const FloorArt = memo(function FloorArt({
 });
 
 // Bounds and label spacing are screen pixels, independent of world zoom.
+function overlaps(a: Box, b: Box) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// Keep the number legible at floor scale. Move the badge off a route or a
+// selected waypoint, linking it to the actual station with a short leader.
+function stationMarker(
+  p: Location & { kind: Device },
+  raw: number | undefined,
+  x: number,
+  y: number,
+  compact: boolean,
+  occupied: Box[],
+  width: number,
+  height: number,
+) {
+  if (x < 0 || x > width || y < 0 || y > height) return null;
+  const count = raw != null && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined;
+  const unit = p.kind === "wheelchair" ? "台" : "辆";
+  const title = p.name + (count == null ? "，可用数量未知" : "，可用 " + count + " " + unit);
+  const Icon = icons[p.kind]!;
+  const size = compact ? 12 : 15;
+  const h = size + 6;
+  const w = count == null ? h : size + (compact ? 7 : 10) + String(count).length * (compact ? 6 : 8);
+  const dx = w / 2 + 13,
+    dy = h / 2 + 13;
+  // On small screens move the curbside row below the door numbers.
+  const curb = compact && p.kind === "trolley" && p.f === "3F" && p.z > 111;
+  const candidates = [
+    [0, curb ? (y + 36 < height - 74 ? 26 : 15) : 0],
+    [dx, 0],
+    [-dx, 0],
+    [0, -dy],
+    [0, dy],
+  ];
+  const boxes = candidates.map(([a, b]) => ({ x: x + a - w / 2, y: y + b - h / 2, w, h }));
+  const box =
+    boxes.find(
+      (b) =>
+        b.x >= 0 && b.y >= 0 && b.x + w <= width && b.y + h <= height && !occupied.some((r) => overlaps(b, r)),
+    ) ?? boxes[0];
+  occupied.push(box);
+  return (
+    <g
+      className="fm-station"
+      data-count={count}
+      data-poi={p.id}
+      key={p.id}
+      tabIndex={0}
+      role="button"
+      aria-label={title}
+      transform={pt(box.x, box.y)}
+    >
+      <title>{title}</title>
+      {(curb || box !== boxes[0]) && (
+        <path
+          d={"M" + (x - box.x) + " " + (y - box.y) + "L" + w / 2 + " " + h / 2}
+          stroke="#6784a0"
+          strokeWidth="1.5"
+        />
+      )}
+      <rect width={w} height={h} rx="5" fill={colors[p.kind]} stroke="white" strokeWidth="1.4" />
+      <Icon x={3} y={3} size={size} strokeWidth={2.4} />
+      {count != null && (
+        <text x={size + (compact ? 3 : 4)} y={h / 2} dy=".35em" fontSize={size - 1}>
+          {count}
+        </text>
+      )}
+    </g>
+  );
+}
+
+function companion(
+  x: number,
+  y: number,
+  kind: Device,
+  obstacles: Box[],
+  labels: Box[],
+  symbols: Box[],
+  width: number,
+  height: number,
+) {
+  if (x < 0 || x > width || y < 0 || y > height) return null;
+  const Icon = icons[kind]!;
+  const offsets = [
+    [20, -18],
+    [-20, -18],
+    [20, 18],
+    [-20, 18],
+    [24, 0],
+    [-24, 0],
+    [0, -24],
+    [0, 24],
+  ];
+  const candidates = offsets
+    .map(([dx, dy]) => ({ x: x + dx - 12, y: y + dy - 12, w: 24, h: 24 }))
+    .filter((b) => b.x >= 0 && b.y >= 0 && b.x + 24 <= width && b.y + 24 <= height);
+  const clear = candidates.filter((b) => !obstacles.some((r) => overlaps(b, r)));
+  const free = clear.filter((b) => !labels.some((r) => overlaps(b, r)));
+  const box = free.find((b) => !symbols.some((r) => overlaps(b, r))) ?? free[0] ?? clear[0] ?? candidates[0];
+  if (!box) return null;
+  return (
+    <span
+      className="fm-carrying"
+      data-kind={kind}
+      role="img"
+      aria-label={kind === "wheelchair" ? "随行轮椅" : "随行行李车"}
+      style={{ left: box.x, top: box.y }}
+    >
+      <Icon size={15} strokeWidth={2.5} />
+    </span>
+  );
+}
+
 function place(pin: MapPin, gap: number, x: number, y: number, width: number, height: number, occupied: Box[]) {
   const primary = (pin.priority ?? 0) > 0;
   const w = Math.min(
@@ -757,7 +872,7 @@ function place(pin: MapPin, gap: number, x: number, y: number, width: number, he
   }
 }
 
-export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
+export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const shape = useMemo(() => geometry(floor), [floor]);
   const [[width, height], resize] = useState<P>([0, 0]);
@@ -766,14 +881,13 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
   const frame = useRef(0);
   const pointers = useRef(new Map<number, P>());
   const tap = useRef<{ id: string; x: number; y: number }>();
+  // On narrow departure maps leave the credit line clear of the curbside station row.
+  const inset = floor === "3F" && width <= 630 && height > 320 ? 62 : bottom;
   const centerX = width / 2,
-    centerY = (height + top - bottom) / 2;
+    centerY = (height + top - inset) / 2;
   const fitScale = Math.max(
     0.01,
-    Math.min(
-      (width - 36) / (shape.right - shape.left),
-      (height - top - bottom - 28) / (shape.far - shape.near),
-    ),
+    Math.min((width - 36) / (shape.right - shape.left), (height - top - inset - 28) / (shape.far - shape.near)),
   );
   const scale = camera.zoom * fitScale;
   const offsetX = centerX - camera.x * scale,
@@ -821,6 +935,10 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
     move(shape.fit);
     return () => cancelAnimationFrame(frame.current);
   }, [shape, move]);
+  useLayoutEffect(() => {
+    // Restore the overview on play so that a previous POI zoom cannot hide the traveler.
+    if (walking) move(shape.fit, true);
+  }, [walking, shape, move]);
   useLayoutEffect(() => {
     if (fx != null && fz != null && width) {
       const detail = floor === "3F" && fz >= 20 && fz <= 58 ? Math.min(maxZoom, 7 / fitScale) : 0;
@@ -896,6 +1014,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
     for (const p of model.points) {
       if (
         p.f !== floor ||
+        isStation(p) ||
         p.kind === "duty" || // Only the current catalog locates duty-free shopping.
         (p.group && (p.kind === "checkin" || p.kind === "bag")) ||
         (!p.label && !["door", "train", "bus"].includes(p.kind))
@@ -924,34 +1043,71 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
     }
     return items.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   }, [floor, model.areas, model.points, overlay.pins]);
-  const route = overlay.lines
-    .filter((line) => line.length > 1)
-    .map((line) => "M" + line.map(([x, , z]) => x + "," + z).join("L"))
-    .join("");
-  const occupied: Box[] = [{ x: width - 141, y: height - 57, w: 141, h: 57 }];
-  // On narrow screens the attribution moves up above the controls.
-  if (width <= 630) occupied.push({ x: 6, y: height - 74, w: 160, h: 20 });
+  const { counts, carrying } = overlay.equipment ?? {};
   const traveler = overlay.traveler;
-  if (traveler)
-    occupied.push({
-      x: offsetX + traveler[0] * scale - 8,
-      y: offsetY + traveler[2] * scale - 8,
-      w: 16,
-      h: 16,
-    });
-  // Keep the route itself readable, even through the check-in labels.
-  for (const path of overlay.lines) {
-    for (let i = 1; i < path.length; i++) {
-      const [x, , z] = path[i - 1],
-        [u, , v] = path[i];
-      occupied.push({
-        x: offsetX + Math.min(x, u) * scale - 4,
-        y: offsetY + Math.min(z, v) * scale - 4,
-        w: Math.abs(x - u) * scale + 8,
-        h: Math.abs(z - v) * scale + 8,
-      });
+  const tx = offsetX + (traveler?.[0] ?? 0) * scale;
+  const ty = offsetY + (traveler?.[2] ?? 0) * scale;
+  const devices = useMemo(
+    () => model.points.filter(isStation).filter((p) => p.f === floor),
+    [model.points, floor],
+  );
+  // Reserve space at pickup points in eight-pixel steps to avoid redrawing
+  // all fixed markers on every movement frame.
+  const near =
+    traveler &&
+    devices.some((p) => Math.abs(p.x - traveler[0]) * scale < 30 && Math.abs(p.z - traveler[2]) * scale < 21);
+  const avoidX = near ? Math.round(tx / 8) * 8 : null;
+  const avoidY = near ? Math.round(ty / 8) * 8 : null;
+  const { route, stations, blocked, symbols } = useMemo(() => {
+    const route = overlay.lines
+      .filter((line) => line.length > 1)
+      .map((line) => "M" + line.map(([x, , z]) => x + "," + z).join("L"))
+      .join("");
+    const blocked: Box[] = [
+      { x: width - 141, y: height - 57, w: 141, h: 57 },
+      { x: 0, y: 0, w: width, h: top },
+    ];
+    if (width <= 630) blocked.push({ x: 6, y: height - 74, w: 160, h: 20 });
+    for (const path of overlay.lines) {
+      for (let i = 1; i < path.length; i++) {
+        const [x, , z] = path[i - 1],
+          [u, , v] = path[i];
+        blocked.push({
+          x: offsetX + Math.min(x, u) * scale - 4,
+          y: offsetY + Math.min(z, v) * scale - 4,
+          w: Math.abs(x - u) * scale + 8,
+          h: Math.abs(z - v) * scale + 8,
+        });
+      }
     }
-  }
+    const symbols = pins.map((pin) => {
+      const r = pin.kind ? 3.2 * scale : 7;
+      const box = {
+        x: offsetX + pin.point[0] * scale - r,
+        y: offsetY + pin.point[2] * scale - r,
+        w: 2 * r,
+        h: 2 * r,
+      };
+      if (!pin.kind) blocked.push(box);
+      return box;
+    });
+    if (avoidX != null && avoidY != null) blocked.push({ x: avoidX - 12, y: avoidY - 12, w: 24, h: 24 });
+    const stations = devices.map((p) =>
+      stationMarker(
+        p,
+        counts?.[p.id],
+        offsetX + p.x * scale,
+        offsetY + p.z * scale,
+        scale < 1.7,
+        blocked,
+        width,
+        height,
+      ),
+    );
+    return { route, stations, blocked, symbols };
+  }, [width, height, offsetX, offsetY, scale, devices, avoidX, avoidY, overlay.lines, pins, counts]);
+  const occupied = [...blocked];
+  if (traveler) occupied.push({ x: tx - 8, y: ty - 8, w: 16, h: 16 });
   const dots = [];
   const labels = [];
   let ambient = Math.max(3, Math.floor((width * (height - top - bottom)) / 35000));
@@ -968,17 +1124,12 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
       if (ambient <= 0) break;
       if (overview && seen.has(pin.name)) continue;
       if (overview && pin.kind === "carousel") continue;
-      if (floor === "B2" && overview && ["info", "stairs", "escalator", "trolley", "kiosk"].includes(pin.kind))
-        continue;
+      if (floor === "B2" && overview && ["info", "stairs", "escalator", "kiosk"].includes(pin.kind)) continue;
       // Numbers and facility icons are already drawn in the SVG. Leave
       // the check-in signs readable until zoom reveals individual counters.
       if (floor === "3F" && overview) {
-        const general =
-          pin.kind === "security" ||
-          pin.id === "poi:sky-stage" ||
-          pin.id === "poi:taxi45" ||
-          pin.kind === "wheelchair";
-        if (!general || (pin.kind === "wheelchair" && pin.point[2] > 0)) continue;
+        const general = pin.kind === "security" || pin.id === "poi:sky-stage" || pin.id === "poi:taxi45";
+        if (!general) continue;
         if (scale < 1.8 && pin.id !== "poi:secD2" && pin.id !== "poi:secI2") continue;
       }
     }
@@ -1022,6 +1173,12 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
         tabIndex={0}
         aria-label={`${floor} 平面图，可拖动或使用方向键平移，按加减号缩放，按 0 复位`}
         onKeyDown={(e) => {
+          const id = (e.target as SVGElement).dataset.poi;
+          if (id && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onPick("poi:" + id);
+            return;
+          }
           const keys: Record<string, () => void> = {
             ArrowRight: () => adjust(1, -50),
             ArrowLeft: () => adjust(1, 50),
@@ -1064,6 +1221,13 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
           strokeLinecap="round"
         >
           <FloorArt model={model} floor={floor} outline={shape.outline} />
+        </g>
+        {stations}
+        <g
+          transform={`translate(${offsetX} ${offsetY}) scale(${scale})`}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        >
           {route && (
             <g fill="none" pointerEvents="none">
               <path d={route} stroke="white" strokeWidth={8} vectorEffect="non-scaling-stroke" />
@@ -1085,14 +1249,12 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint }: Props) {
       {traveler && (
         <span
           className="fm-traveler"
-          aria-label="所选路段起点"
+          aria-label={carrying ? "旅客当前位置" : "所选路段起点"}
           role="img"
-          style={{
-            left: offsetX + traveler[0] * scale,
-            top: offsetY + traveler[2] * scale,
-          }}
+          style={{ left: tx, top: ty }}
         />
       )}
+      {traveler && carrying && companion(tx, ty, carrying, blocked, occupied, symbols, width, height)}
       <div className="fm-tools" role="group" aria-label="平面图控制">
         <button type="button" title="缩小" aria-label="缩小" onClick={() => adjust(1 / 1.5, 0, 0, 0, 0, true)}>
           <Minus />

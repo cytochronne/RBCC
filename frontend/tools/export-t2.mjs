@@ -12,7 +12,17 @@ const bundle = await build({
   platform: "node",
   format: "esm",
 });
-const { defaults, gates, departureIslands, plan } = await import(
+const {
+  defaults,
+  gates,
+  departureIslands,
+  plan,
+  layout,
+  doorXs,
+  splitXs,
+  floors,
+  floorOutline,
+} = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
@@ -78,7 +88,7 @@ for (const area of ["A", "B"]) {
   const banks = departureIslands(area === "A");
   const samples = new Map();
   for (const origin of ["B2", "B1", "1F", "3F"])
-    for (const mode of ["auto", "lift", "stairs"])
+    for (const mode of ["auto", "lift", "stairs", "trolley"])
       for (const bag of [false, true])
         for (const online of [false, true]) {
           const needsDesk = !online || bag || area === "A";
@@ -88,6 +98,7 @@ for (const area of ["A", "B"]) {
               gate: first.ref,
               origin,
               accessible: mode === "lift",
+              liftsOnly: mode === "trolley",
               stairs: mode === "stairs",
               bag,
               online,
@@ -96,6 +107,7 @@ for (const area of ["A", "B"]) {
             // Preserve keys used by clients without the new options.
             const parts = [area, origin, +prefs.accessible, +bag, +online];
             if (prefs.stairs) parts.push("stairs");
+            if (prefs.liftsOnly) parts.push("trolley");
             if (counter !== "auto") parts.push(counter);
             const key = parts.join("/");
             const landing = record(prefs, key);
@@ -107,7 +119,41 @@ for (const area of ["A", "B"]) {
       if (record({ ...prefs, gate }, key) !== landing)
         throw Error("Inconsistent landing for " + gate);
 }
+// Use the same station IDs and transfer banks as both maps.
+const { points } = layout(defaults.gate);
+const equipment = points
+  .filter((p) => p.kind === "trolley" || p.kind === "wheelchair")
+  .map(({ id, kind, name, f: floor, x, z, initiallyEmpty }) => ({
+    initial: initiallyEmpty ? 0 : 3,
+    id,
+    kind,
+    name,
+    floor,
+    x,
+    z,
+  }));
+if (
+  !equipment.length ||
+  new Set(equipment.map((p) => p.id)).size !== equipment.length
+)
+  throw Error("Equipment stations must have unique IDs");
 const data = {
+  floor_outlines: Object.fromEntries(
+    floors.map((f) => [f, floorOutline(f).map((pt) => pt.map(round))]),
+  ),
+  equipment,
+  equipment_lifts: points
+    .filter((p) => p.kind === "lift")
+    .map(({ id, name, f: floor, x, z, group }) => ({
+      id,
+      name,
+      floor,
+      x,
+      z,
+      group,
+    })),
+  equipment_doors: doorXs,
+  equipment_splits: splitXs,
   source_sha256: hash.digest("hex"),
   instructions,
   procedures,

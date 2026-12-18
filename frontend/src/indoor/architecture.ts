@@ -10,7 +10,7 @@ import {
   type Area,
   type Location,
 } from "./plan";
-import { lift, stairs, escalator, wheelchair, trolley } from "./mobility";
+import { lift, stairs, escalator } from "./mobility";
 import { floorOutline, stands, corridors, dist, mix, type P } from "./terminal";
 const marine = 0x254464,
   deep = 0x193753,
@@ -889,17 +889,25 @@ function concourses(b: Builder) {
   }
 }
 
-function equipment(b: Builder, p: Location) {
+// Keep the bays on the open side of each room. The point remains the
+// passenger's pick-up location, not the centre of the parked vehicles.
+export function equipmentRow(p: Location) {
+  if (p.f === "2F" || p.f === "4F") return p.z + 3.4;
+  if (p.f === "3F" && p.z === 77) return p.z - 1.6;
+  return p.z;
+}
+
+// Fixtures stay on the floor. Removable units belong to the live inventory.
+function equipmentStand(b: Builder, p: Location) {
   const chair = p.kind === "wheelchair",
     c = chair ? 0x2457a4 : petrol;
-  b.frame(p.x, p.z, 1, 0, () => {
-    b.box(c, 0, 0.07, 0, 7.5, 0.12, 3.6);
-    for (const x of [-2.4, 0, 2.4]) {
-      b.frame(x, 0, 1.12, Math.PI * 0.83, () => (chair ? wheelchair(b) : trolley(b)));
-    }
-    for (const u of [-1, 1]) b.cyl(marine, u * 3.43, 1.66, 1.85, 0.08, 3.2);
-    b.box(c, 0, 3.5, 1.85, 7.3, 1.35, 0.4);
-    b.sign(chair ? "轮椅服务" : "行李推车", 0, 3.52, 2.1, 7.21, 1.27, c);
+  b.frame(p.x, equipmentRow(p), 1, 0, () => {
+    b.box(c, 0, 0.06, -1.35, 7.5, 0.1, 5.9);
+    for (const x of [-2.4, 0, 2.4])
+      b.box(chair ? 0xc8e1fa : 0xbce6e4, x, 0.12, -1.35, 2.3, 0.03, 5.52);
+    for (const u of [-1, 1]) b.cyl(marine, u * 3.43, 1.66, -4.16, 0.08, 3.2);
+    b.box(c, 0, 3.5, -4.16, 7.3, 1.35, 0.4);
+    b.sign(chair ? "轮椅服务" : "行李推车", 0, 3.52, -3.93, 7.21, 1.27, c);
   });
 }
 
@@ -985,7 +993,7 @@ export function makeFloor(
     if (["lift", "escalator", "stairs"].includes(p.kind))
       connector(b, p, !!p.group && closed.includes(p.group));
     if (["screen", "security", "border", "customs"].includes(p.kind)) control(b, p);
-    if (p.kind === "wheelchair" || p.kind === "trolley") equipment(b, p);
+    if (p.kind === "wheelchair" || p.kind === "trolley") equipmentStand(b, p);
     if (p.kind === "carousel") carousel(b, p);
   }
   if (f === "3F") departures(b, points);

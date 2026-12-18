@@ -1,6 +1,7 @@
 import { Vector3, type OrthographicCamera } from "three";
 import type { Kind, Location } from "../indoor/plan";
 import type { Overlay, Pin, View } from "./Scene";
+import { available } from "./equipment";
 
 // Landmarks have to be usable before the first flight is entered. At the floor
 // scale prioritise orientation, then progressively expose rooms and desks.
@@ -35,7 +36,7 @@ const rank: Partial<Record<Kind, number>> = {
   access: 83,
   food: 82,
   lounge: 81,
-  trolley: 80,
+  trolley: 93,
   shop: 79,
   walkway: 78,
   door: 77,
@@ -47,6 +48,7 @@ type Label = {
   title: string;
   kind?: Kind;
   priority?: number;
+  count?: number;
   desk?: boolean;
   width: number;
   tag?: HTMLElement;
@@ -63,6 +65,10 @@ function crosses({ a, b }: Segment, { x, y, w, h }: Rect) {
     Math.abs(y - (a.y + b.y) / 2) <= h + Math.abs(v) / 2 &&
     Math.abs(u * (y - a.y) - v * (x - a.x)) <= Math.abs(u) * h + Math.abs(v) * w
   );
+}
+
+function isStand(label: Label) {
+  return label.kind === "wheelchair" || label.kind === "trolley";
 }
 
 function icon(kind: Kind) {
@@ -120,35 +126,48 @@ export function mapLabels(
     });
   }
 
+  const stands = amenities.filter(isStand);
+  const byDistance = desks.map((item) => ({ item, d: 0 }));
+  function caption(tag: HTMLElement, item: Label) {
+    tag.title = item.title;
+    if (item.kind || item.desk)
+      tag.setAttribute("aria-label", "查看" + item.title);
+    if (item.count !== undefined) tag.dataset.count = String(item.count);
+    else delete tag.dataset.count;
+    tag.lastElementChild!.textContent = item.name;
+  }
+
   function button(item: Label) {
-    const { id, kind, desk, name, title } = item;
+    const { id, kind, desk } = item;
     const tag = document.createElement(id ? "button" : "span");
     if (id) {
       tag.setAttribute("type", "button");
       tag.onclick = () => pick(id);
     }
-    tag.title = title;
     tag.className = kind || desk ? "scene-poi" : "scene-pin route-pin";
     if (kind || desk) {
-      tag.setAttribute("aria-label", "查看" + title);
       tag.dataset.kind = desk ? "counter" : kind;
       if (kind) tag.append(icon(kind));
       if (selected.has(id!)) tag.classList.add("poi-selected");
     }
-    const text = document.createElement("span");
-    text.textContent = name;
-    tag.append(text);
+    tag.append(document.createElement("span"));
+    caption(tag, item);
     host.append(tag);
     return tag;
   }
 
   let selected = new Set<string>();
   let pins: Label[] = [];
+  let stockLabels = stands;
   let lastPins = "";
-  let paths: Vector3[][] = [];
+  let previousPins: Pin[] | undefined;
+  const routePoints: { world: Vector3; pixel: Vector3 }[] = [];
+  const segments: Segment[] = [];
   let visible = new Set<Label>();
-  function update({ pins: incoming, lines }: Overlay) {
-    paths = lines.map((line) => line.map((p) => new Vector3().fromArray(p)));
+  let carried: HTMLSpanElement | undefined;
+  function updatePins(incoming: Pin[]) {
+    if (incoming === previousPins) return false;
+    previousPins = incoming;
     const key = JSON.stringify(incoming);
     if (key === lastPins) return false;
     lastPins = key;
@@ -168,7 +187,65 @@ export function mapLabels(
           width: widthOf(p.name) + (kind ? 40 : 22),
         };
       });
+    stockLabels = [...stands, ...pins.filter(isStand)];
     return true;
+  }
+  function update(
+    { pins: incoming, lines, equipment, traveler }: Overlay,
+    reroute: boolean,
+  ) {
+    // Waypoints remain fixed during travel. Reuse their projected vectors
+    // and the segment pairs, including when the camera follows the passenger.
+    if (reroute) {
+      routePoints.length = segments.length = 0;
+      for (const line of lines) {
+        let previous: Vector3 | undefined;
+        for (const point of line) {
+          const pixel = new Vector3();
+          routePoints.push({ world: new Vector3().fromArray(point), pixel });
+          if (previous) segments.push({ a: previous, b: pixel });
+          previous = pixel;
+        }
+      }
+    }
+    let dirty = updatePins(incoming);
+    for (const item of stockLabels) {
+      const p = catalogue.get(item.id!)!;
+      const count = available(equipment, p.id);
+      if (item.count === count) continue;
+      const chair = p.kind === "wheelchair";
+      item.count = count;
+      if (count === undefined) {
+        item.name = p.label ?? p.name;
+        item.title = p.name;
+      } else {
+        const total = count + (chair ? " 台" : " 辆");
+        item.name = (chair ? "轮椅" : "行李车") + " · " + total;
+        item.title = p.name + " · 可用 " + total;
+      }
+      item.width = widthOf(item.name) + 37;
+      if (item.tag) caption(item.tag, item);
+      dirty = true;
+    }
+    const device = traveler ? equipment?.carrying : undefined;
+    if (device !== carried?.dataset.kind) {
+      carried?.remove();
+      carried = undefined;
+      if (device) {
+        carried = document.createElement("span");
+        carried.className = "scene-carrying";
+        carried.dataset.kind = device;
+        carried.setAttribute("role", "img");
+        carried.setAttribute(
+          "aria-label",
+          device === "wheelchair" ? "正在使用轮椅" : "正在使用行李车",
+        );
+        carried.append(icon(device));
+        host.append(carried);
+      }
+      dirty = true;
+    }
+    return dirty;
   }
 
   const screen = new Vector3();
@@ -182,21 +259,20 @@ export function mapLabels(
       const s = screen.copy(v).project(camera);
       return s.set(((1 + s.x) * width) / 2, ((1 - s.y) * height) / 2, 0);
     };
-    const lines: Segment[] = [];
-    for (const path of paths) {
-      if (path.length < 2) continue;
-      let a = project(path[0]).clone();
-      for (let i = 1; i < path.length; i++) {
-        const b = project(path[i]).clone();
-        lines.push({ a, b });
-        a = b;
-      }
-    }
+    for (const { pixel, world } of routePoints) pixel.copy(project(world));
     const next = new Set<Label>();
     const placed: Rect[] = [];
     if (traveler) {
       const { x, y } = project(traveler);
       placed.push({ x, y, w: 10, h: 10 });
+      if (carried) {
+        const gap = Math.max(27, camera.zoom * 2.6);
+        const side = x + gap + 14 > width ? -1 : 1;
+        const bx = Math.round(x + side * gap);
+        carried.hidden = x < 0 || x > width || y < 0 || y > height;
+        carried.style.transform = `translate(${bx - 12}px,${Math.round(y) - 12}px)`;
+        placed.push({ x: bx, y, w: 12, h: 12 });
+      }
     }
     if (width < 631) placed.push({ x: 76, y: height - 66, w: 76, h: 12 });
     if (width < 360) placed.push({ x: 65, y: 73, w: 65, h: 18 });
@@ -206,7 +282,7 @@ export function mapLabels(
     const count = new Map<Kind, number>();
     const cap = Math.max(
       5,
-      Math.ceil((width * height) / (lines.length ? 63000 : 49000)),
+      Math.ceil((width * height) / (segments.length ? 63000 : 49000)),
     );
     const place = (item: Label, primary: boolean) => {
       const { x: sx, y: sy } = project(item.point);
@@ -215,13 +291,15 @@ export function mapLabels(
       const h = item.desk ? 10 : 13;
       const x = Math.min(width - w - 5, Math.max(w + 5, sx));
       const gap = primary ? 3 : item.desk ? 2 : 11;
-      const offset = item.desk
-        ? 2
-        : item.kind === "checkin"
-          ? 28
-          : primary
-            ? 14
-            : 9;
+      const offset = isStand(item)
+        ? Math.max(17, 7.6 * camera.zoom)
+        : item.desk
+          ? 2
+          : item.kind === "checkin"
+            ? 28
+            : primary
+              ? 14
+              : 9;
       const candidates = [{ x, y: sy - h - offset, w, h }];
       // Keep the passenger and the route visible, even when the first
       // two waypoints project into the same small area on a phone.
@@ -246,7 +324,9 @@ export function mapLabels(
       );
       const clear = available.find(
         (box) =>
-          !lines.some((line) => crosses(line, { ...box, w: w + 6, h: h + 6 })),
+          !segments.some((line) =>
+            crosses(line, { ...box, w: w + 6, h: h + 6 }),
+          ),
       );
       const box =
         clear ?? ((item.priority ?? 0) > 1 ? available[0] : undefined);
@@ -264,15 +344,11 @@ export function mapLabels(
     if (detailed) {
       // Controllers can pan from the middle of the hall towards any island.
       // Include both bag drops and staffed desks in the same spatial pass.
-      const byDistance = desks
-        .map((item) => {
-          const { x, y } = project(item.point);
-          return {
-            item,
-            d: Math.abs(x - width / 2) + Math.abs(y - height / 2),
-          };
-        })
-        .sort((a, b) => a.d - b.d);
+      for (const entry of byDistance) {
+        const { x, y } = project(entry.item.point);
+        entry.d = Math.abs(x - width / 2) + Math.abs(y - height / 2);
+      }
+      byDistance.sort((a, b) => a.d - b.d);
       for (const { item } of byDistance) {
         if (next.size >= limit * 2) break;
         if (!selected.has(item.id!)) place(item, false);

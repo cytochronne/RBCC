@@ -24,6 +24,10 @@ export type Overlay = {
   highlighted: number[][];
   pins: Pin[];
   traveler?: number[];
+  equipment?: {
+    counts: Record<string, number>;
+    carrying?: "wheelchair" | "trolley";
+  };
 };
 export type View = {
   floor: string;
@@ -47,12 +51,14 @@ export function Scene({
   onPick,
   back,
   focusPoint,
+  walking,
 }: {
   view: View;
   overlay: Overlay;
   onPick?: (id: string) => void;
   back?: () => void;
   focusPoint?: number[];
+  walking?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine>();
@@ -112,6 +118,10 @@ export function Scene({
   }, [floor, t2, gate, attempt]);
 
   useEffect(() => engine.current?.update(overlay), [overlay]);
+  useEffect(() => {
+    // Start following when a leg is played. Manual camera controls can still take over.
+    if (walking && hasTraveler) changeMode("follow");
+  }, [walking, hasTraveler]);
   useEffect(() => {
     if (!focusPoint) return;
     setMode("free");

@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import WEB_VERSION, accounts, tickets
+from . import WEB_VERSION, accounts, equipment, tickets
 from .navigation import access, t2
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +22,7 @@ def connect():
     DB.parent.mkdir(exist_ok=True, parents=True)
     db = sqlite3.connect(DB)
     accounts.initialize(db)
+    equipment.initialize(db)
     return db
 
 
@@ -29,11 +30,14 @@ app.include_router(accounts.routes(connect))
 app.include_router(access.routes(connect))
 app.include_router(t2.routes(connect))
 app.include_router(tickets.routes(connect))
+app.include_router(equipment.routes(connect))
 
 
 @app.exception_handler(RequestValidationError)
 async def invalid_data(request, exc):
     # Don't echo password, operator key or support fields on validation errors.
+    if request.url.path.startswith("/api/v2/t2/equipment"):
+        return JSONResponse({"detail": "请检查设备、站点和当前位置。"}, status_code=422)
     return JSONResponse({"detail": "Check the submitted fields and try again."}, status_code=422)
 
 

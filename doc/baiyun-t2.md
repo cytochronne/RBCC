@@ -7,7 +7,7 @@
 1. 选择机票或登机牌图片并确认发送给 OpenAI 识别，核对自动填写的航班号、登机口和截止时间，也可手动填写。按需要选择托运、线上值机和无台阶偏好。时间以北京时间为准。
 2. 把广州的公共地标作为起点，确认授权后搜索。下车点必须经旅客确认。公交方案须包含公共交通且能解析全程，含铁路或出租车的方案会跳过。驾车和步行只使用当前查询耗时，选未来时间不会获得未来路况预测。
 3. 机场北站接 B1，出发层接 3F。室内起步时间为高德预计抵达时间加换乘预留，默认 5 分钟，可修改。若直接填入时间，选择 B2 停车区、B1 地铁出站口、1F 接驳下客点或 3F 出租车下客点，填入已经计入换乘的到达时间。修改出发区时需重新确认适用的下车点。
-4. 在时间线上点击步骤，地图显示该楼层并突出所选路段。拖动旋转、右键平移、滚轮缩放。2D 与 3D 共用行程。静态步骤标记仅用于查看路线，不代表定位。
+4. 在时间线上点击步骤，地图显示该楼层并突出所选路段。拖动旋转、右键平移、滚轮缩放。2D 与 3D 共用行程。点「沿路线前进」可加速演示红点沿路线移动，再点可暂停。行进不改变规划时钟，未接入实际定位。
 5. 国际出发最多选择 5 项免税区停留。系统会考虑营业时间和登机预留。切换至国内出发会清除这些停留。助手可试算延后到达 15、30、60 分钟对行程的影响，需确认后才会应用。问答不会自动修改行程。
 6. 高德导航或地图嵌入由用户单独打开，会向高德发送起终点坐标并重新算路。当前计划仍以查询时的路线为准。
 
@@ -43,7 +43,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 查看实际界面截图：[3F 出发大厅](images/t2-departures.png) · [从 B2 停车区开始的行程](images/t2-parking.png) · [手机上查找轮椅服务点](images/t2-assistance.png)
 
-点击放大镜可跨层搜索设施和柜台。搜索结果只用于查看位置，选择适用的值机岛后可明确要求重算行程。柜台、初检、安检、换层节点使用同一套局部坐标，放大地图可查看独立柜台。缩小后按岛归并。查找轮椅服务点无需声明身份。申请协助、领取或归还实物仍需联系航司或现场人员。
+点击放大镜可跨层搜索设施和柜台。查看设施不移动红点。旅客可确认取还设备，或选择适用的值机岛重算行程。柜台、初检、安检、换层节点使用同一套局部坐标，放大地图可查看独立柜台。缩小后按岛归并。查找轮椅服务点无需声明身份。申请协助、领取或归还实物仍需联系航司或现场人员。
 
 | 楼层 | 地图内容 |
 | --- | --- |
@@ -67,6 +67,13 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 原始点位来自 [原模型采用的 OSM 快照](https://github.com/LiuDecheng111/navchart-poc/blob/2a010020a30e908e9f289f1bc3687c65a82e3e85/data/china_airports_ground.geojson)。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。[原始点位](../frontend/src/indoor/osm.json)与[派生路网](../backend/navigation/t2-graph.json)按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。页面“地图说明”内也能下载。
 
+## 移动设备
+
+- 六层共 36 个设备站点。新库的 16 个行李车点和 12 个轮椅点各有 3 件，另有 8 个空车位在国内安检和国际联检前。空站可以归还，一旦有库存即可再借。地图显示可借数量，每站最多绘制 6 个三维实体。
+- 每次限借 1 件。领取和归还以服务器事务为准。站点库存约每 5 秒刷新，回到窗口或点击刷新按钮也会更新。设备有固定编号，每次领取签发新的借用凭证。仅本人能查询和更新随行设备位置。服务端只保留最新位置，归还后清除。账号最后一个会话退出或到期后，未归还设备回到借出站。
+- 助手按当前路线位置推荐同一通行区域内的站点。尚未规划时，设备面板标明参考起点。取用跳过空站，归还允许空站。估算会考虑主要隔断、入口、值机岛通道和直梯换层代价。显示的是步行距离，不包含候梯时间。推荐不预留库存。
+- 这是共享演示库存。取还操作按旅客确认的位置记账，不验证真实到站。取还点与行程间的绕行未计入登机时间，点击前进会回到行程路段。行李车在检查前归还，轮椅可随行换层。借用影响本次路线，不写入旅客健康信息。现实中的轮椅协助仍需与航司或机场确认。
+
 ## API 和计算流程
 
 启动服务后可在 [OpenAPI](http://127.0.0.1:8770/docs) 调试。POST 接口需要会话，未登录用户可先调用 `POST /api/auth/guest`，请求体为 `{}`。使用现有会话时请保留 Cookie。
@@ -78,7 +85,12 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | POST /api/v2/access/route | `origin` 与 `destination` 为 lng、lat，`crs` 为 GCJ-02，`mode` 为 driving、transit 或 walking，可选带时区的 `departure_at`，要求明确授权。返回路线折线、逐段说明、距离、持续秒数和到达时间。 |
 | POST /api/v2/t2/ticket/scan | 经同意后设置 `X-Share-With-OpenAI: true`，使用 multipart/form-data 的 `file` 字段提交单张图片。返回票面字段、可填入行程的值和核对提示。 |
 | POST /api/v2/t2/plan | 示例见下。返回 `schedule`、`distance_m`、`stages`、`step_free` 与版本。服务端会保留账号的无台阶约束。 |
-| POST /api/v2/t2/ask | `trip` 使用与 plan 相同的参数，`question` 为问题，显式传入 `share_with_model: true`。后端按账号约束重新计算行程，只发送问题和服务端生成的室内摘要。 |
+| GET /api/v2/t2/equipment | 返回共享的 `stations` 及本人的 `held`，需要会话。 |
+| POST /api/v2/t2/equipment/pickup | 提交 `station_id` 领取一件，返回库存快照。无库存或已有随行设备返回 409。 |
+| POST /api/v2/t2/equipment/move | 提交 `loan_id`、`floor`、`x`、`z` 更新 T2 模型内的位置。 |
+| POST /api/v2/t2/equipment/return | 提交 `loan_id` 和同类取还点的 `station_id`，返回库存快照。 |
+| POST /api/v2/t2/equipment/nearest | 提交 `position`（含 `floor`、`x`、`z`）及 `kind`（`trolley` 或 `wheelchair`）。按借用状态推荐领取或归还点。 |
+| POST /api/v2/t2/ask | `trip` 参数同 plan，`question` 为问题，`position` 可选。设备问题在本地查库存，可传 `share_with_model: false`。其余问题要求显式传入 `share_with_model: true`，只发送问题和服务端生成的室内摘要。 |
 | GET /api/v2/t2/graph | 下载版本化的 T2 派生路网。 |
 
 ```json
@@ -101,7 +113,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 
 调用方用高德到达时间加换乘预留得到 `start_at`。室内接口只接收入口、时间及选项，拒绝任意路网或店面坐标。时间须带时区，起点与登机截止相差不超过 24 小时。室外查询不保存到行程库，限流按 IP 和接口各 10 次/分钟。401 表示会话失效，422 表示输入或路线不可用，429 表示请求过快或配额受限，502/503/504 分别提示上游响应、配置或超时问题。
 
-`frontend/tools/export-t2.mjs` 从 `plan.ts` 导出 636 组公共区流程、272 条从换层点到机位的路径。每米为 0.4 场景单位。`backend/navigation/t2.py` 组合定向走廊、必经检查点和可选免税区路径。`backend/navigation/itinerary.py` 调用原 `algorithms.handoff.solve` 做 PAJP 时间窗与停留决策，保留每条边的路径与耗时。客户端将该结果用于时间线与地图高亮。室内图标记为 training，非实测数据。
+`frontend/tools/export-t2.mjs` 从 `plan.ts` 导出 848 组公共区流程（含行李车直梯路线）、设备站点与楼层边界、272 条从换层点到机位的路径。每米为 0.4 场景单位。`backend/navigation/t2.py` 组合定向走廊、必经检查点和可选免税区路径。`backend/navigation/itinerary.py` 调用原 `algorithms.handoff.solve` 做 PAJP 时间窗与停留决策，保留每条边的路径与耗时。客户端将该结果用于时间线与地图高亮。室内图标记为 training，非实测数据。
 
 ## 回归
 
@@ -116,4 +128,4 @@ pnpm build
 cd ..
 ```
 
-修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。先运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应及嵌入页面。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标验证三个模式，再核对真实下客点与现场接驳。
+修改室内模型后先在 frontend 运行 `pnpm t2:export`，一起提交图和构建产物并重启后端。浏览器测试另需 Python Playwright 和 Chromium。用 `python tests/browser_equipment.py` 在临时库中验证借还、移动与设备问答。另可运行 `python tests/browser_access.py`，它自启临时服务，替换高德和 AI 的响应及嵌入页面。然后对运行中的服务执行 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_t2.py` 和 `RBCC_TEST_URL=http://127.0.0.1:8770/ python tests/browser_facilities.py`。真实服务验收另需有效的 Web 服务 Key、实际网络及用户对地点传输的同意。建议用广州公共地标验证三个模式，再核对真实下客点与现场接驳。
