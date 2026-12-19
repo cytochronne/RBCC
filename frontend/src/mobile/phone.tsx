@@ -197,8 +197,13 @@ function App() {
   const [language, setLanguage] = useState<Language>(() =>
     english() ? "en" : "zh",
   );
-  const [online, enable] = useState(false),
+  const [service, setService] = useState(
+    () => host.yuntuService && { ...host.yuntuService },
+  );
+  const [localOnly, setLocalOnly] = useState(false);
+  const [paired, enable] = useState(false),
     [pair, pairing] = useState(false);
+  const online = service ? service.chat && !localOnly : paired;
   const [waiting, wait] = useState(false);
   const revision = useRef(0);
   const history = useRef<{ question: string; answer: string }[]>([]);
@@ -207,6 +212,18 @@ function App() {
     wait(false);
     history.current = [];
   }
+  useEffect(() => {
+    if (!host.yuntuService) return;
+    function sync() {
+      if (host.yuntuService) setService({ ...host.yuntuService });
+    }
+    window.addEventListener("yuntu-service", sync);
+    sync();
+    return () => window.removeEventListener("yuntu-service", sync);
+  }, []);
+  useEffect(() => {
+    history.current = [];
+  }, [service?.session, localOnly]);
   function switchLanguage() {
     const next = language === "en" ? "zh" : "en";
     document.documentElement.lang = next === "en" ? "en" : "zh-CN";
@@ -233,7 +250,23 @@ function App() {
       {tr("EN", "中文")}
     </button>
   );
-  const connectButton = offline ? (
+  const connectButton = service ? (
+    <button
+      className={"tag" + (online ? " connected" : "")}
+      onClick={() => {
+        if (service.chat) {
+          invalidate();
+          setLocalOnly(!localOnly);
+        } else service.retry();
+      }}
+    >
+      {online
+        ? tr("在线 AI", "AI on")
+        : service.checking
+          ? tr("正在连接", "Checking")
+          : tr("本机助手", "Local guide")}
+    </button>
+  ) : offline ? (
     <span className="tag">{tr("离线助手", "Offline assistant")}</span>
   ) : (
     <button
@@ -990,7 +1023,7 @@ function App() {
         ];
         return answer(result.answer, undefined, undefined, "ai");
       }
-      if (result.status === 403) {
+      if (result.status === 403 && !service) {
         enable(false);
         native("disconnect");
         history.current = [];
@@ -1163,7 +1196,8 @@ function App() {
         carrying={held?.kind}
         toggle={toggle}
         initial={initial}
-        paired={online}
+        paired={service ? service.scan : online}
+        service={service}
         close={finishSetup}
         apply={(next, visits) => {
           reset(next);
@@ -1640,6 +1674,18 @@ function App() {
           </button>
           {flightWatch.summary}
           <div ref={log} className="messages">
+            {service && online && (
+              <p className="hint">
+                {tr(
+                  "开放式提问、行程摘要和最近 4 轮在线对话会发给 " +
+                    service.provider +
+                    "。点「在线 AI」可切换到本机助手。请勿输入隐私信息。",
+                  "Open questions, your trip summary and up to 4 online turns go to " +
+                    service.provider +
+                    ". Tap AI on for local only. Avoid private details.",
+                )}
+              </p>
+            )}
             <div className="bubble guide">
               {tr(
                 "这趟行程有什么需要？我可以查附近设施、估算登机余量，或者帮你加一站。改路线前会先给你看预计到达时间。",
@@ -1838,7 +1884,31 @@ function App() {
           </div>
           <h3>{tr("云途服务", "Yuntu services")}</h3>
           <div className="sheet menu">
-            {!offline && (
+            {service && (
+              <button onClick={() => navigate(2)}>
+                <Sparkles />
+                <div>
+                  <b>
+                    {online
+                      ? tr("在线 AI", "Online AI")
+                      : tr("本机助手", "Local guide")}
+                  </b>
+                  <small>
+                    {service.scan
+                      ? tr(
+                          "可在编辑行程时识别机票",
+                          "Scan tickets when editing your trip",
+                        )
+                      : tr(
+                          "可手动填写航班信息",
+                          "Manual flight entry available",
+                        )}
+                  </small>
+                </div>
+                <ChevronRight />
+              </button>
+            )}
+            {!offline && !service && (
               <button onClick={() => pairing(true)}>
                 <Sparkles />
                 <div>
@@ -1927,7 +1997,7 @@ function App() {
           }}
         />
       )}
-      {!offline && pair && (
+      {!offline && !service && pair && (
         <Connect
           online={online}
           close={() => pairing(false)}

@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ShieldCheck, X } from "lucide-react";
 import { tr } from "../language";
-import { call, native } from "./bridge";
+import { call, native, host } from "./bridge";
 
 export function connectionError(status: number) {
+  if (host.yuntuService && [403, 503, 504].includes(status))
+    return tr(
+      "在线服务暂时不可用，可使用本机助手。",
+      "Online service unavailable. Local guidance is still available.",
+    );
   if (status === 403)
     return tr(
       "连接码不正确或已过期，请查看 Mac 终端。",

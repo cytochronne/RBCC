@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https://raw.githubusercontent.com https://*.trycloudflare.com https://*.pinggy-free.link https://*.pinggy.link https://*.pinggy.io https://*.pinggy.online https://*.pinggy.net; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Yuntu · Baiyun T2</title>
+  {{style}}
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" href="./icon-192.png"><meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Yuntu">
+<style>
+body{display:flex;flex-direction:column;height:100%;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:#fff}
+#app{position:relative;min-height:0;flex:1 1 auto;height:auto;background:#f3f6fb}
+#localbar{background:#fff;padding:4px 15px;flex:none;display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;color:var(--sub);border-bottom:1px solid var(--border)}
+#localbar span{display:flex;align-items:center;gap:7px}
+#localbar span:before{content:'';width:7px;height:7px;background:#c1842b;border-radius:100%}
+#localbar span.ok:before{background:#009670}
+#localbar button{min-height:25px;margin:0;padding:0;font-size:12px;color:var(--blue)}
+#tabs:not([hidden]){display:flex;flex:none;padding:4px 0;border-top:1px solid var(--border);background:white}
+#tabs button{color:var(--sub);flex:1;flex-direction:column;gap:2px;font-size:11px;padding:3px 1px;border-radius:0}
+#tabs button[aria-current=true]{color:var(--blue)}
+#installHelp{color:var(--ink);border:0;border-radius:21px;padding:24px;width:min(86%,355px);line-height:1.55}
+#installHelp p{margin:12px 0}#installHelp::backdrop{background:#12294e70}#installHelp button{color:white;background:var(--blue);width:100%}
+@media (min-width:660px){html{background:#e4ecf7}body{max-width:560px;margin:auto;box-shadow:0 0 40px #162d4918}}
+@supports (-webkit-touch-callout: none){input,textarea,select{font-size:16px!important}}
+</style></head>
+<body>
+<div id="localbar"><span role="status"></span><button type="button"></button></div>
+<dialog id="installHelp"><h2></h2><p></p><p></p><button type="button">OK</button></dialog>
+<script>
+{{service}}
+try { if(localStorage.getItem('yuntu-trial-lang')==='zh') document.documentElement.lang='zh-CN' } catch {}
+</script>
+  <div id="app"><div class="launch">Yuntu</div></div>
+  <nav hidden id="tabs"></nav>
+
+<script>
+(()=>{
+const $=s=>document.querySelector(s), nav=$('#tabs'), msg=$('#localbar span'), help=$('#installHelp'), link=$('#localbar button');
+const paths=['M4 4h5l3 6 7-3a2 2 0 0 1 2 4L7 17l-5-5 3-1 2 1 2-1z M4 21h16','M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15','M10 4l2 7 7 2-7 2-2 7-2-7-7-2 7-2z M19 2v6 M16 5h6','M17 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0z M3 21c0-8 18-8 18 0'];
+let tab=0,state=0;
+const zh=()=>document.documentElement.lang!=='en';
+const t=(a,b)=>zh()?b:a;
+const labels=()=>zh()?['行程','地图','助手','我的']:['Trip','Map','Assistant','Profile'];
+const buttons=paths.map((d,i)=>{
+ const b=document.createElement('button');
+ b.innerHTML='<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true" width="22" height="22"><path d="'+d+'"/></svg><span></span>';
+ b.onclick=()=>window.yuntuTab?.(i);nav.append(b);return b;
+});
+function refresh(){
+ buttons.forEach((b,i)=>{b.lastChild.textContent=labels()[i]; b.setAttribute('aria-current',String(tab===i))});
+ msg.textContent=[t('Saving for offline use…','正在保存离线数据…'),t('Ready offline','已可离线使用'),t('Offline copy unavailable','离线数据未保存')][state];
+ if (window.yuntuService.chat) {
+   msg.textContent=t('AI online','在线服务已连接')+(state===1?t(' · Ready offline',' · 已可离线使用'):'');
+ }
+ msg.classList.toggle('ok',state===1||window.yuntuService.chat);
+ link.textContent=state===2?t('Retry','重试'):t('How to save','保存方法');
+}
+link.onclick=()=>{
+ if(state===2){location.reload();return}
+ help.querySelector('h2').textContent=t('Keep Yuntu on this phone','把云途放到桌面');
+ const [p,q]=help.querySelectorAll('p');
+ p.textContent=t('On iPhone, open in Safari and tap Share → Add to Home Screen. On Android, open the Chrome menu and tap Add to Home screen.','iPhone 用 Safari 打开，点分享 → 添加到主屏幕。安卓用 Chrome 打开，点菜单 → 添加到主屏幕。');
+ q.textContent=t('Open the new icon while online. Wait for “Ready offline” before disconnecting. The trip resets on reload.','第一次从桌面打开时请保持联网，看到“已可离线使用”后再断网。刷新页面会重置演示行程。');
+ help.showModal()
+};help.querySelector('button').onclick=()=>help.close();
+window.ReactNativeWebView={postMessage(raw){
+ const {action,value,id}=JSON.parse(raw);
+ if(id!=null) return window.yuntuSend({action,value,id});
+ if(action==='setup')nav.hidden=value!=='done';
+ if(action==='tab')tab=Number(value);
+ if(action==='language'){try{localStorage.setItem('yuntu-trial-lang',value)}catch{}}
+ if(action==='share'){if(navigator.share)navigator.share({text:value}).catch(()=>{});else window.prompt(t('Copy trip','复制行程'),value)}
+
+ refresh();
+}};
+addEventListener("yuntu-service",refresh);
+refresh();
+(async()=>{
+ try{
+  const sw=navigator.serviceWorker;
+  if(!sw || !window.caches)throw Error();
+  await sw.register('./worker.js',{scope:'./'});
+  await sw.ready;
+  if(!sw.controller)await new Promise((resolve,reject)=>{sw.addEventListener('controllerchange',resolve,{once:true});setTimeout(reject,15000)});
+  const channel=new MessageChannel();
+  let timer;
+  const data=await new Promise((resolve,reject)=>{
+    timer=setTimeout(reject,8000);
+    channel.port1.onmessage=e=>resolve(e.data);
+    sw.controller.postMessage('check',[channel.port2]);
+  });
+  clearTimeout(timer);
+  state=data===true?1:2;
+ }catch{state=2}
+ refresh()
+})();
+})();
+</script>{{app}}
+
+<script>
+window.yuntuLoadModel=async()=>{
+ const response=await fetch('./airport.bin');
+ if(!response.ok)throw Error('3D model unavailable');
+ return response.arrayBuffer();
+};
+</script></body>
+</html>

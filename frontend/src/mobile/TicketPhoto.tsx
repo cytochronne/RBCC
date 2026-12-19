@@ -4,7 +4,7 @@ import { lookup } from "../indoor/plan";
 import { tr } from "../language";
 import { china, local } from "../t2/trip";
 import { connectionError } from "./Connect";
-import { call, native } from "./bridge";
+import { call, native, host } from "./bridge";
 import type { Trip } from "./journey";
 import "./ticket-photo.css";
 
@@ -156,7 +156,8 @@ export function TicketPhoto({ paired, draft, apply, lock }: Props) {
     }
   }
   async function scan() {
-    if (!photo || busy || (!paired && pin.length !== 6)) return;
+    if (!photo || busy || (!paired && (host.yuntuService || pin.length !== 6)))
+      return;
     wait(true);
     warn(0);
     try {
@@ -250,11 +251,11 @@ export function TicketPhoto({ paired, draft, apply, lock }: Props) {
         <>
           <p>
             {tr(
-              "请遮住姓名、证件号、票号和条码。确认后，这张图片将经配对主机发给 OpenAI 识别。",
-              "Hide your name, ID, ticket number and barcode. Confirming sends this image through the paired host to OpenAI.",
+              "请遮住姓名、证件号、票号和条码。确认后，这张图片将经演示主机发给 OpenAI 识别。",
+              "Hide your name, ID, ticket number and barcode. Confirming sends this image through the demo host to OpenAI.",
             )}
           </p>
-          {!paired && (
+          {!paired && !host.yuntuService && (
             <label>
               {tr(
                 "本次识别使用的 6 位连接码",
@@ -273,7 +274,7 @@ export function TicketPhoto({ paired, draft, apply, lock }: Props) {
           )}
           <button
             className="primary"
-            disabled={!paired && pin.length !== 6}
+            disabled={!paired && (!!host.yuntuService || pin.length !== 6)}
             onClick={scan}
           >
             {tr("同意并发送给 OpenAI", "Agree and send to OpenAI")}

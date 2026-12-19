@@ -25,6 +25,7 @@ import {
   type Trip,
 } from "./journey";
 import { readWishes } from "./intent";
+import type { WebService } from "./bridge";
 import { TicketPhoto } from "./TicketPhoto";
 
 type Props = {
@@ -33,6 +34,7 @@ type Props = {
   toggle: ReactNode;
   initial: boolean;
   paired?: boolean;
+  service?: WebService;
   carrying?: Kind;
   close: () => void;
   apply: (trip: Trip, stops: Stop[]) => void;
@@ -82,6 +84,7 @@ export function TripEditor({
   toggle,
   initial,
   paired = false,
+  service,
   carrying,
   close,
   apply,
@@ -270,7 +273,24 @@ export function TripEditor({
                   "Use the sample flight or enter your airline’s details below.",
                 )}
           </p>
-          {!offline && (
+          {!offline && service && !service.scan && (
+            <div className="sheet phone-scan">
+              <p className="hint" role="status">
+                {service.checking
+                  ? tr("正在连接机票识别…", "Connecting to ticket scan…")
+                  : tr(
+                      "机票识别暂不可用，可手动填入。",
+                      "Ticket scan unavailable. Enter details below.",
+                    )}
+              </p>
+              {!service.checking && (
+                <button className="ghost" onClick={service.retry}>
+                  {tr("重新连接", "Reconnect")}
+                </button>
+              )}
+            </div>
+          )}
+          {!offline && (!service || service.scan || scanning) && (
             <TicketPhoto
               paired={paired}
               draft={draft}

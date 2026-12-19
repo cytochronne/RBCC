@@ -300,6 +300,7 @@ def _share():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--phone-demo", action="store_true", help="为云途手机版二维码临时开启 AI 与读票")
     parser.add_argument("--share", action="store_true", help="通过 Cloudflare 或 Pinggy 内网穿透分享给手机")
     parser.add_argument("--domain", help="已解析到本机的校内分享域名，如 yuntu.example.edu")
     parser.add_argument("--cert", metavar="PATH", help="对应的完整 PEM 证书链文件")
@@ -317,6 +318,12 @@ def main(argv=None):
         return 1
     previous = os.umask(0o077)
     try:
+        if args.phone_demo:
+            if args.share or args.domain or args.cert or args.key or args.phone:
+                raise ConfigurationError("请单独使用 --phone-demo。")
+            from .phone.launch import start
+            start()
+            return 0
         if args.share:
             if args.phone or args.domain or args.cert or args.key:
                 raise ConfigurationError("跨网分享请单独使用 --share。")

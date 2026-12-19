@@ -1,5 +1,14 @@
 export type Result = { status: number; answer: string };
+export type WebService = {
+  chat: boolean;
+  scan: boolean;
+  provider: string;
+  checking: boolean;
+  session?: string;
+  retry: () => void;
+};
 type Host = Window & {
+  yuntuService?: WebService;
   ReactNativeWebView?: { postMessage: (data: string) => void };
   yuntuTab?: (index: number) => void;
   yuntuBack?: () => boolean;

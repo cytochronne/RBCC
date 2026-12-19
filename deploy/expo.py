@@ -18,7 +18,7 @@ from typing import Literal
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -62,9 +62,6 @@ def connect():
 
 
 def make_app(code, config):
-    from backend import deepseek, usage
-    from backend.navigation.agent_tools import retrieve
-
     failures = deque()
     lock = threading.Lock()
 
@@ -86,6 +83,23 @@ def make_app(code, config):
     @app.post("/connect")
     def ready():
         return {"ready": True}
+
+    app.include_router(model_routes(config))
+    return app
+
+
+def model_routes(config):
+    """Callers attach their own authentication before exposing these two actions."""
+    from backend import deepseek, usage
+    from backend.navigation.agent_tools import retrieve
+
+    app = APIRouter()
+
+    def budget(request):
+        # Browsers on campus can share one public IP. The Pages host assigns
+        # a separate validated session, with the same global SQLite limit.
+        subject = getattr(request.state, "demo_subject", "guest-expo")
+        return usage.Budget(connect, subject, request)
 
     @app.post("/_yuntu/scan")
     @app.post("/scan")
@@ -117,7 +131,7 @@ def make_app(code, config):
             raise HTTPException(413)
         media = tickets.image_type(image)
         try:
-            await run_in_threadpool(usage.reserve, "ticket", usage.Budget(connect, "guest-expo", request))
+            await run_in_threadpool(usage.reserve, "ticket", budget(request))
         except usage.Blocked as exc:
             raise HTTPException(429 if exc.retry_after else 503) from None
         result = review(await vision.extract(image, media, key), graph()["gate_floors"])
@@ -130,6 +144,8 @@ def make_app(code, config):
     def ask(query: Question, request: Request):
         # The phone owns progress and confirmed edits. Only the displayed summary
         # and a bounded amount of opt-in chat go to the provider.
+        if not config or not usage.enabled("chat"):
+            raise HTTPException(503)
         language = "English" if query.language == "en" else "Simplified Chinese"
         prompt = (
             "You are Yuntu, the Guangzhou Baiyun T2 travel assistant. "
@@ -154,7 +170,7 @@ def make_app(code, config):
         options = ({"max_completion_tokens": 600, "store": False} if url == deepseek.OPENAI
                    else {"max_tokens": 600, "thinking": {"type": "disabled"}})
         try:
-            usage.reserve("chat", usage.Budget(connect, "guest-expo", request))
+            usage.reserve("chat", budget(request))
             response = httpx.post(
                 url, headers={"Authorization": "Bearer " + key},
                 json={"model": model, "messages": messages, **options},

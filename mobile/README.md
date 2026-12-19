@@ -74,3 +74,22 @@ The first setup sentence is interpreted locally on the phone. The optional photo
 React Native handles tabs, language persistence, device sharing and the authenticated relay. A bundled WebView runs the phone interface, planner and Live clock. The first-person asset ships with the app and transfers to the WebView in 128 KiB chunks on request. The mobile planner owns confirmed route edits. The native app and web app have separate journey state, account and inventory scopes.
 
 After editing `frontend/src/mobile` or the 3D asset, run `pnpm build:mobile` in `frontend/` and include the generated files under `mobile/bundle/`. The EAS command runs from `mobile/` with `EAS_NO_VCS=1`. Update `mobile/.easignore` if the native client needs additional files. A local `npm run bundle` exports JavaScript bundles only.
+
+## One QR for a hosted demonstration
+
+Use [the Pages app](https://panzersaikou.github.io/model_T2/) or [display its QR](https://panzersaikou.github.io/model_T2/share.html). Students only need a modern mobile browser. On a Mac with Python 3.11 or later and Git access to `panzersaikou/model_T2`, run this from the RBCC root.
+
+```bash
+chmod 600 .env
+./Yuntu-Online.command
+```
+
+Use the same private `.env` as the Expo launcher. Set `OPENAI_API_KEY` and `RBCC_OFFLINE=0`. If configured, DeepSeek handles open questions while OpenAI handles ticket photos. Never commit that file. Keep the Mac awake with the terminal open. Press Control+C to stop. The server closes automatically after one hour. People with the public link can use the host's quota while it runs. Defaults for this launcher are 120 chat calls and 20 scans per China day, shared with the Expo usage database. Lower the caps with `RBCC_CHAT_DAILY_LIMIT` and `RBCC_TICKET_DAILY_LIMIT` in the Mac's .env. Failed provider attempts count.
+
+The Mac establishes an HTTPS tunnel and commits only the public service address, expiry, active flag and temporary verification public key to `session.json` on the model repository's `gh-pages` branch. Git preserves previous announcements. The app verifies the live host before enabling AI. A successful push may take a minute to reach Pages. If Git cannot update the site, use the temporary QR printed on the Mac. If a previous offline version is cached, reload once after the new app finishes saving.
+
+1. Choose **Continue** or **Skip preferences** to reach **Scan a ticket or boarding pass**. Use a fictional sample with identifiers obscured. Only **Agree and send to OpenAI** uploads the preview. Confirm extracted fields before applying them.
+2. Or tap **Use demo → Assistant**. When **AI on** appears, ask “How do boarding groups work?” to exercise online chat. Stop comparisons, route changes and safety checks run locally. Tap **AI on** for local chat only.
+3. The fixed QR still opens the app after the host disconnects. The cache holds app files and the T2 model only. The temporary tunnel address is for this session only.
+
+To rebuild the Pages files after changes, run `pnpm build:mobile` under `frontend`, then `python -m deploy.phone.build PATH_TO_PAGES_CHECKOUT` from the RBCC root. Preserve the QR, share page and live state when deploying. Browser regression checks run via `python tests/browser_phone_qr.py` with local test doubles.
