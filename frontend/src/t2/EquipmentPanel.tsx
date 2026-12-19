@@ -35,6 +35,14 @@ export function equipmentMessage(text: string) {
       "This loan has expired. Refresh your equipment status.",
     "未找到该取还点，请刷新地图。": "Station not found. Refresh the map.",
     "请刷新页面，重新进入行程。": "Reload the page to resume your trip.",
+    "请先步行到所选取还点，再确认借还。":
+      "Walk to the selected station before confirming.",
+    "请先在同类设备取还点归还借用的设备。":
+      "Return your current equipment at a matching station first.",
+    "该取还点不在剩余行程可达的区域，请选择沿途的取还点。":
+      "This station is outside the reachable area. Choose one along your route.",
+    "调整次数过多，请重新开始行程。":
+      "Too many changes. Please restart the trip.",
   };
   return (
     messages[text] ??
@@ -118,6 +126,10 @@ export function EquipmentPanel({
       <p className="equipment-reference">
         <MapPin />
         {floor} · {label(reference)}
+        {equipment.indoor &&
+          !blocked &&
+          !equipment.target &&
+          tr(" · 已停步", " · Walking paused")}
       </p>
       {blocked && (
         <p role="alert">
@@ -126,6 +138,17 @@ export function EquipmentPanel({
             "Stopped before security. Return your trolley to continue to the gate.",
           )}
         </p>
+      )}
+      {equipment.target && (
+        <button
+          className="equipment-all"
+          onClick={() => locate(equipment.target!)}
+        >
+          <MapPin />
+          {equipment.arrived
+            ? tr("已到站 · 确认取还", "At station · Confirm pickup or return")
+            : tr("查看本次取还点", "Show current station")}
+        </button>
       )}
       {syncFailed && (
         <p role="alert">
@@ -175,8 +198,8 @@ export function EquipmentPanel({
       </button>
       <small>
         {tr(
-          "演示库存 · 未接入室内定位。确认取还即表示已到站，设备随行程红点移动。行李车需在安检前归还。",
-          "Demo stock and simulated location. Confirm when you reach the station. Equipment follows the red dot. Return trolleys before security.",
+          "演示库存与模拟位置。进入 Live 室内行程后，选择站点并导航，到站停步后确认取还。行李车需在安检前归还。",
+          "Demo stock and location. In Live inside T2, choose a station and walk there to confirm. Return trolleys before security.",
         )}
       </small>
     </section>

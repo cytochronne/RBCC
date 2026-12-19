@@ -108,7 +108,7 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 - 六层共 38 个设备站点。新库的 16 个行李车点和 14 个轮椅点各有 3 件，另有 8 个空车位在国内安检和国际联检前。空站可以归还，一旦有库存即可再借。地图显示可借数量，每站最多绘制 6 个三维实体。
 - 每次限借 1 件。领取和归还以服务器事务为准。站点库存约每 5 秒刷新，回到窗口或点击刷新按钮也会更新。设备有固定编号，每次领取签发新的借用凭证。仅本人能查询和更新随行设备位置。服务端只保留最新位置，归还后清除。账号最后一个会话退出或到期后，未归还设备回到借出站。
 - 助手按当前路线位置推荐同一通行区域内的站点。尚未规划时，设备面板标明参考起点。取用跳过空站，归还允许空站。估算会考虑主要隔断、入口、值机岛通道和直梯换层代价。显示的是步行距离，不包含候梯时间。推荐不预留库存。
-- 这是共享演示库存。取还操作按旅客确认的位置记账，不验证真实到站。取还点与行程间的绕行未计入登机时间，点击前进会回到行程路段。行李车在检查前归还，轮椅可随行换层。借用影响本次路线，不写入旅客健康信息。现实中的轮椅协助仍需与航司或机场确认。
+- 室内 Live 先向 `recalculate` 提交 `trip`、`progress` 和 `equipment_station`，将取还点插入剩余路线。到站前不可越过该点，绕行与等待计入 ETA。确认时服务端校验签名路线、楼层和距离，完成后从当前位置续走。兼容旧版仅库存请求，未提供行程的旧调用不校验到站。演示坐标不能证明现实中的到站情况。
 
 ## API 和计算流程
 
@@ -126,9 +126,9 @@ with httpx.Client(base_url="http://127.0.0.1:8770", timeout=60) as client:
 | POST /api/v2/t2/ticket/scan | 经同意后设置 `X-Share-With-OpenAI: true`，使用 multipart/form-data 的 `file` 字段提交单张图片。返回票面字段、可填入行程的值和核对提示。 |
 | POST /api/v2/t2/plan | 示例见下。返回 `schedule`、`distance_m`、`stages`、`step_free` 与版本。服务端会保留账号的无台阶约束。 |
 | GET /api/v2/t2/equipment | 返回共享的 `stations` 及本人的 `held`，需要会话。 |
-| POST /api/v2/t2/equipment/pickup | 提交 `station_id` 领取一件，返回库存快照。无库存或已有随行设备返回 409。 |
+| POST /api/v2/t2/equipment/pickup | Live 提交 `trip`、`progress` 和 `station_id`，到站后领取一件，返回库存快照。无库存或已有随行设备返回 409。 |
 | POST /api/v2/t2/equipment/move | 提交 `loan_id`、`floor`、`x`、`z` 更新 T2 模型内的位置。 |
-| POST /api/v2/t2/equipment/return | 提交 `loan_id` 和同类取还点的 `station_id`，返回库存快照。 |
+| POST /api/v2/t2/equipment/return | Live 提交 `trip`、`progress`、`loan_id` 和同类取还点的 `station_id`，返回库存快照。 |
 | POST /api/v2/t2/equipment/nearest | 提交 `position`（含 `floor`、`x`、`z`）及 `kind`（`trolley` 或 `wheelchair`）。按借用状态推荐领取或归还点。 |
 | POST /api/v2/t2/ask | 必填 `question`，可带 `trip`（同 plan）、`position`、`road`（方式和时长）、`live`（模拟时钟与预计到达的毫秒时间戳、当前阶段）和最多四轮 `history`。设备查询在本地处理。仅当 `share_with_model: true` 且模型可用时可向模型发送问题、对话上下文、行程摘要及工具结果。可带 `flight_number`、`progress`、`candidates` 和 `selected`，返回 `answer` 及可选的 `sources`、`proposals` 等。 |
 | POST /api/v2/t2/recover | 传入同一行程的 `trip`、`progress` 和上一次规划返回的 `recovery_token`。验证通过后仅恢复服务端已签发的原始行程及进度，不采信客户端改写的路段。 |

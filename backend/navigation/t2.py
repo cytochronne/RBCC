@@ -174,8 +174,13 @@ class LiveOptions(Data):
 
 
 class Recalculate(Data):
+    equipment_station: str | None = Field(default=None, min_length=1, max_length=80)
     traffic_event: Scenario | None = None
     gate_event: GateCode | None = None
+    flight_delay_min: int | None = Field(
+        default=None, ge=1, le=180, strict=True,
+        description="Confirmed boarding cutoff extension in minutes. A departure delay alone does not qualify.",
+    )
     trip: Trip
     progress: Cursor | None = None
     proposal: str | None = Field(default=None, max_length=8192)
@@ -396,6 +401,31 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None, preview: b
     )
 
 
+def live_planner(db, request, owner, *, has_trip=True):
+    """Use the same per-session signature and accessibility inputs for routes and equipment."""
+    from . import proposals
+
+    support = accounts.support_for(db, owner)
+    carrying = equipment.held_kind(db, owner)
+    # Keep only an installation key on disk. The per-session key
+    # survives worker restarts but is revoked on logout or expiry.
+    # Pre-trip facility lookups cannot create or resume a route.
+    # Keep them available even when key storage is unavailable.
+    route_options = {}
+    if has_trip:
+        root = accounts.key_file(db, "live-routes", create=True)
+        if len(root) < 32:
+            raise HTTPException(503, "暂时无法验证行程，请稍后重试。")
+        route_options["secret"] = hmac.digest(root, accounts.digest(request).encode(), "sha256")
+    profile_wheelchair = bool(support and support.wheelchair)
+    return proposals.Planner(
+        owner, assisted=profile_wheelchair or carrying == "wheelchair", trolley=carrying == "trolley",
+        walk_mps=support.indoor_pace() if support else None,
+        profile_wheelchair=profile_wheelchair,
+        **route_options,
+    )
+
+
 def routes(connect, *, lan=False):
     from . import agent, knowledge, live_options, priority, proposals, trip_intent
 
@@ -422,25 +452,7 @@ def routes(connect, *, lan=False):
             if asking:
                 # Ten ordinary messages must not block an urgent local lookup.
                 accounts.limit(db, request, "t2-immediate" if immediate else "t2-assistant")
-            support = accounts.support_for(db, owner)
-            carrying = equipment.held_kind(db, owner)
-            # Keep only an installation key on disk. The per-session key
-            # survives worker restarts but is revoked on logout or expiry.
-            # Pre-trip facility lookups cannot create or resume a route.
-            # Keep them available even when key storage is unavailable.
-            route_options = {}
-            if has_trip:
-                root = accounts.key_file(db, "live-routes", create=True)
-                if len(root) < 32:
-                    raise HTTPException(503, "暂时无法验证行程，请稍后重试。")
-                route_options["secret"] = hmac.digest(root, accounts.digest(request).encode(), "sha256")
-        profile_wheelchair = bool(support and support.wheelchair)
-        return proposals.Planner(
-            owner, assisted=profile_wheelchair or carrying == "wheelchair", trolley=carrying == "trolley",
-            walk_mps=support.indoor_pace() if support else None,
-            profile_wheelchair=profile_wheelchair,
-            **route_options,
-        )
+            return live_planner(db, request, owner, has_trip=has_trip)
 
     @api.post("/intent", response_model_exclude_unset=True)
     def preflight(request: Request, query: trip_intent.Draft) -> trip_intent.Suggestion:
@@ -476,8 +488,18 @@ def routes(connect, *, lan=False):
         if query.drop and (not cursor or query.proposal or query.finish_stop):
             raise HTTPException(422, "请在 Live 室内行走时拖动位置。")
         try:
-            if query.traffic_event is not None:
-                if query.gate_event or query.drop or query.proposal or query.finish_stop:
+            if query.equipment_station:
+                from .equipment_route import via_station
+
+                if (query.traffic_event is not None or query.flight_delay_min is not None
+                        or query.gate_event or query.drop or query.proposal or query.finish_stop):
+                    raise HTTPException(422, "请单独选择设备取还点。")
+                with closing(connect()) as db:
+                    stock = equipment.snapshot(db, session.owner)
+                result = via_station(session, trip, cursor, stock, query.equipment_station)
+            elif query.traffic_event is not None:
+                if (query.flight_delay_min is not None or query.gate_event
+                        or query.drop or query.proposal or query.finish_stop):
                     raise HTTPException(422, "请单独切换安检客流。")
                 if cursor:
                     live_options.check_open(trip, cursor)
@@ -485,10 +507,17 @@ def routes(connect, *, lan=False):
                         raise HTTPException(409, "已进入安检，保留本次实际进度。")
                 trip = trip.model_copy(update={"traffic": query.traffic_event})
                 result = session.build(trip, cursor)
+            elif query.flight_delay_min is not None:
+                if query.gate_event or query.proposal or query.drop or query.finish_stop:
+                    raise HTTPException(422, "请单独提交新的登机截止时间。")
+                trip, result = live_options.delay_cutoff(session, trip, cursor, query.flight_delay_min)
             elif query.gate_event:
+                from .equipment_route import retain_station
+
                 if query.proposal or query.drop or query.finish_stop:
                     raise HTTPException(422, "请分开提交换口和行程选择。")
                 trip, result = live_options.gate_change(session, trip, cursor, query.gate_event)
+                result = retain_station(session, trip, cursor, result)
             elif query.proposal:
                 candidate = session.decode(trip, query.proposal)
                 if candidate["action"] != "route":

@@ -47,6 +47,7 @@ export type Proposal = {
 
 type Props = {
   open?: boolean;
+  flightUpdates?: React.ReactNode;
   position: Position;
   carrying: boolean;
   locate(id: string, fromAssistant?: boolean): void;
@@ -450,6 +451,7 @@ function Conversation(
           )}
         </div>
       )}
+      {props.flightUpdates}
       <div className="t2-question">
         <div
           className="chat-log"

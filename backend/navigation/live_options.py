@@ -10,8 +10,11 @@ from .agent_tools import Changes
 from .t2 import Cursor, Trip
 
 
-def check_open(trip: Trip, progress: Cursor | None):
-    if not progress or progress.spent_s >= sum(s.walk_s + s.service_s for s in progress.stages):
+def check_open(trip: Trip, progress: Cursor | None, *, allow_arrived=False):
+    if progress is None:
+        raise HTTPException(422, "请在 Live 室内行程中操作。")
+    total = sum(s.walk_s + s.service_s for s in progress.stages)
+    if progress.spent_s > total or (progress.spent_s == total and not allow_arrived):
         raise HTTPException(422, "请在 Live 室内行程中操作。")
     now = trip.start_at + timedelta(seconds=progress.spent_s + progress.delay_s)
     if now >= trip.cutoff_at:
@@ -19,12 +22,22 @@ def check_open(trip: Trip, progress: Cursor | None):
 
 
 def gate_change(planner, trip, progress, gate):
-    check_open(trip, progress)
+    if progress is not None:
+        check_open(trip, progress, allow_arrived=True)
     changed = proposals.change(trip, Changes(gate=gate))
     if changed.gate == trip.gate:
         raise HTTPException(409, "当前已是这个登机口，无需再次换口。")
     # Apply the same progress and accessibility rules as a confirmed Agent edit.
     return planner.calculate(trip, progress, {"fields": {"gate": changed.gate, "island": changed.island}})
+
+
+def delay_cutoff(planner, trip, progress, minutes):
+    # The airline explicitly revised boarding, possibly after the original
+    # deadline. A delayed departure alone must never extend this window.
+    updated = Trip.model_validate({
+        **trip.model_dump(), "cutoff_at": trip.cutoff_at + timedelta(minutes=minutes),
+    })
+    return updated, planner.build(updated, progress, preserve_stages=progress is not None)
 
 
 def _anchor(progress):

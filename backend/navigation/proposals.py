@@ -169,7 +169,7 @@ class Planner:
     def speed(self, trip: Trip | None) -> float:
         return walking_speed(self.assisted or self.trolley or bool(trip and trip.step_free), self.walk_mps)
 
-    def build(self, trip, cursor=None, *, drop=None, queue_s=None) -> Result:
+    def build(self, trip, cursor=None, *, drop=None, queue_s=None, preserve_stages=False) -> Result:
         from . import replan
         q = trip.model_copy(deep=True)
         # Preparation is part of the visit, never part of the signed
@@ -187,8 +187,8 @@ class Planner:
                 position=cursor.position, drop=drop, queue_s=queue_s,
             )
         result = replan.build(q, lifts_only=self.trolley and not self.assisted and not trip.step_free,
-                              progress=progress, walk_mps=self.speed(trip))
-        if q.pack_min:
+                              progress=progress, walk_mps=self.speed(trip), preserve_stages=preserve_stages)
+        if q.pack_min and not preserve_stages:
             for stage in result.stages:
                 if stage.kind == "cafe" and stage.service_s >= q.pack_min * 60:
                     stage.desc = f"咖啡 {stage.service_s // 60 - q.pack_min} 分钟，收拾行李 {q.pack_min} 分钟。"

@@ -417,6 +417,23 @@ function Station({
   const returning = held?.kind === point.kind;
   const canPickup = !held && count > 0;
   const heldName = held?.kind === "trolley" ? "行李车" : "轮椅";
+  const selected = equipment.target === point.id;
+  const reached = selected && equipment.arrived;
+  const resumeOnly = reached && equipment.resumeOnly;
+  const onWay = selected && !reached;
+  const action = !equipment.indoor
+    ? tr("请在 Live 室内行程中取还", "Available in Live inside T2")
+    : held && !returning
+      ? tr("请先归还", "Return first · ") + label(heldName)
+      : onWay
+        ? tr("正在前往此站", "On the way to this station")
+        : reached
+          ? returning
+            ? tr("确认归还并继续", "Confirm return and continue")
+            : tr("确认领取并继续", "Confirm pickup and continue")
+          : returning
+            ? tr("导航至归还点", "Walk to return point")
+            : tr("导航至领取点", "Walk to pickup point");
   return (
     <>
       <div className="poi-inventory">
@@ -439,8 +456,25 @@ function Station({
           </span>
         )}
       </div>
+      {equipment.indoor && (
+        <p className="equipment-guidance" data-arrived={reached} role="status">
+          {resumeOnly
+            ? tr(
+                "已完成取还。请点「继续行程」重新加载路线。",
+                "Stock updated. Select Continue trip to reload the route.",
+              )
+            : reached
+              ? tr(
+                  "已到站，已停步。请确认取还或继续原行程。",
+                  "You’re at the station. Confirm or continue without a change.",
+                )
+              : tr(
+                  "从当前位置步行前往，到站自动停步，确认后才更新库存。",
+                  "Walk from here. You’ll stop at the station to confirm.",
+                )}
+        </p>
+      )}
       <p>
-        {tr("请到站后再确认。", "Confirm when you reach the station. ")}
         {point.kind === "trolley"
           ? tr("行李车请在安检前归还。", "Return trolleys before security.")
           : tr(
@@ -448,25 +482,35 @@ function Station({
               "Contact your airline for wheelchair service.",
             )}
       </p>
-      {error ? (
-        <p role="alert">{equipmentMessage(error)}</p>
-      ) : (
-        notice && <p role="status">{equipmentMessage(notice)}</p>
+      {(error || notice) && (
+        <p role="alert">{equipmentMessage(notice || error)}</p>
       )}
-      <button
-        type="button"
-        className="primary poi-confirm"
-        disabled={busy || !(returning || canPickup)}
-        onClick={() =>
-          returning ? equipment.giveBack(point) : equipment.pickup(point)
-        }
-      >
-        {returning
-          ? tr("确认在此归还", "Return here")
-          : held
-            ? tr("请先归还", "Return first · ") + label(heldName)
-            : tr("确认在此领取", "Pick up here")}
-      </button>
+      {!resumeOnly && (
+        <button
+          type="button"
+          className="primary poi-confirm"
+          disabled={
+            busy || !equipment.indoor || onWay || !(returning || canPickup)
+          }
+          onClick={() =>
+            reached ? equipment.confirm(point) : equipment.visit(point)
+          }
+        >
+          {action}
+        </button>
+      )}
+      {selected && equipment.indoor && (
+        <button
+          type="button"
+          className="equipment-skip"
+          disabled={busy}
+          onClick={equipment.skip}
+        >
+          {reached
+            ? tr("继续行程", "Continue trip")
+            : tr("取消绕行", "Cancel detour")}
+        </button>
+      )}
     </>
   );
 }

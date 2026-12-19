@@ -448,6 +448,7 @@ export function liveStage(
   if (live.phase === "transfer")
     return "已抵达机场 · 前往" + (leg?.entry ?? "") + "入口";
   if (live.phase === "arrived") return "已到达登机口";
+  if (live.blocked && live.stationId) return "已到取还点 · 点击确认";
   if (live.blocked) return "请先归还行李车";
   if (!active) return "准备出发";
   // A stage includes the walk to its destination. Reaching the named
@@ -476,6 +477,7 @@ function displayLiveStage(
   if (live.phase === "transfer")
     return "At airport · Head to " + (leg?.entry ?? "") + " entrance";
   if (live.phase === "arrived") return "At the gate";
+  if (live.blocked && live.stationId) return "At station · Tap to confirm";
   if (live.blocked) return "Return your trolley first";
   if (!active) return "Ready to leave";
   const floor = active.floor + " · ";
@@ -507,6 +509,7 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
 });
 
 export function LiveBar({
+  events,
   finish,
   busy,
   live,
@@ -515,11 +518,13 @@ export function LiveBar({
   stages,
   settings,
   follow,
+  openStation,
   replay,
   restart,
   close,
   ask,
 }: {
+  events: React.ReactNode;
   finish: () => void;
   replay: () => void;
   restart?: () => void;
@@ -530,6 +535,7 @@ export function LiveBar({
   stages: Timed[];
   settings: Settings;
   follow: () => void;
+  openStation: (id: string) => void;
   close: () => void;
   ask: () => void;
 }) {
@@ -538,7 +544,8 @@ export function LiveBar({
   const current = stages[live.stageIndex];
   const margin = china(settings.cutoff_at) - live.eta;
   const late = margin <= 0,
-    tight = late || margin < settings.buffer_min * 60000;
+    tight =
+      late || (!done && margin <= Math.max(5, settings.buffer_min) * 60000);
   const label = english()
     ? displayLiveStage(live, leg, current)
     : liveStage(live, leg, current);
@@ -591,10 +598,19 @@ export function LiveBar({
           {tr("Live · 模拟", "Live · Demo")}
         </span>
         <time>{clock.format(live.clock)}</time>
+        {events}
         <button
           className="live-locate"
-          onClick={follow}
-          title={tr("定位当前行程", "Find my position")}
+          onClick={() =>
+            live.blocked && live.stationId
+              ? openStation(live.stationId)
+              : follow()
+          }
+          title={
+            live.blocked && live.stationId
+              ? tr("确认借还", "Confirm pickup or return")
+              : tr("定位当前行程", "Find my position")
+          }
         >
           <MapPin />
           {done && level + " · "}
@@ -633,9 +649,11 @@ export function LiveBar({
             title={tr("时间继续流动", "The clock keeps running")}
           >
             {live.holding ? <Play /> : <Footprints />}
-            {live.holding
-              ? tr("继续赶路", "Resume walk")
-              : tr("停留", "Stay here")}
+            {live.blocked && live.stationId
+              ? tr("等待确认", "At station")
+              : live.holding
+                ? tr("继续赶路", "Resume walk")
+                : tr("停留", "Stay here")}
           </button>
           <select
             aria-label={tr("时间倍速", "Clock speed")}

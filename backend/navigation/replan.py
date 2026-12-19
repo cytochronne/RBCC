@@ -719,7 +719,7 @@ def _schedule(q, base, stages, progress, excluded):
 
 
 def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
-          walk_mps: float | None = None) -> t2.Result:
+          walk_mps: float | None = None, preserve_stages=False) -> t2.Result:
     speed = t2.walking_speed(q.step_free, walk_mps)
     base = t2.plan(q, lifts_only=lifts_only, walk_mps=speed, preview=progress is None)
     if not progress and not q.stops:
@@ -733,8 +733,16 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
         if (previous[0].floor != q.origin or previous[-1].kind != "gate"
                 or any(s.kind == "customs" for s in previous) != q.gate.startswith("A")):
             raise HTTPException(422, "途中不能切换起点或出发区域，请重新规划。")
+        if preserve_stages:
+            # A deadline update alone must neither split the current walk nor
+            # add a previously skipped detour just because more time is available.
+            return _schedule(q, base, previous, progress, [])
         shops = {shop.name for shop in t2.SHOPS if any(s.id == shop.id for s in q.shops)}
         prefix, tail = _played(progress, stops, shops)
+        # A station arrival is a one-time hand-off. Keep the walk in history,
+        # without triggering another pickup or return after a Live rejoin.
+        prefix = [s.model_copy(update={"kind": "walk", "stop_id": None})
+                  if s.kind in ("wheelchair", "trolley") else s for s in prefix]
         if previous[-1].name != base.stages[-1].name:
             prefix = [_history(s.floor, s.path_xz, s.walk_s, s.service_s)
                       if s.kind in ("wait", "gate") else s for s in prefix]

@@ -80,6 +80,7 @@ import { demoRoutes, landmarks } from "./accessDemo";
 import { LiveBar, Overview, liveStage } from "./Journey";
 import { useLive } from "./live";
 import { useRecalculate } from "./recalculate";
+import { useFlightWatch } from "./FlightWatch";
 import { describe, label as translate, tr, type Language } from "../language";
 import { FirstPerson } from "./FirstPerson";
 import { JourneyDecisions } from "./JourneyDecisions";
@@ -229,17 +230,11 @@ export function T2App() {
   const [finding, find] = useState(false);
   const [equipmentOnly, filterEquipment] = useState(false);
   const [gearOpen, openGear] = useState(false);
-  const [atStation, confirmAt] = useState<Location>();
   const [onRoute, track] = useState(false);
-  const equipment = useEquipment(
+  const inventory = useEquipment(
     passenger?.guest ? "guest" : (passenger?.user_id ?? undefined),
-    (p) => {
-      confirmAt(p);
-      track(false);
-      show(p.f);
-    },
   );
-  const { held } = equipment;
+  const { held } = inventory;
   const [facility, highlight] = useState<Location>();
   const [fromAdvisor, markAdvisor] = useState(false);
   const [view, show] = useState<Floor>(),
@@ -291,17 +286,12 @@ export function T2App() {
       ? along(active, live.progress)
       : undefined
     : motion.position;
-  const where: Position | undefined = live.active
-    ? traveler
-    : atStation
-      ? { floor: atStation.f, x: atStation.x, z: atStation.z }
-      : onRoute
-        ? motion.position
-        : (held ?? motion.position);
+  const where: Position | undefined =
+    live.active || onRoute ? traveler : (held ?? motion.position);
   const floor = view ?? where?.floor ?? active?.floor ?? origin;
   const syncFailed = useLoanPosition(
     held?.loan_id,
-    onRoute || live.active ? traveler : undefined,
+    live.active ? traveler : undefined,
     walking,
   );
   const accessible = result?.step_free ?? step_free;
@@ -345,13 +335,13 @@ export function T2App() {
     traveler,
     held?.kind,
     journeyId,
-    (next, visits, route) => {
+    (next, visits, route, flightUpdate) => {
       adopted.current = next;
       previousTrip.current = { settings: next, shops: visits, start };
       set(next);
       choose(visits);
       receive(route);
-      ask(false);
+      if (!flightUpdate) ask(false);
       warn("");
       if (live.active) {
         changedInLive.current = true;
@@ -362,6 +352,24 @@ export function T2App() {
       }
     },
   );
+  const equipment = inventory.guidance(live, replan);
+  const flightWatch = useFlightWatch({
+    active: live.active,
+    session: journeyId,
+    gate,
+    clock: live.clock,
+    eta: live.eta,
+    cutoff: china(cutoff_at),
+    buffer: buffer_min,
+    arrived: live.phase === "arrived",
+    busy: replan.busy || !result,
+    listening: advisor,
+    ask: toggleAdvisor,
+    apply: (event) =>
+      event.kind === "gate"
+        ? replan.changeGate(event.gate, live.holding)
+        : replan.delayFlight(event.minutes),
+  });
   const now: Overlay = {
     ...overlay,
     ...(where?.floor === floor && !city ? replan.drag : {}),
@@ -427,11 +435,12 @@ export function T2App() {
       prev?.settings === settings &&
       prev.shops === shops &&
       prev.start === start;
+    // A loan-only refresh during Live must not restart entrance-based planning.
+    if (live.active && replan) return;
     motion.pause();
     if (!replan) {
       receive(undefined);
       motion.goTo(0, 0);
-      confirmAt(undefined);
       track(false);
     }
     warn("");
@@ -505,7 +514,6 @@ export function T2App() {
     show(undefined);
     aim(undefined);
     highlight(undefined);
-    confirmAt(undefined);
     peekIndoor(false);
     select(leg && !inTerminal ? "overview" : "in");
   }
@@ -516,6 +524,10 @@ export function T2App() {
     }
   }, [live.active, live.phase]);
   useEffect(() => {
+    if (live.blocked && live.stationId) {
+      locateStation(live.stationId);
+      return;
+    }
     if (
       (live.active ? live.blocked : motion.blocked) &&
       held?.kind === "trolley"
@@ -523,12 +535,11 @@ export function T2App() {
       if (traveler) aim(point([traveler.x, traveler.z]));
       showEquipment();
     }
-  }, [motion.blocked, live.blocked, live.active, held?.kind]);
+  }, [motion.blocked, live.blocked, live.stationId, live.active, held?.kind]);
   useEffect(() => {
     if (edit || account) motion.pause();
   }, [edit, account]);
   useEffect(() => {
-    confirmAt(undefined);
     track(false);
     openGear(false);
     highlight(undefined);
@@ -587,6 +598,8 @@ export function T2App() {
   }
   function showEquipment() {
     motion.pause();
+    if (equipment.indoor && !live.blocked && !live.stationId)
+      live.setHolding(true);
     highlight(undefined);
     explain(false);
     ask(false);
@@ -612,7 +625,6 @@ export function T2App() {
     select("in");
     show(undefined);
     aim(undefined);
-    confirmAt(undefined);
     track(true);
   }
   function jump(stage: Timed, atStart = false) {
@@ -635,8 +647,15 @@ export function T2App() {
       else peekIndoor(true);
     }
     motion.pause();
+    if (
+      equipment.indoor &&
+      !live.blocked &&
+      !live.stationId &&
+      (p.kind === "wheelchair" || p.kind === "trolley")
+    )
+      live.setHolding(true);
     closeGear();
-    equipment.clearNotice();
+    inventory.clearNotice();
     find(false);
     explain(false);
     ask(false);
@@ -663,6 +682,10 @@ export function T2App() {
     const startPin = id.startsWith("start-");
     const stage = stages[Number(id.replace("start-", ""))];
     if (stage) {
+      if (stage.stop_id && stage.stop_id === live.stationId) {
+        locateStation(stage.stop_id);
+        return;
+      }
       jump(stage, startPin);
     }
   }
@@ -795,18 +818,13 @@ export function T2App() {
     show(live.active && inTerminal ? undefined : origin);
   }
   const current =
-    traveler?.floor === floor &&
-    !facility &&
-    !atStation &&
-    (!held || live.active || onRoute);
+    traveler?.floor === floor && !facility && (!held || live.active || onRoute);
   const at =
     facility?.f === floor
       ? facility
-      : atStation?.f === floor
-        ? atStation
-        : where?.floor === floor
-          ? where
-          : undefined;
+      : where?.floor === floor
+        ? where
+        : undefined;
   const progress = live.active ? live.progress : motion.progress;
   const elapsed = live.active
     ? live.spent - live.indoor
@@ -1109,6 +1127,7 @@ export function T2App() {
                 live={live}
                 stages={stages}
                 replan={replan}
+                openEvents={flightWatch.openEvents}
                 previewTraffic={(traffic) => set({ ...settings, traffic })}
               />
             )}
@@ -1573,15 +1592,16 @@ export function T2App() {
               equipment={equipment}
               position={gearPosition ?? position}
               reference={
-                atStation?.name ??
-                (where
+                where
                   ? tr("旅客当前位置", "Current location")
                   : tr(
                       "以" + reference.name + "为起点",
                       "From " + translate(reference.name),
-                    ))
+                    )
               }
-              blocked={live.active ? live.blocked : motion.blocked}
+              blocked={
+                live.active ? live.blocked && !live.stationId : motion.blocked
+              }
               syncFailed={syncFailed}
               close={closeGear}
               browse={() => openDirectory(true)}
@@ -1601,6 +1621,7 @@ export function T2App() {
                 passenger?.guest ? "guest" : (passenger?.user_id ?? "anonymous")
               }
               open={advisor}
+              flightUpdates={flightWatch.summary}
               busy={replan.busy}
               journeyKey={journeyId}
               askRequest={replan.askRequest}
@@ -1679,14 +1700,17 @@ export function T2App() {
           )}
         </section>
       </div>
+      {flightWatch.overlay}
       {live.active && (
         <LiveBar
+          events={flightWatch.button}
           live={live}
           leg={leg}
           start={start}
           settings={settings}
           stages={stages}
           follow={followLive}
+          openStation={locateStation}
           close={endLive}
           replay={() => {
             newJourney();

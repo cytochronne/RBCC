@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Coffee, X, Clock3 } from "lucide-react";
+import { BellRing, Coffee, X, Clock3 } from "lucide-react";
 import { decide } from "../decision/policy";
-import { gates } from "../indoor/plan";
+
 import { tr } from "../language";
 import type { useLive } from "./live";
 import type { CoffeeOption, useRecalculate } from "./recalculate";
@@ -14,6 +14,7 @@ type Props = {
   result: Result;
   live: ReturnType<typeof useLive>;
   replan: ReturnType<typeof useRecalculate>;
+  openEvents: () => void;
   previewTraffic: (traffic: "default" | "busy") => void;
 };
 
@@ -191,7 +192,7 @@ function CoffeeChoices({
 export function JourneyDecisions(props: Props) {
   const { settings, live, result, stages, replan, previewTraffic } = props;
   const [coffee, compare] = useState<{ held: boolean }>();
-  const [gate, chooseGate] = useState("");
+
   const [error, warn] = useState("");
   const cutoff = china(settings.cutoff_at);
   const evidence = result.schedule.evidence;
@@ -287,29 +288,13 @@ export function JourneyDecisions(props: Props) {
       )}
       {indoor && !coffee && (
         <div className="decision-row">
-          <select
-            aria-label={tr("新的登机口", "New gate")}
-            value={gate}
-            onChange={(e) => chooseGate(e.target.value)}
-          >
-            <option value="">{tr("模拟换口", "Gate change")}</option>
-            {gates
-              .filter(
-                (g) => g.ref[0] === settings.gate[0] && g.ref !== settings.gate,
-              )
-              .map((g) => (
-                <option key={g.ref} value={g.ref}>
-                  {g.ref} · {g.floor}
-                </option>
-              ))}
-          </select>
           <button
             type="button"
-            disabled={!gate || replan.busy}
-            aria-label={tr("确认换口", "Confirm gate change")}
-            onClick={() => attempt(replan.changeGate(gate, live.holding))}
+            disabled={replan.busy}
+            onClick={props.openEvents}
           >
-            <ArrowRight size={15} />
+            <BellRing size={15} />
+            {tr("换口 / 延误", "Gate / delay")}
           </button>
           <button
             type="button"

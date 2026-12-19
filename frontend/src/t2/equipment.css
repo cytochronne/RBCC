@@ -68,6 +68,26 @@
   justify-content: center;
   padding: 9px;
 }
+.equipment-panel .equipment-all + .equipment-option {
+  margin-top: 10px;
+}
+.poi-equipment .equipment-guidance {
+  padding: 8px 10px;
+  background: #eef4ff;
+  color: #1b52c9;
+  border-radius: 9px;
+}
+.poi-equipment .equipment-guidance[data-arrived="true"] {
+  background: #e5f6ee;
+  color: #10654e;
+}
+.poi-equipment .equipment-skip {
+  margin-top: 7px;
+  width: 100%;
+  min-height: 38px;
+  font-size: 13px;
+  color: var(--sub);
+}
 .equipment-panel small {
   display: block;
   color: var(--sub);

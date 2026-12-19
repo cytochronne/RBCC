@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Floor, Location } from "../indoor/plan";
 import { request } from "../model";
+import { tr } from "../language";
+import type { useLive } from "./live";
+import type { useRecalculate } from "./recalculate";
 
 export type Device = "trolley" | "wheelchair";
 export const equipmentName = { trolley: "行李车", wheelchair: "轮椅" };
@@ -11,7 +14,7 @@ type Loan = Position & {
   kind: Device;
   station_id: string;
 };
-type Stock = {
+export type Stock = {
   stations: { id: string; available: number }[];
   held: Loan | null;
 };
@@ -22,20 +25,23 @@ export type Equipment = {
   error: string;
   notice: string;
   refresh(): void;
-  pickup(p: Location): void;
-  giveBack(p: Location): void;
+  indoor: boolean;
+  target?: string;
+  arrived: boolean;
+  resumeOnly?: boolean;
+  visit(p: Location): void;
+  confirm(p: Location): void;
+  skip(): void;
 };
 const base = "v2/t2/equipment";
 
-export function useEquipment(
-  owner: string | undefined,
-  onAction: (point: Location) => void,
-) {
+export function useEquipment(owner: string | undefined) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [held, hold] = useState<Loan | null>(null);
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const [notice, notify] = useState("");
+  const [committedRoute, setCommittedRoute] = useState<string>();
   const pending = useRef(false);
   const generation = useRef(0);
 
@@ -77,6 +83,7 @@ export function useEquipment(
     hold(null);
     setCounts({});
     notify("");
+    setCommittedRoute(undefined);
     fail("");
     working(false);
     pending.current = false;
@@ -93,52 +100,83 @@ export function useEquipment(
     };
   }, [refresh, owner]);
 
-  async function change(p: Location, action: "pickup" | "return") {
+  // Do not expose the new loan to Live mid-request. Its kind is part of
+  // the route revision and a direct update would invalidate the replan.
+  async function run(
+    action: (committed: (data: Stock) => void) => Promise<void>,
+    signature?: string,
+  ) {
     if (pending.current || !owner) return;
     pending.current = true;
     const token = ++generation.current;
     working(true);
     notify("");
-    fail("");
+    let committed: Stock | undefined;
     try {
-      const snapshot: Stock = await request(base + "/" + action, {
-        station_id: p.id,
-        ...(action === "return" ? { loan_id: held?.loan_id } : {}),
+      await action((data) => {
+        committed = data;
       });
-      if (token !== generation.current) return;
-      apply(snapshot);
-      notify(
-        action === "pickup"
-          ? "已领取，随行时将优先走直梯。"
-          : "已归还，本站库存已更新。",
-      );
-      onAction(p);
     } catch (e) {
       if (token !== generation.current) return;
-      fail(
-        e instanceof Error && !(e instanceof TypeError)
-          ? e.message
-          : "取还失败，请刷新库存确认。",
-      );
-      notify("请核对最新库存后重试。");
+      if (committed) setCommittedRoute(signature);
+      else
+        notify(
+          e instanceof Error && !(e instanceof TypeError)
+            ? e.message
+            : tr("暂时无法更新，请重试。", "Update failed. Try again."),
+        );
     } finally {
       if (token === generation.current) {
+        if (committed) apply(committed);
         pending.current = false;
         working(false);
       }
     }
   }
-  return {
-    counts,
-    held,
-    busy,
-    error,
-    notice,
-    refresh,
-    clearNotice: () => notify(""),
-    pickup: (p: Location) => change(p, "pickup"),
-    giveBack: (p: Location) => change(p, "return"),
-  };
+
+  function guidance(
+    live: ReturnType<typeof useLive>,
+    route: ReturnType<typeof useRecalculate>,
+  ): Equipment {
+    const indoor = !!route.progress && !route.expired;
+    const target = live.stationId;
+    const arrived = !!target && live.blocked;
+    const resumeOnly =
+      !!committedRoute && committedRoute === route.progress?.route_sig;
+    return {
+      counts,
+      held,
+      busy: busy || route.busy,
+      error,
+      notice,
+      refresh,
+      indoor,
+      target,
+      arrived,
+      resumeOnly,
+      visit(p) {
+        if (indoor) run(() => route.visitStation(p.id));
+      },
+      confirm(p) {
+        if (
+          resumeOnly ||
+          !indoor ||
+          !arrived ||
+          target !== p.id ||
+          (held ? held.kind !== p.kind : !(counts[p.id] > 0))
+        )
+          return;
+        run(
+          (commit) => route.confirmStation(p.id, held?.loan_id, commit),
+          route.progress?.route_sig,
+        );
+      },
+      skip() {
+        if (indoor && target) run(() => route.visitStation());
+      },
+    };
+  }
+  return { held, guidance, clearNotice: () => notify("") };
 }
 
 // Only publish movement during route traversal, never on map pan or floor browsing.

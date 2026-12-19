@@ -36,7 +36,8 @@ Use only a host you trust with the code and online questions. The host address a
 - Compare routes to T2, then select **Start Live** or begin at T2. Use the Map tab to switch between 2D, 2.5D and first-person 3D. Drag the marker in a map view. **Stay here** pauses the passenger. **Pause clock** stops simulated time.
 - Ask “I need a restroom now” or “Add a 10 minute coffee stop”. Review the proposed arrival time and confirm changes.
 - Switch languages from the main tabs. The phone remembers the language. Previous messages stay in their original language.
-- Use the facilities directory to pick up or return equipment at a matching station. Phone inventory, location, queues and travel times are simulated.
+- Use **Flight demo** beside the Live clock to simulate a gate change or flight delay now or after 1, 5 or 10 simulated minutes. Only an explicit change to the boarding cutoff gives you more time. The assistant shows risk warnings in the foreground, even offline.
+- From an indoor Live route, find a wheelchair or trolley and select **Walk to pickup point**. Confirm at the station. Repeat for returns. Inventory resets between Live trips. Locations, queues, flight events and travel times are simulated.
 
 ## Hosting and privacy
 

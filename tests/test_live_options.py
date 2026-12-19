@@ -66,7 +66,6 @@ class LiveOptionsTest(unittest.TestCase):
         self.post("recalculate", {**self.pos, "gate_event": "A145"}, 422)
         self.post("recalculate", {**self.pos, "gate_event": "B268"}, 409)
         self.post("recalculate", {**self.pos, "gate_event": "B155", "finish_stop": True}, 422)
-        self.post("recalculate", {"trip": self.trip, "gate_event": "B155"}, 422)
         token = self.post("coffee-options", self.pos)["options"][1]["token"]
         new = self.post("recalculate", {**self.pos, "gate_event": "B155"})
         self.post("recalculate", {**self.frame(**new), "proposal": token}, 409)
@@ -79,6 +78,59 @@ class LiveOptionsTest(unittest.TestCase):
         tampered = self.frame(self.trip, self.plan)
         tampered["progress"]["stages"][0]["walk_s"] += 1
         self.post("coffee-options", tampered, 409)
+
+    def test_outdoor_events_rebuild_indoor_plan_and_cross_midnight(self):
+        trip = {**self.trip, "start_at": "2026-12-20T22:35:00+08:00",
+                "cutoff_at": "2026-12-20T23:45:00+08:00"}
+        changed = self.post("recalculate", {"trip": trip, "gate_event": "B155"})
+        self.assertEqual(changed["trip"]["gate"], "B155")
+        self.assertEqual(changed["trip"]["cutoff_at"], trip["cutoff_at"])
+        self.assertEqual(changed["result"]["stages"][-1]["floor"], "4F")
+        later = self.post("recalculate", {"trip": changed["trip"], "flight_delay_min": 30})
+        self.assertEqual(later["trip"]["cutoff_at"], "2026-12-21T00:15:00+08:00")
+        self.assertEqual(later["trip"]["start_at"], trip["start_at"])
+        self.assertEqual(later["result"]["schedule"], self.post("plan", later["trip"])["schedule"])
+        self.assertIsNotNone(later["result"]["schedule"]["evidence"]["latest_full_at"])
+
+    def test_explicit_cutoff_extension_keeps_signed_walk_and_wait(self):
+        waiting = self.frame(self.trip, self.plan, delay=67)
+        later = self.post("recalculate", {**waiting, "flight_delay_min": 30})
+        self.assertEqual(later["trip"]["cutoff_at"], "2026-12-20T15:15:00+08:00")
+        result = later["result"]
+        self.assertNotEqual(result["route_sig"], self.plan["route_sig"])
+        self.assertEqual(result["stages"], self.plan["stages"])
+        schedule = result["schedule"]
+        self.assertEqual(schedule["margin_s"], self.plan["schedule"]["margin_s"] + 1800 - 67)
+        self.assertEqual(schedule["evidence"]["delay_s"], 67)
+        self.assertEqual(schedule["evidence"]["remaining_s"], schedule["elapsed_s"] - 1692)
+        self.assertIsNone(schedule["evidence"]["latest_full_at"])
+        self.post("recalculate", {**waiting, "trip": later["trip"], "gate_event": "B155"}, 409)
+        changed = self.post("recalculate", {**self.frame(**later, delay=67), "gate_event": "B155"})
+        self.assertEqual(changed["trip"]["cutoff_at"], later["trip"]["cutoff_at"])
+
+    def test_arrived_gate_change_restarts_at_old_gate_after_extension(self):
+        elapsed = self.plan["schedule"]["elapsed_s"]
+        delay = 4200 - elapsed
+        at_gate = self.frame(self.trip, self.plan, spent=elapsed, delay=delay)
+        self.post("recalculate", {**at_gate, "gate_event": "B155"}, 409)
+        later = self.post("recalculate", {**at_gate, "flight_delay_min": 60})
+        self.assertEqual(later["result"]["schedule"]["margin_s"], 3600)
+        current = self.frame(**later, spent=elapsed, delay=delay)
+        self.post("coffee-options", current, 422)
+        changed = self.post("recalculate", {**current, "gate_event": "B155"})
+        prefix = len(self.plan["stages"])
+        stages = changed["result"]["stages"]
+        self.assertEqual(stages[prefix]["path_xz"][0], self.plan["stages"][-1]["path_xz"][-1])
+        self.assertEqual(sum(s["kind"] == "security" for s in stages), 1)
+        self.assertEqual(sum(s["kind"] == "gate" for s in stages), 1)
+        self.assertEqual(stages[-1]["floor"], "4F")
+        self.assertGreater(changed["result"]["schedule"]["evidence"]["remaining_s"], 0)
+
+    def test_delay_must_be_an_explicit_single_event(self):
+        for invalid in (0, -1, 181, True, 1.5, "10"):
+            self.post("recalculate", {**self.pos, "flight_delay_min": invalid}, 422)
+        for other in ({"gate_event": "B155"}, {"traffic_event": "default"}, {"finish_stop": True}):
+            self.post("recalculate", {**self.pos, "flight_delay_min": 10, **other}, 422)
 
     def test_gate_event_keeps_preference_and_completed_controls(self):
         before = self.post("coffee-options", self.pos)["options"][1]

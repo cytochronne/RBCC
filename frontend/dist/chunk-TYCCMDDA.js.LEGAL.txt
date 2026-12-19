@@ -66,6 +66,7 @@ lucide-react/dist/esm/icons/arrow-left.js:
 lucide-react/dist/esm/icons/arrow-up-right.js:
 lucide-react/dist/esm/icons/baby.js:
 lucide-react/dist/esm/icons/baggage-claim.js:
+lucide-react/dist/esm/icons/bell-ring.js:
 lucide-react/dist/esm/icons/book-open.js:
 lucide-react/dist/esm/icons/cable.js:
 lucide-react/dist/esm/icons/car-front.js:

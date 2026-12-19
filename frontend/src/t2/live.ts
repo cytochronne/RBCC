@@ -14,9 +14,18 @@ export function liveRoute(
   const outdoor = Math.max(0, (arrival - departure) / 1000);
   const indoor = outdoor + Math.max(0, (start - arrival) / 1000);
   const duration = indoor + (stages.at(-1)?.end ?? 0);
-  const control = trolley
-    ? stages.findIndex((s) => s.kind === "customs" || s.kind === "security")
-    : -1;
+  // Stop at the exact end of the walk even if a high-speed tick or a seek
+  // spans multiple stages. A confirmed or cancelled stop becomes history.
+  const control = stages.findIndex(
+    (s) =>
+      (!!s.stop_id && (s.kind === "trolley" || s.kind === "wheelchair")) ||
+      (trolley && (s.kind === "customs" || s.kind === "security")),
+  );
+  const target = stages[control];
+  const stationId =
+    target?.kind === "wheelchair" || target?.kind === "trolley"
+      ? target.stop_id || undefined
+      : undefined;
   const barrier =
     control < 0
       ? Infinity
@@ -46,6 +55,7 @@ export function liveRoute(
       s.next_floor,
       s.walk_s,
       s.service_s,
+      s.stop_id,
     ]),
   );
   return {
@@ -57,6 +67,7 @@ export function liveRoute(
     duration,
     stages,
     control,
+    stationId,
     barrier,
   };
 }
@@ -121,6 +132,7 @@ export function liveView(state: State) {
     running,
     holding,
     blocked,
+    stationId: active ? route.stationId : undefined,
     spent,
     seekRevision: state.seekRevision,
     indoor,
@@ -139,7 +151,14 @@ export function liveView(state: State) {
 // two escalators and shift every later stage. Preserve service progress too.
 function remap(state: State, route: Route) {
   const { spent, route: old } = state;
-  if (spent < old.indoor || old.stages === route.stages) return spent;
+  // Committing a loan changes the trolley barrier on the same anchored
+  // schedule. Do not rematch repeated milestones and move the passenger.
+  if (
+    spent < old.indoor ||
+    old.stages === route.stages ||
+    old.schedule === route.schedule
+  )
+    return spent;
   if (spent >= old.duration && spent < old.barrier) return route.duration;
   const index = stageAt(old, spent);
   const from = old.stages[index];
@@ -208,8 +227,20 @@ export function liveReducer(prev: State, action: Action): State {
     // name or restart at the entrance on a confirmed change of gate.
     const { route, spent, hold } = action;
     const state = advance(prev, at);
+    // A new gate can be announced while waiting at the old one. Only
+    // restart a clock stopped by arrival, never a user's mid-trip pause.
+    const leavingGate =
+      state.active &&
+      state.spent >= state.route.duration &&
+      spent < route.duration;
     return locate(
-      { ...state, route, holding: hold, at },
+      {
+        ...state,
+        route,
+        holding: hold,
+        running: state.running || leavingGate,
+        at,
+      },
       Math.min(spent, route.duration, route.barrier),
       state.elapsed,
     );

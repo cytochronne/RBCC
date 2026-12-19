@@ -276,7 +276,7 @@ export function nearest(
 }
 // Split the current leg at the red dot, preserving distance walked and any
 // service already consumed. The next route returns to the same point.
-function split(stages: Timed[], i: number, spent: number) {
+export function split(stages: Timed[], i: number, spent: number) {
   const s = stages[i],
     at = location(s, spent),
     elapsed = Math.max(0, spent - s.start);
@@ -374,6 +374,9 @@ export function changeGate(
   for (let j = Math.max(i, security + 1); j < stages.length; j++) {
     const s = stages[j];
     if (
+      s.kind === "wheelchair" ||
+      s.kind === "trolley" ||
+      s.kind === "equipment" ||
       (s.stop_id && points.get(s.stop_id)?.optional) ||
       (j === i && s.next_floor && spent >= s.start + s.walk_s)
     )

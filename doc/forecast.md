@@ -10,7 +10,8 @@
 | --- | --- | --- |
 | `plan` | 行程可带 `traffic`，取值 `default` 或 `busy` | 常规或繁忙模拟情景。结果中每个安检步骤的 `service_s` 已包含 `queue_s`，前端不要再加一次。 |
 | `recalculate` | `trip`、`progress` 以及 `traffic_event` | 进入安检前可以切换客流。已入队或曾中断排队的旅客保留本次办理进度。 |
-| `recalculate` | `trip`、`progress` 以及 `gate_event` | 同一出发分区内换口。从当前位置续接，保留已到达的值机岛和已完成关卡。 |
+| `recalculate` | `trip`、`gate_event`，入楼后加 `progress` | 同一出发分区内换口。未入楼时更新室内计划，已到原登机口时从原登机口续走。保留已办理的值机和安检。 |
+| `recalculate` | `trip`、`flight_delay_min`，入楼后加 `progress` | 模拟航司明确通知登机截止顺延 1 至 180 分钟，按整数分钟累加。仅获知起飞延误时请保留原截止。未入楼时重新计算最晚入楼时间，入楼后保留路线和进度，刷新余量。 |
 | `coffee-options` | `trip`、`progress` 以及 `pack_min`，取 0 或 3 | 依次比较咖啡 20 分钟、5 分钟和直接前往登机口。收拾行李的时间只计入前两个选项。各方案返回预计抵达时刻、余量和确认令牌，无法构造的选项给出错误。 |
 | `recalculate` | `trip`、最新 `progress` 和 `proposal`，其值取所选方案的 `token` | 乘客在原地考虑时可增加 `delay_s`。若位置、路线、时长发生变化或已无法及时抵达，需重新比较。 |
 | `ask`、`intent`、`equipment/nearest` | 可在请求体指定 `locale` 为 `en` 或 `zh` | 语言选择与路线签名独立。原始地点名称和部分本地资料保留中文，方便在地图和现场对照。 |

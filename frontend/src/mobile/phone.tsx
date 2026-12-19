@@ -44,14 +44,23 @@ import { FloorMap } from "../t2/FloorMap";
 import { CityMap } from "../t2/CityMap";
 import { FacilityPreview, FacilitySearch } from "../t2/Facilities";
 import { GateChange } from "./GateChange";
+import { useFlightWatch } from "../t2/FlightWatch";
 import { TripEditor } from "./TripEditor";
 import { category, stopMinutes } from "./intent";
+import {
+  cancelStation,
+  equipmentRoute,
+  finishStation,
+  inventory,
+  station,
+} from "./equipmentRoute";
 import type { Equipment } from "../t2/equipment";
 import { useLive } from "../t2/live";
-import { china, time as cnTime, point, type Timed } from "../t2/trip";
+import { china, local, time as cnTime, point, type Timed } from "../t2/trip";
 import {
   connect,
   defaultTrip,
+  changeGate,
   divert,
   end,
   journey,
@@ -100,12 +109,21 @@ const allowance = (n: number) =>
         Math.floor(n / 60000) + " min left",
       );
 const node = (t: Timed) => points.get(t.stop_id ?? "");
-function Player({ live, jump }: { live: Live; jump: () => void }) {
+function Player({
+  live,
+  jump,
+  events,
+}: {
+  live: Live;
+  jump: () => void;
+  events: React.ReactNode;
+}) {
   const arrived = live.phase === "arrived";
   return (
     <div className="player">
       <div className="line">
         <b className="clock">{clock(live.clock)}</b>
+        {events}
         <input
           aria-label={tr("行程进度", "Trip progress")}
           type="range"
@@ -236,16 +254,15 @@ function App() {
     welcome(false);
   }
   const [manual, override] = useState<Timed[]>();
-  const [stock, setStock] = useState<Record<string, number>>(initialStock);
-  const [held, hold] = useState<Equipment["held"]>(null);
-  const info = useMemo(
-    () => journey(trip, stops, held?.kind),
-    [trip, stops, held?.kind],
-  );
-  const { list, leg, start, cutoff } = info;
-  const stages = manual ?? info.stages;
-  const live = useLive(leg, start, stages, held?.kind === "trolley");
+  const base = useMemo(() => journey(trip, stops), [trip, stops]);
+  const { list, leg, start, cutoff } = base;
+  const stages = manual ?? base.stages;
+  const projected = useMemo(() => inventory(stages, Infinity).held, [stages]);
+  const live = useLive(leg, start, stages, projected?.kind === "trolley");
   const spent = live.spent - live.indoor;
+  const { held, stock, pending } = inventory(stages, spent);
+  const atStation = !!pending && live.blocked && live.stationId === pending.id;
+  const info = held?.kind === "wheelchair" ? { ...base, mps: 0.8 } : base;
   const step = stages[live.stageIndex] ?? stages[0];
   const indoor = live.active && live.phase === "indoor",
     arrived = live.active && live.phase === "arrived";
@@ -267,7 +284,9 @@ function App() {
     live.setHolding(gatePreview?.holding ?? false);
     previewGate(undefined);
   }
-  const late = margin < trip.buffer * 60000;
+  const late =
+    margin <= 0 ||
+    (!arrived && margin <= Math.max(live.active ? 5 : 0, trip.buffer) * 60000);
   const screening = stages.find((s) => s.kind === "security");
   const [selected, select] = useState<Location>();
   const [level, levelTo] = useState<Floor>();
@@ -279,6 +298,7 @@ function App() {
   const [query, write] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const wasHolding = useRef(false);
+  const [dragging, setDragging] = useState(false);
   const askRef = useRef<HTMLInputElement>(null);
   const floor = level ?? step.floor;
   const cameraView = {
@@ -286,7 +306,11 @@ function App() {
     t2: model,
     gate: floor === gateFloor(trip.gate) ? trip.gate : "",
   };
-  const onRoute = !selected && (indoor || arrived) && floor === step.floor;
+  const previewStation = !!selected && station(selected);
+  const onRoute =
+    (!selected || previewStation) &&
+    (indoor || arrived) &&
+    floor === step.floor;
   const served = spent - step.start - step.walk_s;
   const city =
     area === "city" ||
@@ -304,13 +328,16 @@ function App() {
   }
   function openPoint(p: Location) {
     navigate(1);
-    levelTo(p.f);
+    levelTo(indoor && station(p) ? undefined : p.f);
     select(p);
     setArea("inside");
   }
   const focus = useMemo(
-    () => (selected ? [selected.x, 0, selected.z] : undefined),
-    [selected],
+    () =>
+      selected && !(indoor && station(selected))
+        ? [selected.x, 0, selected.z]
+        : undefined,
+    [selected, indoor],
   );
   function back() {
     if (gatePreview) cancelGate();
@@ -343,20 +370,6 @@ function App() {
     native("setup", edit ? "open" : "done");
   }, [edit]);
   useEffect(() => {
-    if (!document.hidden && live.active && live.running && late)
-      notify(
-        margin <= 0
-          ? tr(
-              "预计晚到，请联系航司确认改签。",
-              "You may miss boarding. Ask your airline about rebooking.",
-            )
-          : tr(
-              "时间紧，请优先前往登机口。",
-              "Time is tight. Go straight to the gate.",
-            ),
-      );
-  }, [late, margin <= 0, live.active]);
-  useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => notify(""), 3300);
     return () => clearTimeout(timer);
@@ -366,6 +379,7 @@ function App() {
   }, [tab, messages]);
   useEffect(() => {
     if (!live.active) {
+      setDragging(false);
       override(undefined);
       follow();
     }
@@ -391,7 +405,9 @@ function App() {
   const current = arrived
     ? tr("已到达 ", "At gate ") + trip.gate
     : live.blocked
-      ? tr("安检前归还行李车", "Return your trolley before security")
+      ? atStation
+        ? tr("已到站 · ", "At station · ") + label(pending.name)
+        : tr("安检前归还行李车", "Return your trolley before security")
       : indoor
         ? (live.holding
             ? tr("已停留 · ", "Paused · ")
@@ -409,10 +425,15 @@ function App() {
   const suggestion = arrived
     ? tr("请核对现场航显和登机通知", "Check the displays for boarding updates.")
     : live.blocked
-      ? tr(
-          "打开取还点并确认归还，再继续前进",
-          "Select a trolley station and confirm your return to continue.",
-        )
+      ? atStation
+        ? tr(
+            "请在地图确认取还，或跳过此站。",
+            "Confirm the handover on the map or skip this stop.",
+          )
+        : tr(
+            "打开取还点并确认归还，再继续前进",
+            "Select a trolley station and confirm your return to continue.",
+          )
       : indoor
         ? step.floor + " · " + describe(step)
         : live.active
@@ -437,7 +458,53 @@ function App() {
     override(next);
     follow();
   }
+  const flightWatch = useFlightWatch({
+    active: live.active,
+    clock: live.clock,
+    eta,
+    cutoff,
+    gate: trip.gate,
+    arrived,
+    buffer: trip.buffer,
+    busy: !!gatePreview || dragging,
+    listening: tab === 2,
+    ask: () => navigate(2),
+    apply: (event) => {
+      if (event.kind === "gate") {
+        if (live.clock >= cutoff)
+          throw Error(
+            tr(
+              "已过截止，请先核实新截止时间。",
+              "Confirm a revised boarding cutoff first.",
+            ),
+          );
+        const next = changeGate(
+          trip,
+          event.gate,
+          stages,
+          live.stageIndex,
+          spent,
+          projected?.kind === "wheelchair" ? 0.8 : base.mps,
+          projected?.kind,
+        );
+        if (!next)
+          throw Error(
+            tr("没有找到可通行的路线。", "No accessible route found."),
+          );
+        applyRoute(next, live.holding);
+        setTrip({ ...trip, gate: event.gate });
+      } else {
+        invalidate();
+        // A later cutoff changes available time, not walking history.
+        setTrip({ ...trip, cutoff: local(cutoff + event.minutes * 60000) });
+      }
+      say((prev) =>
+        prev.map((m) => (m.proposal ? { ...m, proposal: undefined } : m)),
+      );
+    },
+  });
   function drag(x: number, z: number) {
+    setDragging(false);
     const path = connect(step.floor, here, [x, z]);
     if (
       !path ||
@@ -484,15 +551,19 @@ function App() {
     ...(indoor && floor === step.floor && !live.blocked
       ? {
           onDragStart: () => {
+            setDragging(true);
             wasHolding.current = live.holding;
             live.setHolding(true);
           },
-          onDragCancel: () => live.setHolding(wasHolding.current),
+          onDragCancel: () => {
+            setDragging(false);
+            live.setHolding(wasHolding.current);
+          },
           onDrop: drag,
         }
       : {}),
   };
-  if (selected)
+  if (selected && selected.f === floor)
     overlay.pins.unshift({
       name: selected.name,
       id: "poi:" + selected.id,
@@ -503,52 +574,111 @@ function App() {
     const p = points.get(id.replace(/^poi:/, ""));
     if (p) openPoint(p);
   }
+  function routeTo(p: Location) {
+    return equipmentRoute(
+      trip,
+      stages,
+      live.stageIndex,
+      spent,
+      p,
+      live.blocked,
+    );
+  }
+  function bestStation(kind: Kind) {
+    return model.points
+      .filter((p) => p.kind === kind)
+      .flatMap((p) => {
+        const result = routeTo(p);
+        return result ? [{ p, eta: result.eta }] : [];
+      })
+      .sort((a, b) => a.eta - b.eta)[0];
+  }
+  function returnPoint() {
+    if (!held) return;
+    const nearest = bestStation(held.kind);
+    if (nearest) openPoint(nearest.p);
+    else
+      notify(
+        tr(
+          "当前没有可达的归还点，请咨询工作人员。",
+          "No return station is reachable here. Please ask staff for assistance.",
+        ),
+      );
+  }
   const equipment: Equipment = {
     counts: stock,
     held,
     busy: false,
     error: "",
-    notice: tr("本机模拟库存", "Demo inventory on this phone"),
+    notice: !live.active
+      ? tr(
+          "选择后将从 T2 入口开始 Live。",
+          "Start Live at the T2 entrance to reach this station.",
+        )
+      : "",
     refresh: () => notify(tr("库存已更新", "Inventory refreshed")),
-    pickup(p) {
-      if (
-        held ||
-        !stock[p.id] ||
-        (p.kind !== "wheelchair" && p.kind !== "trolley")
-      )
-        return;
-      if (live.active) {
+    indoor: !live.active || indoor,
+    target: pending?.id,
+    arrived: atStation,
+    visit(p) {
+      if (live.active && !indoor) return;
+      if (pending) return openPoint(pending);
+      const next = routeTo(p);
+      if (!next) {
         notify(
           tr(
-            "请先结束 Live，再选择随行设备。",
-            "End Live before picking up equipment.",
+            "当前无法到达该站，请在助手中查找可达的取还点。",
+            "This station is unreachable. Ask the assistant for a reachable station.",
           ),
         );
         return;
       }
-      setStock({ ...stock, [p.id]: stock[p.id] - 1 });
-      hold({
-        id: "01",
-        loan_id: "demo",
-        station_id: p.id,
-        kind: p.kind,
-        floor: p.f,
-        x: p.x,
-        z: p.z,
-      });
+      if (!live.active) {
+        invalidate();
+        startTrip(true);
+        live.anchor(next.stages, live.indoor, false);
+        override(next.stages);
+      } else {
+        applyRoute(next.stages);
+        navigate(1);
+      }
       notify(
         tr(
-          "已领取，换层优先使用直梯。",
-          "Picked up. Lifts will be used between floors.",
+          "已加入取还点，到站后请确认。",
+          "Station added. Confirm when you arrive.",
         ),
       );
     },
-    giveBack(p) {
-      if (!held || p.kind !== held.kind) return;
-      setStock({ ...stock, [p.id]: stock[p.id] + 1 });
-      hold(null);
-      notify(tr("已归还设备", "Equipment returned"));
-      follow();
+    confirm(p) {
+      if (
+        !atStation ||
+        p.id !== pending.id ||
+        (held ? held.kind !== p.kind : !stock[p.id])
+      )
+        return;
+      const next = finishStation(stages, live.stageIndex, spent, p);
+      if (!next) return;
+      applyRoute(next);
+      notify(
+        held
+          ? tr(
+              "已归还，本站库存已更新。",
+              "Equipment returned. Station stock updated.",
+            )
+          : tr("已领取，换层将使用直梯。", "Picked up. Your route uses lifts."),
+      );
+    },
+    skip() {
+      if (!pending) return;
+      const next = cancelStation(stages, live.stageIndex, spent, info.mps);
+      if (!next) return;
+      applyRoute(next);
+      notify(
+        tr(
+          "已取消取还，库存不变。",
+          "Handover cancelled. Inventory unchanged.",
+        ),
+      );
     },
   };
   function closest(kind: Kind) {
@@ -660,7 +790,7 @@ function App() {
             "You cannot change between domestic and international areas. Check your flight details.",
           ),
         );
-      if (live.active && !arrived) {
+      if (live.active && live.clock < cutoff) {
         answer(
           tr("请确认新的登机口。", "Review the new gate before confirming."),
         );
@@ -699,28 +829,44 @@ function App() {
       );
     }
     if (kind === "wheelchair" || kind === "trolley") {
-      const p =
-        closest(kind)?.place ??
-        (!indoor
-          ? model.points.find(
-              (p) => p.kind === kind && stock[p.id] && p.f === step.floor,
-            )
-          : undefined);
+      if (arrived)
+        return answer(tr("本次行程已结束。", "This trip is complete."));
+      if (pending)
+        return answer(
+          label(pending.name) +
+            tr(" · 到站后请确认取还。", " · Confirm at the station."),
+          pending,
+        );
+      if (held && held.kind !== kind)
+        return answer(
+          tr(
+            "请先归还正在使用的设备。",
+            "Return your current equipment first.",
+          ),
+        );
+      const best = bestStation(kind);
+      if (!best)
+        return answer(
+          tr(
+            "当前位置没有可达的取还点，请联系现场工作人员。",
+            "No station is reachable from here. Ask airport staff for assistance.",
+          ),
+        );
+      const { p, eta } = best;
       return answer(
-        p
-          ? p.f +
-              " · " +
-              label(p.name) +
-              tr(
-                "，示例库存 " + stock[p.id] + " 件。请到站后确认领取。",
+        p.f +
+          " · " +
+          label(p.name) +
+          " · " +
+          mins(eta - Math.max(0, spent)) +
+          (held
+            ? tr("，到站后确认归还。", " · Confirm return at the station.")
+            : tr(
+                "，示例库存 " + stock[p.id] + " 件，到站后确认领取。",
                 " · " +
                   stock[p.id] +
-                  " available in the demo. Confirm pickup at the station.",
-              )
-          : tr(
-              "本区暂无可用设备，请搜索其他楼层。",
-              "No equipment available in this area. Try another floor.",
-            ),
+                  " available in the demo. Confirm pickup on arrival.",
+              )),
         p,
       );
     }
@@ -1027,6 +1173,7 @@ function App() {
     );
   return (
     <main className="phone">
+      {flightWatch.overlay}
       {tab === 0 && (
         <section className="scroll">
           <header>
@@ -1072,11 +1219,14 @@ function App() {
                 </span>
               </b>
               <button
-                disabled={arrived}
-                onClick={() => (live.active ? offerGate() : editing(true))}
+                onClick={() =>
+                  live.active ? flightWatch.openEvents() : editing(true)
+                }
               >
                 <Pencil />
-                {live.active ? tr("换口", "Change gate") : tr("调整", "Edit")}
+                {live.active
+                  ? tr("换口 / 延误", "Gate / delay")
+                  : tr("调整", "Edit")}
               </button>
             </div>
             <div className="flight">
@@ -1210,8 +1360,8 @@ function App() {
           <div className="sheet timeline">
             {stages.map((s, i) => {
               if (!s.stop_id) return null;
-              const Icon = icons[s.kind as Kind] ?? MapPin,
-                elapsed = live.active && spent >= s.end;
+              const Icon = icons[node(s)?.kind ?? (s.kind as Kind)] ?? MapPin,
+                elapsed = live.active && spent >= s.end && !station(s);
               return (
                 <button
                   className={elapsed ? "done" : ""}
@@ -1338,7 +1488,7 @@ function App() {
                 progress={onRoute ? live.progress : 0}
                 floor={floor}
                 position={
-                  selected
+                  selected && !onRoute
                     ? [selected.x, selected.z]
                     : onRoute
                       ? here
@@ -1371,7 +1521,9 @@ function App() {
                 overlay={overlay}
                 onPick={pick}
                 focusPoint={focus}
-                walking={indoor && live.running && !live.holding}
+                walking={
+                  indoor && live.running && !live.holding && !live.blocked
+                }
               />
             ) : (
               <Scene
@@ -1379,7 +1531,9 @@ function App() {
                 overlay={overlay}
                 onPick={pick}
                 focusPoint={focus}
-                walking={indoor && live.running && !live.holding}
+                walking={
+                  indoor && live.running && !live.holding && !live.blocked
+                }
                 back={() => setViewMode("2D")}
               />
             )}
@@ -1412,14 +1566,41 @@ function App() {
               </div>
               <Navigation />
             </button>
-            {live.blocked && (
-              <button className="warning" onClick={() => find(true)}>
-                {tr("查找行李车归还点", "Find a trolley return station")}{" "}
+            {atStation && (
+              <div className="actions">
+                <button
+                  className="main"
+                  onClick={() => equipment.confirm(pending)}
+                >
+                  <Check />
+                  {held
+                    ? tr("确认归还", "Return here")
+                    : tr("确认领取", "Pick up here")}
+                </button>
+                <button onClick={equipment.skip}>{tr("跳过", "Skip")}</button>
+              </div>
+            )}
+            {indoor && pending && !atStation && (
+              <button className="tag" onClick={() => openPoint(pending)}>
+                {pending.f} ·{" "}
+                {held
+                  ? tr("前往归还点", "Returning equipment")
+                  : tr("前往领取点", "Collecting equipment")}
+                <ChevronRight />
+              </button>
+            )}
+            {indoor && held && !pending && (
+              <button
+                className={live.blocked ? "warning" : "tag"}
+                onClick={returnPoint}
+              >
+                {label(held.kind === "trolley" ? "行李车" : "轮椅")}
+                {tr("随行 · 查找归还点", " in use · Find a return station")}
                 <ChevronRight />
               </button>
             )}
             {live.active ? (
-              <Player live={live} jump={follow} />
+              <Player live={live} jump={follow} events={flightWatch.button} />
             ) : (
               <button className="primary" onClick={() => startTrip(!city)}>
                 <Play />
@@ -1457,6 +1638,7 @@ function App() {
             <b className={late ? "risk" : "good"}>{allowance(margin)}</b>
             <ChevronRight />
           </button>
+          {flightWatch.summary}
           <div ref={log} className="messages">
             <div className="bubble guide">
               {tr(
@@ -1681,8 +1863,6 @@ function App() {
               onClick={() => {
                 reset(defaultTrip());
                 setStops([]);
-                hold(null);
-                setStock(initialStock());
                 notify(tr("已恢复示例行程", "Sample trip restored"));
               }}
             >
@@ -1726,8 +1906,8 @@ function App() {
           stages={stages}
           index={live.stageIndex}
           spent={spent}
-          mps={info.mps}
-          carrying={held?.kind}
+          mps={projected?.kind === "wheelchair" ? 0.8 : base.mps}
+          carrying={projected?.kind}
           selected={gatePreview.gate}
           eta={eta}
           close={cancelGate}
@@ -1778,13 +1958,6 @@ function App() {
         </aside>
       )}
     </main>
-  );
-}
-function initialStock() {
-  return Object.fromEntries(
-    model.points
-      .filter((p) => p.kind === "wheelchair" || p.kind === "trolley")
-      .map((p) => [p.id, p.initiallyEmpty ? 0 : 3]),
   );
 }
 createRoot(document.getElementById("app")!).render(<App />);

@@ -7,22 +7,12 @@ from collections import Counter
 from contextlib import closing, contextmanager
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field
 
 from . import accounts
 from .navigation.equipment_search import zone
 from .navigation.models import Data, Id
 
 _CLEAR = "owner=NULL, loan_id=NULL, floor=NULL, x=NULL, z=NULL"
-
-
-class Pickup(Data):
-    # The station at door 42 has a decimal coordinate in its model ID.
-    station_id: str = Field(min_length=1, max_length=80)
-
-
-class Return(Pickup):
-    loan_id: Id
 
 
 class Move(Data):
@@ -152,6 +142,8 @@ def _loan(db, owner, loan_id):
 
 
 def routes(connect):
+    from .navigation.equipment_route import Pickup, Return, verify_arrival
+
     api = APIRouter(prefix="/api/v2/t2/equipment", tags=["Baiyun T2"])
 
     @contextmanager
@@ -173,6 +165,7 @@ def routes(connect):
     def pickup(request: Request, body: Pickup):
         with session(request, write=True) as (db, owner):
             station = _station(body.station_id)
+            verify_arrival(db, request, owner, body, station)
             if held_kind(db, owner):
                 raise HTTPException(409, "请先归还正在使用的设备。")
             changed = db.execute(
@@ -190,8 +183,10 @@ def routes(connect):
     def give_back(request: Request, body: Return):
         with session(request, write=True) as (db, owner):
             kind = _loan(db, owner, body.loan_id)
-            if _station(body.station_id)["kind"] != kind:
+            station = _station(body.station_id)
+            if station["kind"] != kind:
                 raise HTTPException(422, "请在同类设备的取还点归还。")
+            verify_arrival(db, request, owner, body, station)
             db.execute(
                 f"UPDATE equipment_units SET station_id=?, {_CLEAR} WHERE owner=?",
                 (body.station_id, owner),

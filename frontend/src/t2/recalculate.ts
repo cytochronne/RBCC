@@ -2,11 +2,12 @@ import { tr } from "../language";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../model";
 import type { Proposal, Reply } from "./Advisor";
-import type { Position } from "./equipment";
+import type { Position, Stock } from "./equipment";
 import type { useLive } from "./live";
 import type { Overlay } from "../navigation/Scene";
 import {
   china,
+  local,
   timed,
   tripInput,
   type Settings,
@@ -28,7 +29,9 @@ export type CoffeeOption =
       margin_s: number;
     };
 type Change = {
+  equipment_station?: string;
   gate_event?: string;
+  flight_delay_min?: number;
   traffic_event?: "default" | "busy";
   drop?: [number, number];
   proposal?: string;
@@ -48,7 +51,12 @@ export function useRecalculate(
   traveler: Position | undefined,
   device: string | undefined,
   journeyId: number,
-  accept: (settings: Settings, shops: Selection[], result: Result) => void,
+  accept: (
+    settings: Settings,
+    shops: Selection[],
+    result: Result,
+    flightUpdate: boolean,
+  ) => void,
 ) {
   const [busy, wait] = useState(false);
   const [notice, announce] = useState("");
@@ -94,8 +102,11 @@ export function useRecalculate(
     return () => clearTimeout(id);
   }, [notice]);
 
-  const progress =
-    result && live.active && live.phase === "indoor" && traveler
+  const indoorCursor =
+    result &&
+    live.active &&
+    (live.phase === "indoor" || live.phase === "arrived") &&
+    traveler
       ? {
           spent_s: Math.max(0, Math.floor(live.spent - live.indoor)),
           delay_s: Math.max(
@@ -107,13 +118,26 @@ export function useRecalculate(
           route_sig: result.route_sig,
         }
       : undefined;
+  const progress = live.phase === "indoor" ? indoorCursor : undefined;
   // Ask and move with the exact route the server signed. Recovery is limited
   // to a verified copy of this route, never a fresh plan from the entrance.
   async function submit(
-    action: "ask" | "recalculate" | "coffee-options",
+    action:
+      | "ask"
+      | "recalculate"
+      | "coffee-options"
+      | "equipment/pickup"
+      | "equipment/return",
     body: object,
   ) {
     ensureCurrent();
+    // Only flight updates may extend an already completed route.
+    const progress =
+      live.phase === "indoor" ||
+      (action === "recalculate" &&
+        ("gate_event" in body || "flight_delay_min" in body))
+        ? indoorCursor
+        : undefined;
     const path = "v2/t2/" + action;
     if (!result) return request(path, body);
     const original = {
@@ -192,13 +216,23 @@ export function useRecalculate(
     change: Change,
     holdAfter = !!change.drop,
     requireOnTime = false,
+    transaction?: {
+      station_id: string;
+      loan_id?: string;
+      committed: (stock: Stock) => void;
+    },
   ) {
     ensureCurrent();
     if (lock.current || !result)
       throw Error(
         tr("正在更新行程，请稍候。", "Updating your trip. Please wait."),
       );
-    if (live.active && live.phase === "arrived")
+    if (
+      live.active &&
+      live.phase === "arrived" &&
+      !change.gate_event &&
+      !change.flight_delay_min
+    )
       throw Error(
         tr(
           "已经到达登机口，请结束 Live 后重新规划。",
@@ -209,6 +243,20 @@ export function useRecalculate(
     wait(true);
     if (live.active) live.setHolding(true);
     try {
+      // Keep the signed position locked across the stock update and the
+      // subsequent lift-aware route. Never restart planning at the entrance.
+      if (transaction) {
+        const { station_id, loan_id, committed } = transaction;
+        if (!progress || !live.blocked || station_id !== live.stationId)
+          throw Error(tr("请到站后再确认。", "Reach the station first."));
+        committed(
+          await submit(loan_id ? "equipment/return" : "equipment/pickup", {
+            station_id,
+            loan_id,
+          }),
+        );
+        ensureCurrent();
+      }
       const reply: Replacement = await submit("recalculate", change);
       ensureCurrent();
       const { trip, result: next } = reply;
@@ -228,6 +276,12 @@ export function useRecalculate(
       const nextSettings: Settings = {
         ...settings,
         gate: trip.gate,
+        ...(change.flight_delay_min
+          ? {
+              cutoff_at: local(Date.parse(trip.cutoff_at)),
+              cutoff_estimate_min: undefined,
+            }
+          : {}),
         island: trip.island || undefined,
         step_free: trip.step_free,
         stairs: trip.stairs,
@@ -244,22 +298,43 @@ export function useRecalculate(
           progress ? live.indoor + progress.spent_s : live.spent,
           holdAfter,
         );
-      accept(nextSettings, trip.shops, { ...next, signedInput: trip });
+      accept(
+        nextSettings,
+        trip.shops,
+        { ...next, signedInput: trip },
+        !!(change.gate_event || change.flight_delay_min),
+      );
+      if (transaction || change.equipment_station) {
+        announce(
+          transaction
+            ? transaction.loan_id
+              ? tr("已归还 · 已更新剩余路线", "Returned · Route updated")
+              : tr("已领取 · 换层优先走直梯", "Picked up · Lifts prioritised")
+            : live.running
+              ? tr(
+                  "前往取还点 · 到站自动停步",
+                  "Heading to the station · Stops on arrival",
+                )
+              : tr(
+                  "路线已更新 · 请继续时间以步行到站",
+                  "Route updated · Run the clock to walk there",
+                ),
+        );
+        return;
+      }
+      if (change.gate_event || change.flight_delay_min) {
+        announce("");
+        return;
+      }
       announce(
-        change.gate_event
-          ? tr("模拟换口 · ", "Gate change · ") +
-              settings.gate +
-              " → " +
-              trip.gate +
-              tr("，已从原位置更新路线", " · Rerouted from here")
-          : change.drop
-            ? tr(
-                "已从新位置重新规划，点「继续赶路」出发",
-                "Route updated. Resume walking when ready.",
-              )
-            : change.finish_stop
-              ? tr("已结束停留，继续赶路", "Stop complete. Walking resumed.")
-              : tr("已更新路线 · ", "Route updated · ") + trip.gate,
+        change.drop
+          ? tr(
+              "已从新位置重新规划，点「继续赶路」出发",
+              "Route updated. Resume walking when ready.",
+            )
+          : change.finish_stop
+            ? tr("已结束停留，继续赶路", "Stop complete. Walking resumed.")
+            : tr("已更新路线 · ", "Route updated · ") + trip.gate,
       );
     } catch (e) {
       if (
@@ -330,6 +405,15 @@ export function useRecalculate(
     askRequest: (body: object): Promise<Reply> => submit("ask", body),
     progress,
     key,
+    visitStation: (equipment_station?: string) =>
+      replace({ equipment_station }),
+    confirmStation: (
+      station_id: string,
+      loan_id: string | undefined,
+      committed: (stock: Stock) => void,
+    ) => replace({}, false, false, { station_id, loan_id, committed }),
+    delayFlight: (minutes: number) =>
+      replace({ flight_delay_min: minutes }, live.holding),
     changeGate: (gate: string, hold: boolean) =>
       replace({ gate_event: gate }, hold),
     changeTraffic: (traffic_event: "default" | "busy") =>
