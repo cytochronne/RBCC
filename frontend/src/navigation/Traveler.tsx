@@ -1,3 +1,4 @@
+import { tr } from "../language";
 import {
   useLayoutEffect,
   useRef,
@@ -38,7 +39,7 @@ const arrows: Record<string, P> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
 };
-const instructions = "拖动红点，或用方向键移动、回车确认、Esc 取消";
+const instructions = () => tr("拖动红点，或用方向键移动、回车确认、Esc 取消", "Drag the red dot or use the arrow keys. Press Enter to confirm or Esc to cancel.");
 const limit = (n: number, max: number) => Math.min(max, Math.max(0, n));
 
 // Both views use the same interaction. Only the inverse screen projection
@@ -187,13 +188,13 @@ export function Traveler({
         tabIndex={enabled ? 0 : undefined}
         aria-label={
           enabled
-            ? "移动旅客位置"
+            ? tr("移动旅客位置", "Move passenger")
             : overlay.equipment?.carrying
-              ? "旅客当前位置"
-              : "所选路段起点"
+              ? tr("旅客当前位置", "Current position")
+              : tr("所选路段起点", "Start of selected step")
         }
-        aria-description={enabled ? instructions : undefined}
-        title={enabled ? instructions : undefined}
+        aria-description={enabled ? instructions() : undefined}
+        title={enabled ? instructions() : undefined}
         aria-pressed={enabled ? !!preview : undefined}
         onPointerDown={(e) => {
           if (!enabled || e.button !== 0 || !e.isPrimary || gesture.current)
@@ -253,10 +254,10 @@ export function Traveler({
             }}
           >
             {!preview.point
-              ? "请移回当前楼层内"
+              ? tr("请移回当前楼层内", "Move back onto this floor")
               : g.pointer
-                ? "松开红点，更新路线"
-                : "方向键移动 · 回车确认 · Esc 取消"}
+                ? tr("松开红点，更新路线", "Release to update the route")
+                : tr("方向键移动 · 回车确认 · Esc 取消", "Arrows to move · Enter to confirm · Esc to cancel")}
           </span>
         </div>
       )}

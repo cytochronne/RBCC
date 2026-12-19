@@ -1,3 +1,4 @@
+import { label, tr } from "../language";
 import { Vector3, type OrthographicCamera } from "three";
 import type { Kind, Location } from "../indoor/plan";
 import type { Overlay, Pin, View } from "./Scene";
@@ -88,7 +89,7 @@ export function mapLabels(
   const measure = document.createElement("canvas").getContext("2d")!;
   measure.font =
     '650 12px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
-  const widthOf = (text: string) => Math.ceil(measure.measureText(text).width);
+  const widthOf = (text: string) => Math.ceil(measure.measureText(label(text)).width);
   const points = view.t2.points.filter((p) => p.f === view.floor);
   const catalogue = new Map<string, Location>();
   const amenities: Label[] = [];
@@ -129,12 +130,12 @@ export function mapLabels(
   const stands = amenities.filter(isStand);
   const byDistance = desks.map((item) => ({ item, d: 0 }));
   function caption(tag: HTMLElement, item: Label) {
-    tag.title = item.title;
+    tag.title = label(item.title);
     if (item.kind || item.desk)
-      tag.setAttribute("aria-label", "查看" + item.title);
+      tag.setAttribute("aria-label", tr("查看","Show ") + label(item.title));
     if (item.count !== undefined) tag.dataset.count = String(item.count);
     else delete tag.dataset.count;
-    tag.lastElementChild!.textContent = item.name;
+    tag.lastElementChild!.textContent = label(item.name);
   }
 
   function button(item: Label) {
@@ -238,7 +239,7 @@ export function mapLabels(
         carried.setAttribute("role", "img");
         carried.setAttribute(
           "aria-label",
-          device === "wheelchair" ? "正在使用轮椅" : "正在使用行李车",
+          device === "wheelchair" ? tr("正在使用轮椅", "Wheelchair in use") : tr("正在使用行李车", "Trolley in use"),
         );
         carried.append(icon(device));
         host.append(carried);

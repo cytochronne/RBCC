@@ -1,0 +1,12 @@
+.expo/
+.expo-shared/
+dist/
+android/
+ios/
+*.jks
+*.keystore
+*.mobileprovision
+*.p8
+*.apk
+*.ipa
+*.aab

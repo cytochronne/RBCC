@@ -1,3 +1,4 @@
+import { label, tr, english } from "../language";
 import {
   memo,
   useEffect,
@@ -453,7 +454,7 @@ export function CityMap({
   }
   const originWidth = Math.min(
     compact ? 126 : 196,
-    Math.max(74, (start?.name.length ?? 0) * 14 + 26),
+    Math.max(74, label(start?.name ?? "").length * (english()?8:14) + 26),
   );
   const right =
     startXY &&
@@ -472,8 +473,8 @@ export function CityMap({
     : 0;
   const baseLabel = leg
     ? leg.provider === "amap"
-      ? "高德路线"
-      : "模拟路线"
+      ? tr("高德路线", "Amap route")
+      : tr("模拟路线", "Demo route")
     : "";
   const scale = 111200 / 1000 / camera.s;
   const meters =
@@ -502,7 +503,8 @@ export function CityMap({
       used.push({ x: ox, y: oy + 7, w: originWidth / 2, h: 29 });
       used.push({ ...startXY, w: 13, h: 13 });
     }
-    const texts = places.map(([x, y, name, kind, min = 0]) => {
+    const texts = places.map(([x, y, sourceName, kind, min = 0]) => {
+      const name=label(sourceName);
       if (camera.s < min) return null;
       const at = pos({ x: x * ratio, y });
       const size =
@@ -519,7 +521,7 @@ export function CityMap({
               : compact
                 ? 11
                 : 12;
-      const r = { ...at, w: (name.length * size) / 2 + 7, h: size / 2 + 5 };
+      const r = { ...at, w: (name.length * size * (english()?0.58:1)) / 2 + 7, h: size / 2 + 5 };
       const collides = () =>
         r.x - r.w < 3 ||
         r.x + r.w > w - 3 ||
@@ -669,7 +671,7 @@ export function CityMap({
       <div
         className="cm-touch"
         role="region"
-        aria-label="广州市至白云机场路线图"
+        aria-label={tr("广州市至白云机场路线图", "Guangzhou to Baiyun Airport")}
         tabIndex={0}
         onDoubleClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -740,10 +742,10 @@ export function CityMap({
           />
           <span
             className="cm-origin"
-            title={start!.name}
+            title={label(start!.name)}
             style={{ left: ox, top: oy, width: originWidth }}
           >
-            {start!.name}
+            {label(start!.name)}
           </span>
         </>
       )}
@@ -752,22 +754,22 @@ export function CityMap({
           <button
             type="button"
             className="cm-dot cm-to"
-            aria-label="进入 T2 室内地图"
+            aria-label={tr("进入 T2 室内地图", "Open the T2 map")}
             onClick={indoors}
             style={{ left: airportXY.x, top: airportXY.y }}
           />
           <button
             className="cm-terminal"
-            aria-label={"白云机场 T2 · 进入室内地图 " + gate}
+            aria-label={tr("白云机场 T2 · 进入室内地图 ", "Baiyun T2 · Open map ") + gate}
             type="button"
             onClick={indoors}
             style={{ left: ax, top: ay, width: tagWidth, height: tagHeight }}
           >
             <Plane aria-hidden="true" />
             <span>
-              白云机场 T2
+              {tr("白云机场 T2","Baiyun Airport T2")}
               {!compact && (
-                <small>进入室内地图{gate ? " · " + gate : ""}</small>
+                <small>{tr("进入室内地图","Open T2 map")}{gate ? " · " + gate : ""}</small>
               )}
             </span>
             <ChevronRight aria-hidden="true" />
@@ -778,7 +780,7 @@ export function CityMap({
         <span
           className="cm-live"
           role="img"
-          aria-label="当前模拟位置"
+          aria-label={tr("当前模拟位置", "Current demo position")}
           style={{ left: live.x, top: live.y }}
         />
       )}
@@ -786,29 +788,29 @@ export function CityMap({
         <div style={{ width: meters / scale }}>
           {meters >= 1000 ? meters / 1000 + " km" : meters + " m"}
         </div>
-        广州示意底图{baseLabel && " · " + baseLabel}
+        {tr("广州示意底图","Guangzhou")}{baseLabel && " · " + baseLabel}
       </div>
       <div className="cm-controls">
         <button
           type="button"
-          aria-label="放大市区地图"
-          title="放大"
+          aria-label={tr("放大市区地图", "Zoom in on city")}
+          title={tr("放大", "Zoom in")}
           onClick={() => buttonZoom(1.7)}
         >
           <Plus />
         </button>
         <button
           type="button"
-          aria-label="缩小市区地图"
-          title="缩小"
+          aria-label={tr("缩小市区地图", "Zoom out of city")}
+          title={tr("缩小", "Zoom out")}
           onClick={() => buttonZoom(1 / 1.7)}
         >
           <Minus />
         </button>
         <button
           type="button"
-          aria-label="查看全程"
-          title="全程"
+          aria-label={tr("查看全程", "Show full trip")}
+          title={tr("全程", "Full trip")}
           onClick={() => adjust(all, true)}
         >
           <Route />

@@ -1,3 +1,4 @@
+import { label } from "../language";
 import * as T from "three";
 import {
   doorXs,
@@ -196,7 +197,7 @@ export class Builder {
         ctx.save();
         ctx.translate(x + w / 2, y + h / 2 + 1);
         ctx.scale((w - 8) / (h - 8) / ratio, 1);
-        ctx.fillText(text, 0, 0, (h - 12) * ratio);
+        ctx.fillText(label(text), 0, 0, (h - 12) * ratio);
         ctx.restore();
         for (const [u, v] of [
           [0, 0],

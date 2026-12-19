@@ -1,3 +1,4 @@
+import { tr } from "../language";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { View, Overlay, Engine } from "./Scene";
@@ -385,7 +386,7 @@ export async function mount(
   }
   function lost(e: Event) {
     e.preventDefault();
-    if (!disposed) fail("三维画面已中断，请重新加载当前楼层。");
+    if (!disposed) fail(tr("三维画面已中断，请重新加载当前楼层。", "The 3D view stopped. Reload this floor."));
   }
   const observer = new ResizeObserver(resize);
   observer.observe(el);

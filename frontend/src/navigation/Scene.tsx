@@ -1,3 +1,4 @@
+import { tr } from "../language";
 import { useEffect, useRef, useState } from "react";
 import {
   Crosshair,
@@ -69,7 +70,7 @@ export function Scene({
   const host = useRef<HTMLDivElement>(null);
   const dot = useRef<HTMLSpanElement>(null);
   const engine = useRef<Engine>();
-  const opening = "正在打开白云 T2 楼层…";
+  const opening = tr("正在打开白云 T2 楼层…", "Opening Baiyun T2…");
   const [status, setStatus] = useState(opening);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
@@ -117,7 +118,7 @@ export function Scene({
       else instance.mode(state.mode);
       setStatus("");
     };
-    start().catch(() => fail("三维地图未能打开。请重试，或切至二维地图。"));
+    start().catch(() => fail(tr("三维地图未能打开。请重试，或切至二维地图。", "3D is unavailable. Retry or switch to 2D.")));
     return () => {
       abort.abort();
       engine.current?.dispose();
@@ -179,11 +180,11 @@ export function Scene({
                 onClick={() => retry((n) => n + 1)}
                 aria-label="Retry 3D"
               >
-                {"重新加载"}
+                {tr("重新加载", "Retry")}
               </button>
               {back && (
                 <button type="button" onClick={back} aria-label="Return to 2D">
-                  {"返回二维地图"}
+                  {tr("返回二维地图", "Use 2D")}
                 </button>
               )}
             </div>
@@ -194,32 +195,32 @@ export function Scene({
           className="camera-toolbar"
           role="group"
           aria-label="3D camera"
-          lang={"zh-CN"}
+          lang={tr("zh-CN", "en")}
         >
           {hasTraveler && (
             <button
               type="button"
-              title="定位所选路段"
+              title={tr("定位所选路段", "Locate current step")}
               aria-label="Follow traveler"
               aria-pressed={mode === "follow"}
               onClick={() => changeMode(mode === "follow" ? "free" : "follow")}
             >
-              <Crosshair /> <span>定位</span>
+              <Crosshair /> <span>{tr("定位", "Locate")}</span>
             </button>
           )}
           {hasRoute && (
             <button
               type="button"
-              title={"查看完整路线"}
+              title={tr("查看完整路线", "Full route")}
               aria-label="Fit route"
               onClick={() => changeMode("route")}
             >
-              <Route /> <span>{"全路线"}</span>
+              <Route /> <span>{tr("全路线", "Route")}</span>
             </button>
           )}
           <button
             type="button"
-            title={"俯视楼层"}
+            title={tr("俯视楼层", "View from above")}
             aria-label="Top view"
             aria-pressed={top}
             onClick={() => {
@@ -227,11 +228,11 @@ export function Scene({
               engine.current?.top(!top);
             }}
           >
-            <Layers /> <span>{"俯视"}</span>
+            <Layers /> <span>{tr("俯视", "Top")}</span>
           </button>
           <button
             type="button"
-            title={"平移地图"}
+            title={tr("平移地图", "Pan map")}
             aria-label="Pan map"
             aria-pressed={pan || top}
             onClick={() => {
@@ -246,11 +247,11 @@ export function Scene({
               engine.current?.pan(!pan);
             }}
           >
-            <Hand /> <span>{"平移"}</span>
+            <Hand /> <span>{tr("平移", "Pan")}</span>
           </button>
           <button
             type="button"
-            title={"放大"}
+            title={tr("放大", "Zoom in")}
             aria-label="Zoom in"
             onClick={() => engine.current?.zoom(1.3)}
           >
@@ -258,7 +259,7 @@ export function Scene({
           </button>
           <button
             type="button"
-            title={"缩小"}
+            title={tr("缩小", "Zoom out")}
             aria-label="Zoom out"
             onClick={() => engine.current?.zoom(1 / 1.3)}
           >
@@ -266,7 +267,7 @@ export function Scene({
           </button>
           <button
             type="button"
-            title={"恢复楼层全景"}
+            title={tr("恢复楼层全景", "Fit floor")}
             aria-label="Reset 3D view"
             onClick={() => {
               setTop(false);

@@ -1,3 +1,4 @@
+import { label, tr, describe, mapEnglish } from "../language";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Accessibility,
@@ -102,13 +103,13 @@ const aliases: Partial<Record<Kind, string>> = {
   taxi: "打车 出租车 taxi",
   bus: "大巴 公交 bus",
   cafe: "餐饮 咖啡 coffee cafe",
-  walkway: "平地运输带 自动步道",
+  walkway: "平地运输带 自动步道 walkway",
   checkin: "值机 柜台 check-in",
   bag: "行李托运 柜台 bag",
   gate: "登机口 gate",
-  pharmacy: "医疗 药房 急救 AED",
+  pharmacy: "医疗 药房 急救 AED first aid medical pharmacy",
   food: "餐饮 餐厅 吃饭 美食 food dining restaurant",
-  water: "饮水 打水 茶水间",
+  water: "饮水 打水 茶水间 water",
   charge: "充电 充电站 充电桩 电源 插座 charge charging power",
   train: "地铁 轨道交通 metro subway train",
   shop: "商店 购物 商铺 shop shopping",
@@ -154,11 +155,11 @@ function Stock({ count, error }: { count?: number; error: string }) {
     >
       {count == null
         ? error
-          ? "库存未知"
-          : "查询中…"
+          ? tr("库存未知", "Unknown stock")
+          : tr("查询中…", "Checking…")
         : count === 0
-          ? "暂无库存"
-          : "可用 " + count}
+          ? tr("暂无库存", "Unavailable")
+          : tr("可用 ", "Available ") + count}
     </strong>
   );
 }
@@ -219,7 +220,7 @@ export function FacilitySearch({
       // Group hundreds of desks by island until a user searches a number or a service.
       const numbered = desk && /^[A-Z]\d/.test(term);
       const allDesks =
-        numbered || group === "无障碍" || /低位|托运|无障碍/.test(term);
+        numbered || group === "无障碍" || /低位|托运|无障碍|ACCESSIBLE|BAGDROP/.test(term);
       if (desk && !allDesks && !p.label) continue;
       const name =
         desk && !allDesks
@@ -229,6 +230,7 @@ export function FacilitySearch({
             : p.name;
       const haystack = [
         name,
+        mapEnglish(name),mapEnglish(zone(p)),mapEnglish(p.label||""),
         p.label || "",
         aliases[p.kind] ?? "",
         p.f,
@@ -259,20 +261,20 @@ export function FacilitySearch({
   return (
     <dialog
       className="t2-discover"
-      aria-label="查找机场设施"
+      aria-label={tr("查找机场设施", "Find facilities")}
       ref={dialog}
       onCancel={close}
     >
       <header className="poi-heading">
         <div>
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
-          <h2>机场设施</h2>
+          <h2>{tr("机场设施","Airport facilities")}</h2>
         </div>
         <button
           type="button"
           className="t2-quiet"
           onClick={close}
-          aria-label="关闭设施搜索"
+          aria-label={tr("关闭设施搜索", "Close search")}
         >
           <X />
         </button>
@@ -281,8 +283,8 @@ export function FacilitySearch({
         <Search />
         <input
           ref={input}
-          aria-label="搜索设施或编号"
-          placeholder="搜索设施、柜台或登机口"
+          aria-label={tr("搜索设施或编号", "Search facilities or numbers")}
+          placeholder={tr("搜索设施、柜台或登机口", "Facility, desk or gate")}
           value={query}
           onChange={(e) => write(e.target.value)}
           onKeyDown={(e) => {
@@ -297,7 +299,7 @@ export function FacilitySearch({
         {query && (
           <button
             type="button"
-            aria-label="清除搜索"
+            aria-label={tr("清除搜索", "Clear search")}
             onClick={() => {
               write("");
               input.current?.focus();
@@ -307,42 +309,42 @@ export function FacilitySearch({
           </button>
         )}
         <select
-          aria-label="筛选楼层"
+          aria-label={tr("筛选楼层", "Filter floors")}
           value={level}
           onChange={(e) => choose(e.target.value)}
         >
-          <option value="">全楼层</option>
+          <option value="">{tr("全楼层", "All floors")}</option>
           {floors.map((f) => (
-            <option key={f} title={titles[f]}>
+            <option key={f} title={label(titles[f])}>
               {f}
             </option>
           ))}
         </select>
       </div>
       <div className="poi-directory">
-        <nav className="poi-filters" aria-label="设施分类">
+        <nav className="poi-filters" aria-label={tr("设施分类", "Categories")}>
           {Object.keys(categories).map((name) => {
             const Icon = categoryIcons[name];
             return (
               <button
                 type="button"
-                key={name}
+                key={label(name)}
                 aria-pressed={group === name}
                 onClick={() => filter(name)}
               >
                 <Icon />
-                {name}
+                {label(name)}
               </button>
             );
           })}
         </nav>
-        <section className="poi-results" aria-label="设施列表">
+        <section className="poi-results" aria-label={tr("设施列表", "Results")}>
           <div className="poi-count" role="status">
-            <b>{results.length} 个地点</b>
+            <b>{results.length}{tr(" 个地点", " places")}</b>
             <span>
-              {level ? titles[level as Floor] : floor + " 当前楼层优先"}
+              {level ? label(titles[level as Floor]) : floor + tr(" 当前楼层优先", " first")}
             </span>
-            {group === "取还设备" && " · 演示库存"}
+            {group === "取还设备" && tr(" · 演示库存", " · Demo stock")}
           </div>
           <div className="poi-list" ref={list}>
             {results.map(({ p, name }) => {
@@ -354,10 +356,10 @@ export function FacilitySearch({
                     <Icon />
                   </span>
                   <span className="poi-copy">
-                    <b>{name}</b>
+                    <b>{label(name)}</b>
                     <small>
                       <strong>{p.f}</strong>
-                      {zone(p)}
+                      {label(zone(p))}
                     </small>
                   </span>
                   {station && (
@@ -373,7 +375,7 @@ export function FacilitySearch({
             {!results.length && (
               <div className="poi-empty">
                 <SearchX />
-                <p>没有找到匹配的地点</p>
+                <p>{tr("没有找到匹配的地点", "No matches found")}</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -382,7 +384,7 @@ export function FacilitySearch({
                     filter("全部");
                   }}
                 >
-                  清除全部筛选
+                  {tr("清除全部筛选", "Clear filters")}
                 </button>
               </div>
             )}
@@ -409,12 +411,12 @@ function Station({
     <>
       <div className="poi-inventory">
         <Stock count={count} error={error} />
-        演示库存
+        {tr("演示库存","Demo inventory")}
         <button
           type="button"
           className="t2-quiet"
-          aria-label="刷新库存"
-          title="刷新库存"
+          aria-label={tr("刷新库存", "Refresh stock")}
+          title={tr("刷新库存", "Refresh stock")}
           disabled={busy}
           onClick={() => equipment.refresh()}
         >
@@ -422,15 +424,15 @@ function Station({
         </button>
         {held && (
           <span>
-            持有{heldName} <b>{held.id}</b>
+            {tr("持有", "In use · ")}{label(heldName)} <b>{held.id}</b>
           </span>
         )}
       </div>
       <p>
-        请到站后再确认。
+        {tr("请到站后再确认。", "Confirm when you reach the station. ")}
         {point.kind === "trolley"
-          ? "行李车请在安检前归还。"
-          : "轮椅服务请在现场联系航司。"}
+          ? tr("行李车请在安检前归还。", "Return trolleys before security.")
+          : tr("轮椅服务请在现场联系航司。", "Contact your airline for wheelchair service.")}
       </p>
       {error ? (
         <p role="alert">{error}</p>
@@ -446,10 +448,10 @@ function Station({
         }
       >
         {returning
-          ? "确认在此归还"
+          ? tr("确认在此归还", "Return here")
           : held
-            ? "请先归还" + heldName
-            : "确认在此领取"}
+            ? tr("请先归还", "Return first · ") + label(heldName)
+            : tr("确认在此领取", "Pick up here")}
       </button>
     </>
   );
@@ -474,17 +476,17 @@ export function FacilityPreview({
   return (
     <section
       className={station ? "t2-preview-poi poi-equipment" : "t2-preview-poi"}
-      aria-label="设施详情"
+      aria-label={tr("设施详情", "Facility details")}
       data-poi-id={p.id}
     >
       <div className="t2-row">
         <Icon />
-        <b>{p.kind === "gate" ? p.ref + " 登机口" : p.name}</b>
+        <b>{label(p.kind === "gate" ? p.ref + " 登机口" : p.name)}</b>
         <small>{p.f}</small>
         <button
           type="button"
           className="t2-quiet"
-          aria-label="关闭设施详情"
+          aria-label={tr("关闭设施详情", "Close details")}
           onClick={close}
         >
           <X />
@@ -494,18 +496,18 @@ export function FacilityPreview({
         <Station point={p} equipment={equipment} />
       ) : (
         <p>
-          {p.kind === "gate" && zone(p) + " · "}
-          {p.note}
+          {p.kind === "gate" && label(zone(p)) + " · "}
+          {describe(p)}
         </p>
       )}
       {bank && chooseIsland && (
         <button className="apply-bank" onClick={() => chooseIsland(bank)}>
-          改走 {bank} 岛，重新规划 <ChevronRight />
+          {tr("改走 "+bank+" 岛，重新规划","Replan via island "+bank)} <ChevronRight />
         </button>
       )}
       {returnToAdvisor && (
         <button className="apply-bank" onClick={returnToAdvisor}>
-          返回行程助手 <ChevronRight />
+          {tr("返回行程助手", "Back to assistant")} <ChevronRight />
         </button>
       )}
     </section>

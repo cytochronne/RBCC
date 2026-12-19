@@ -1,3 +1,4 @@
+import { label, tr, english } from "../language";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Accessibility, Maximize, Minus, Plus } from "lucide-react";
 import { icons } from "../navigation/MapSymbols";
@@ -262,7 +263,7 @@ function DepartureHall({ points }: { points: Location[] }) {
       <path d="M-143 -32H143" stroke="#6da7b6" strokeWidth="1.1" strokeDasharray="3,1" />
       <Divider z={5} gaps={[...splitXs.map((x) => -x).reverse(), ...splitXs]} edge={140} width={8} />
       <g transform={pt(0, -19)} data-poi="sky-stage">
-        <title>天空舞台</title>
+        <title>{tr("天空舞台", "Sky Stage")}</title>
         <rect x="-13" y="-5" width="26" height="11" rx="2" fill="#d6e6f7" />
         {sequence(3).map((j) => (
           <g key={j} transform={pt(0, (j - 1) * 3)}>
@@ -294,7 +295,7 @@ function DepartureHall({ points }: { points: Location[] }) {
             fontSize="4.2"
             letterSpacing=".7"
           >
-            {intl ? "国际值机   INTERNATIONAL" : "国内值机   DOMESTIC"}
+            {intl ? tr("国际值机   INTERNATIONAL", "INTERNATIONAL") : tr("国内值机   DOMESTIC", "DOMESTIC")}
           </text>
         </g>
       ))}
@@ -322,7 +323,7 @@ function DepartureHall({ points }: { points: Location[] }) {
               const k = Math.sign(p.x - side);
               return (
                 <g key={p.id} data-poi={p.id} transform={pt(k * 4.3, p.z)}>
-                  <title>{p.name}</title>
+                  <title>{label(p.name)}</title>
                   <rect
                     x="-3.6"
                     y="-1.45"
@@ -469,7 +470,7 @@ function CarPark() {
             <rect key={z} x="-3" y={z - 5} width="6" height="10" fill="url(#fm-zebra)" />
           ))}
           <text x={-45 * k} y="58" fill="#597898" fontSize="4" letterSpacing=".7">
-            {k < 0 ? "西区   WEST" : "东区   EAST"}
+            {k < 0 ? tr("西区   WEST", "WEST") : tr("东区   EAST", "EAST")}
           </text>
         </g>
       ))}
@@ -502,7 +503,7 @@ function PublicHall({ floor }: { floor: Floor }) {
                 <Divider z={0} gaps={[-96, -36, 36, 96]} edge={134} width={12} />
               </g>
               <text y="-6" fill="#406587" fontSize="4" letterSpacing=".6">
-                行李提取 BAGGAGE CLAIM
+                {tr("行李提取 BAGGAGE CLAIM", "BAGGAGE CLAIM")}
               </text>
             </>
           )}
@@ -623,7 +624,7 @@ function Gates({ gates, aisles }: Pick<Geometry, "gates" | "aisles">) {
       {gates.map((g) => (
         <g key={g.ref} data-stand={g.ref} data-poi={"gate" + g.ref} color={bankColor(g)}>
           <title>
-            {g.ref} · {g.bus ? "摆渡登机" : "登机口"}
+            {g.ref} · {g.bus ? tr("摆渡登机", "Bus gate") : tr("登机口", "Gate")}
           </title>
           <path d={"M" + g.foot + "L" + g.pos} fill="none" stroke="white" strokeWidth="3.2" />
           <g transform={facing(g)}>
@@ -802,7 +803,7 @@ function ShopsAndFacilities({
         const retail = ["shop", "cafe", "food", "duty"].includes(p.kind);
         return (
           <g data-poi={p.id} key={p.id} transform={pt(a?.x ?? p.x, a?.z ?? p.z)}>
-            <title>{p.name}</title>
+            <title>{label(p.name)}</title>
             {a && (
               <rect
                 x={-a.w / 2}
@@ -948,7 +949,7 @@ function stationMarker(
   if (x < 0 || x > width || y < 0 || y > height) return null;
   const count = raw != null && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined;
   const unit = p.kind === "wheelchair" ? "台" : "辆";
-  const title = p.name + (count == null ? "，可用数量未知" : "，可用 " + count + " " + unit);
+  const title = label(p.name) + (count == null ? tr("，可用数量未知"," · availability unknown") : tr("，可用 " + count + " " + unit," · "+count+" available"));
   const Icon = icons[p.kind]!;
   const compact = scale < 1.7;
   const tiny = scale < 1.35 && p.f === "3F";
@@ -1042,7 +1043,7 @@ function companion(
       className="fm-carrying"
       data-kind={kind}
       role="img"
-      aria-label={kind === "wheelchair" ? "随行轮椅" : "随行行李车"}
+      aria-label={kind === "wheelchair" ? tr("随行轮椅", "Wheelchair") : tr("随行行李车", "Trolley")}
       style={{ left: box.x, top: box.y }}
     >
       <Icon size={15} strokeWidth={2.5} />
@@ -1273,7 +1274,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
         priority: priorities[p.kind] ?? -4,
       });
     }
-    return items.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    return items.map(p=>({...p,name:label(p.name)})).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   }, [floor, model.areas, model.points, overlay.pins]);
   const { counts, carrying } = overlay.equipment ?? {};
   const traveler = overlay.traveler;
@@ -1363,7 +1364,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
         groupZoom = group.gates.length > 1;
       const key = "gate-" + first.ref;
       const title =
-        (groupZoom ? "放大查看登机口 " : "查看登机口 ") + group.gates.map((g) => g.ref).join("、");
+        (groupZoom ? tr("放大查看登机口 ", "Zoom to gates ") : tr("查看登机口 ", "Show gate ")) + group.gates.map((g) => g.ref).join("、");
       const color = bankColor(first);
       leaders.push(
         <line
@@ -1406,7 +1407,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
     if (scale > 4) return;
     for (const [name, x, z] of regions[floor] ?? []) {
       if (name.endsWith("值机") && scale >= 2.4) continue;
-      const w = name.length * 14 + 6,
+      const w = label(name).length * (english()?8:14) + 6,
         h = 20;
       const box = { x: offsetX + x * scale - w / 2, y: offsetY + z * scale - h / 2, w, h };
       if (
@@ -1420,7 +1421,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
       occupied.push(box);
       labels.push(
         <span key={name} className="fm-region" style={{ left: box.x, top: box.y, width: w }}>
-          {name}
+          {label(name)}
         </span>,
       );
     }
@@ -1500,7 +1501,7 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
           scale >= 6.6 ? "fm-detailed" : scale >= 2.4 ? "fm-medium" : scale < 1.5 ? "fm-small" : undefined
         }
         tabIndex={0}
-        aria-label={`${floor} 平面图，可拖动或使用方向键平移，按加减号缩放，按 0 复位`}
+        aria-label={floor+tr(" 平面图，可拖动或使用方向键平移，按加减号缩放，按 0 复位"," map. Drag or use arrow keys to pan. Use + or - to zoom, 0 to reset.")}
         onKeyDown={(e) => {
           const id = (e.target as SVGElement).dataset.poi;
           if (id && (e.key === "Enter" || e.key === " ")) {
@@ -1590,19 +1591,19 @@ export function FloorMap({ floor, model, overlay, onPick, focusPoint, walking }:
         />
       )}
       {traveler && carrying && companion(tx, ty, carrying, blocked, occupied, symbols, width, height)}
-      <div className="fm-tools" role="group" aria-label="平面图控制">
+      <div className="fm-tools" role="group" aria-label={tr("平面图控制", "Floor map controls")}>
         <button
           type="button"
-          title="缩小"
-          aria-label="缩小"
+          title={tr("缩小", "Zoom out")}
+          aria-label={tr("缩小", "Zoom out")}
           onClick={() => adjust(1 / 1.5, 0, 0, 0, 0, true)}
         >
           <Minus />
         </button>
-        <button type="button" title="放大" aria-label="放大" onClick={() => adjust(1.5, 0, 0, 0, 0, true)}>
+        <button type="button" title={tr("放大", "Zoom in")} aria-label={tr("放大", "Zoom in")} onClick={() => adjust(1.5, 0, 0, 0, 0, true)}>
           <Plus />
         </button>
-        <button type="button" title="全层视图" aria-label="全层视图" onClick={() => move(shape.fit, true)}>
+        <button type="button" title={tr("全层视图", "Fit floor")} aria-label={tr("全层视图", "Fit floor")} onClick={() => move(shape.fit, true)}>
           <Maximize />
         </button>
       </div>

@@ -1,5 +1,13 @@
 # Yuntu 云途 · 广州白云机场 T2
 
+## 手机 App · Expo Go
+
+在 Mac 的仓库根目录执行 `./Yuntu-App.command`，按提示登录 Expo，手机用 Expo Go 扫终端二维码。需要 Python 3.11+ 和 Node.js 24 LTS（24.3+）。预览期间保持终端运行，可跨网分享，无需另开 8770 或 Pinggy。
+
+App 默认英文，主面板右上角点 **中文** 或 **EN** 一键切换。模型沿用 Mac 根目录的 `.env`。打开 **Assistant → Connect AI**，输入终端里的本次 6 位连接码。二维码和连接码仅发给试用同学。详细功能与限制见 [手机端说明](mobile/README.md)。
+
+## Web 版
+
 这里是 `feature/baiyun-web` 的 Web 应用。起点、机场交通、航站楼入口和登机口共用一份行程。首页可上传机票或登机牌自动填写行程，也可手动输入。当前仅覆盖广州白云机场 T2。
 
 ## Mac 本地启动

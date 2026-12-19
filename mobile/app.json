@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Yuntu",
+    "slug": "yuntu-baiyun",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./icon.png",
+    "platforms": ["ios", "android"],
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#f3f6fb",
+    "ios": { "bundleIdentifier": "com.yuntu.baiyun", "supportsTablet": true },
+    "android": {
+      "package": "com.yuntu.baiyun",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./icon.png",
+        "backgroundColor": "#205BE5"
+      }
+    }
+  }
+}
