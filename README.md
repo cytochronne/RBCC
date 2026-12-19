@@ -1,8 +1,8 @@
 # Yuntu · 云途 | Baiyun T2 mobile demo
 
-**[Open the mobile app](https://cytochronne.github.io/RBCC/)** · [Show the QR code on a projector](https://cytochronne.github.io/RBCC/share.html) · [Download the QR image](./Yuntu-QR.png)
+**[Open the mobile app](https://panzersaikou.github.io/model_T2/)** · [Show the QR code on a projector](https://panzersaikou.github.io/model_T2/share.html) · [Download the QR image](./Yuntu-QR.png)
 
-[![Scan with an iPhone or Android phone](./Yuntu-QR.png)](https://cytochronne.github.io/RBCC/)
+[![Scan with an iPhone or Android phone](./Yuntu-QR.png)](https://panzersaikou.github.io/model_T2/)
 
 Open in Safari or Chrome. Tap **Use demo → Assistant → Do I have time for coffee?** to compare three arrival times at the gate. Ask **I need a restroom now** to see a detour before confirming.
 
