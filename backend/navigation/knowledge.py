@@ -66,7 +66,7 @@ def _source(title, excerpt):
     return {"title": title, "url": DOCS["sources"], "excerpt": excerpt}
 
 
-def _gate_hit(text, gate):
+def _gate_hit(text, gate, english=False):
     if not (LOCATION.search(text) or GATE.fullmatch(text.strip(" ?。"))):
         return None
     refs = [area.upper() + number for area, number in GATE.findall(text)]
@@ -75,6 +75,11 @@ def _gate_hit(text, gate):
     if not refs:
         return None
     current, study = _gates()
+    if english:
+        notes = ["Check-in and bag drop are on 3F."] if CHECKIN.search(text) else []
+        notes.extend(f"{key} is on {current[key]}." if key in current else f"{key} is missing from the demo."
+                     for key in dict.fromkeys(refs[:4]))
+        return _source("Gate floors · T2 demo", " ".join(notes) + " Check the airport displays for the actual gate.")
     notes = ["值机和托运在 3F 出发大厅。"] if CHECKIN.search(text) else []
     for key in dict.fromkeys(refs[:4]):
         if key not in current:
@@ -88,7 +93,7 @@ def _gate_hit(text, gate):
     )
 
 
-def _counter_hit(text):
+def _counter_hit(text, english=False):
     """Look up named counters without deriving a real passenger's check-in assignment."""
     counter = COUNTER.search(text)
     island = ISLAND.search(text)
@@ -102,11 +107,16 @@ def _counter_hit(text):
     points = [p for p in graph()["walk_points"] if p["kind"] in ("checkin", "bag")]
     if list_islands:
         islands = sorted({p["group"] for p in points if p.get("group")})
+        if english:
+            return _source("Check-in · T2 demo", f"3F has {len(islands)} check-in islands. " + ", ".join(islands))
         detail = f"3F 演示区有 {len(islands)} 个值机岛，分别为{'、'.join(islands)}。"
     else:
         key = (counter[1] + counter[2] if counter else island[1] or island[2]).upper()
         label = f"{key} 柜台" if counter else f"{key} 岛"
         point = next((p for p in points if key in (p["id"], p.get("group"))), None)
+        if english:
+            detail = f"{key} is on {point['floor']} in departures." if point else f"{key} is missing from the demo."
+            return _source("Check-in · T2 demo", detail + " Check your assigned desk with your airline.")
         detail = (
             f"演示中的 {label}位于 {point['floor']} 出发大厅。"
             if point
@@ -115,7 +125,7 @@ def _counter_hit(text):
     return _source("值机岛与柜台 · Web 路网", detail + "实际办理柜台请查航显或向航司确认。")
 
 
-def search(text: str, gate: str = "") -> list[dict]:
+def search(text: str, gate: str = "", *, english=False) -> list[dict]:
     """Match exact map queries before ranking the applicable guide sections."""
     text = normalize("NFKC", text).lower().replace("哪一层", "哪层")
     if LIMITS.search(text):
@@ -136,7 +146,7 @@ def search(text: str, gate: str = "") -> list[dict]:
     elif re.search("国内|domestic", text):
         scope = "B"
     words = _grams(text)
-    exact = _counter_hit(text) or _gate_hit(text, gate)
+    exact = _counter_hit(text, english) or _gate_hit(text, gate, english)
     ranked = [(1000, exact)] if exact else []
     # Prefer the hall when asked where to check in, the concourse overview
     # when comparing levels, and the 3F layout when both activities coincide.
@@ -160,9 +170,16 @@ def search(text: str, gate: str = "") -> list[dict]:
     return [hit for _, hit in sorted(ranked, key=lambda x: -x[0])[:3]]
 
 
-def local_info(text, hits):
+def local_info(text, hits, *, english=False):
     if LIMITS.search(text):
+        if english:
+            return "The T2 demo cannot verify this policy or live status. Please check with your airline or airport staff."
         return "现有白云 T2 演示资料没有这项实时或航司政策依据，请向航司或机场现场服务台核实。"
+    if english:
+        if hits and hits[0]["title"] in {"Gate floors · T2 demo", "Check-in · T2 demo"}:
+            return hits[0]["excerpt"]
+        # Keep the original reference material in the sources panel.
+        return None
     if hits and hits[0]["title"].startswith("登机口楼层"):
         return hits[0]["excerpt"]
     if hits and not re.search(

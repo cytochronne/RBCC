@@ -10,3 +10,8 @@ ios/
 *.apk
 *.ipa
 *.aab
+credentials.json
+credentials/
+*.p12
+*.pem
+*.key

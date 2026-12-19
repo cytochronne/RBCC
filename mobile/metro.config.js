@@ -3,12 +3,12 @@ const http = require("node:http");
 const config = getDefaultConfig(__dirname);
 const enhance = config.server.enhanceMiddleware;
 
-// The Expo tunnel is the only public URL. Forward two small JSON calls, never
+// The Expo tunnel is the only public URL. Forward only the assistant and opt-in ticket calls, never
 // arbitrary requests or headers, to the private loopback service on the Mac.
 config.server.enhanceMiddleware = (middleware, server) => {
   const next = enhance ? enhance(middleware, server) : middleware;
   return (req, res, done) => {
-    if (!["/_yuntu/ask", "/_yuntu/connect"].includes(req.url))
+    if (!["/_yuntu/ask", "/_yuntu/connect", "/_yuntu/scan"].includes(req.url))
       return next(req, res, done);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/json");
@@ -26,11 +26,12 @@ config.server.enhanceMiddleware = (middleware, server) => {
       !/^application\/json\b/i.test(req.headers["content-type"] || "")
     )
       return fail(403);
+    const scan = req.url === "/_yuntu/scan";
     const chunks = [];
     let size = 0;
     req.on("data", (bytes) => {
       size += bytes.length;
-      if (size > 24576) return fail(413);
+      if (size > (scan ? 3 * 1024 * 1024 : 24576)) return fail(413);
       chunks.push(bytes);
     });
     req.on("end", () => {
@@ -41,7 +42,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
           port,
           path: req.url.slice("/_yuntu".length),
           method: "POST",
-          timeout: 27000,
+          timeout: scan ? 51000 : 27000,
           headers: {
             "Content-Type": "application/json",
             "X-Yuntu-Code": req.headers["x-yuntu-code"] || "",

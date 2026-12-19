@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { AccessLeg } from "./Access";
 import type { Timed } from "./trip";
 
@@ -199,7 +199,9 @@ export function liveReducer(prev: State, action: Action): State {
   if (action.type === "holding") {
     // Lock the dot at the visible frame during a drag or confirmation.
     if (!prev.active || prev.spent >= prev.route.duration) return prev;
-    return { ...prev, holding: action.hold, at };
+    // Lock the rendered location without losing time between animation frames.
+    const settled = advance({ ...prev, holding: true }, at);
+    return { ...settled, holding: action.hold, at };
   }
   if (action.type === "anchor") {
     // The server has kept the walked prefix. Never rematch by a station
@@ -285,8 +287,14 @@ export function useLive(
     );
     return () => window.clearInterval(timer);
   }, [state.running]);
+  const stateRef = useRef(state);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const controls = useMemo(
     () => ({
+      readClock: () =>
+        liveView(advance(stateRef.current, performance.now())).clock,
       begin: () => dispatch({ type: "begin", at: performance.now() }),
       end: () => dispatch({ type: "end", at: performance.now() }),
       togglePause: () => dispatch({ type: "pause", at: performance.now() }),

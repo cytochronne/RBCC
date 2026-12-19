@@ -33,7 +33,7 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
 
     def emit(kind, dt, target, **attributes):
         nonlocal t, node
-        if dt:
+        if dt or kind == "move":
             events.append(
                 dict(
                     kind=kind,
@@ -53,6 +53,7 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
     if partial:
         return dict(partial), events, t
     moving = t - start
+    handling = 0
     for edge in router.path(node, dst, t):
         # Wait on the public side of the final one-way boarding edge. The gate
         # can change while waiting and there is no route back after crossing.
@@ -60,10 +61,14 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
             delay = max(f["opens"], flight["boarding_start"]) - t - edge["duration_s"]
             if delay > 0:
                 emit("opening", delay, node)
-        moving += edge["duration_s"]
+        # T2 embeds handling in the guarded approach edge. Keep it in the
+        # routing cost but place the service *after* the forecast queue.
+        handling = edge["processing_s"] if edge["dst"] == dst else 0
+        walk = edge["duration_s"] - handling
+        moving += walk
         emit(
             "move",
-            edge["duration_s"],
+            walk,
             edge["dst"],
             edge_id=edge["edge_id"],
             metres=edge["metres"],
@@ -90,16 +95,17 @@ def visit(j, router, spec, dst, node, t, start, partial=None):
             raise Blocked(dst, "CLOSED")
         wait = predict_wait(env, dst, t)
         if f["has_queue"]:
-            slot = env["step_s"]
+            frozen = dst in env.get("queue_s", {})
+            slot = 1 if frozen else env["step_s"]
             sample = dict(
                 station_id=dst,
                 arrival_at=stamp(t),
                 sample=stamp(t // slot * slot),
                 wait_s=wait,
-                method="table",
-                source="wait_table",
+                method="snapshot" if frozen else "table",
+                source="t2_queue" if frozen else "wait_table",
             )
-        service = f["processing_min"] * 60
+        service = f["processing_min"] * 60 + handling
         if spec.get("includes_bag"):
             # One staffed queue. Allow time to handle the bag at the same desk.
             service += env["facilities"][flight["bag_station"]]["processing_min"] * 60
@@ -155,6 +161,7 @@ def finish(j, steps, events, excluded, requests):
     times = {}
     margins = {}
     security = None
+    clearance = 0
     utility = 0
     visits = []
     for step in steps:
@@ -163,8 +170,11 @@ def finish(j, steps, events, excluded, requests):
         for deadline in deadlines(step):
             times[deadline] = times[task]
             margins[deadline] = f[deadline] - step["end"]
-        if task == "security":
+        if task == "security" or (requests.get(task, {}).get("type") == "checkpoint"
+                                  and step["sample"]):
             security = step["dst"]
+            if p["prefer"] == "time":
+                clearance = step["end"]
         for key in step["activity_ids"]:
             a = requests[key]
             stay = step["durations"][key]
@@ -191,7 +201,9 @@ def finish(j, steps, events, excluded, requests):
         e["duration_s"] for e in events if e["task"] == "scan" and e["kind"] == "opening"
     )
     cost = {"walk": walk, "wait": delay, "time": end - gate_wait}[p["prefer"]]
-    rank = (len(late), sum(-margins[k] for k in late), gap, -utility, cost, end, walk)
+    # M2: prefer earlier clearance when a later opening erases the ETA difference.
+    rank = (len(late), sum(-margins[k] for k in late), gap, -utility, cost, end,
+            clearance, security or "", walk)
     return dict(
         status=status,
         security=security,
@@ -211,12 +223,46 @@ def finish(j, steps, events, excluded, requests):
     )
 
 
+def latest_departure(j, router, pause, scan):
+    """M2 final-leg verification, generalized from coffee to the last T2 stop."""
+    gate = scan["dst"]
+    flight = j["flight"]
+    env = router.env
+    f = env["facilities"][gate]
+    opening = max(flight["boarding_start"], f["opens"])
+    latest = flight["scan"] - j["profile"]["buffer"] * 60 - scan["service"]
+    earliest = max(j["at_s"], pause["end"])
+    slot = env.get("step_s", 300)
+    sample = min(latest, f["closes"] - 1, pause["close"] + scan["move"])
+    while sample >= max(opening, earliest + scan["move"]):
+        try:
+            wait = predict_wait(env, gate, sample)
+            arrival = min(sample, latest - wait)
+            leave = arrival - scan["move"]
+            if (leave >= earliest and arrival >= max(opening, sample // slot * slot)
+                    and fits(env, pause, leave)):
+                path = router.path(pause["dst"], gate, leave)
+                actual = leave + sum(e["duration_s"] for e in path)
+                if (actual == arrival and actual + predict_wait(env, gate, actual) <= latest
+                        and fits(env, dict(scan, arrival=arrival), arrival + wait + scan["service"])):
+                    return stamp(leave)
+        except (Blocked, Missing):
+            pass
+        sample = sample // slot * slot - 1
+    return None
+
+
 def latest_departures(j, router, plan, specs):
     """Replay the entire chosen suffix. Only publish a departure we verified."""
     cutoff = j["flight"]["scan"] - j["profile"]["buffer"] * 60
     for i, step in enumerate(plan["steps"]):
         if not step["activity_ids"] or step["task"] in j["done"]:
             continue
+        if i == len(plan["steps"]) - 2 and plan["steps"][-1]["task"] == "scan":
+            leave_by = latest_departure(j, router, step, plan["steps"][-1])
+            if leave_by is not None:
+                step["leave_by"] = leave_by
+                continue
         limit = min(cutoff, step["close"])
         for leave in range(limit, step["end"] - 1, -60):
             if not fits(router.env, step, leave):
@@ -444,7 +490,10 @@ def optimize(j, router):
 
     # Get usable plans early. Trying all lengths of the largest subset first
     # can otherwise spend the whole budget before a smaller combination is seen.
-    if locked is None and len(requests) >= 3:
+    # A T2 direct corridor has only fixed checkpoints. The minimum and
+    # target seeds would duplicate the exact same candidate there.
+    flexible = any(a["min_duration_min"] < a["duration_min"] for a in requests.values())
+    if locked is None and len(requests) >= 3 and (optional or flexible):
         excluded = set(optional)
         for key in [None, *sorted(optional, key=lambda k: -requests[k]["priority"])]:
             if attempts >= SEARCH_LIMIT // 4:
@@ -489,7 +538,7 @@ def optimize(j, router):
     best.pop("rank")
     best["alternatives"] = []
     for sec, other in sorted(by_security.items()):
-        step = next((s for s in other["steps"] if s["task"] == "security"), None)
+        step = next((s for s in other["steps"] if s["dst"] == sec), None)
         if step:
             best["alternatives"].append(
                 dict(
@@ -524,12 +573,18 @@ def optimize(j, router):
                 )
             )
         )
-    best["search"] = dict(evaluated=explored, limited=limited)
+    best["search"] = dict(evaluated=explored, limited=limited, tasks=len(specs))
     best["reason_codes"] = [best["status"].upper()]
     if limited:
         best["reason_codes"].append("SEARCH_LIMIT")
+    if missing:
+        best["reason_codes"].append("PARTIAL_QUEUE_DATA")
+        best["missing_stations"] = sorted(missing)
+    if p["step_free"]:
+        best["reason_codes"].append("STEP_FREE")
     if best["status"] == "blocked":
         best["reason_codes"].append("BUFFER_REQUIRED")
     if best["status"] == "ok":
         latest_departures(j, router, best, specs)
+    best["search"]["searches"] = router.searches
     return best

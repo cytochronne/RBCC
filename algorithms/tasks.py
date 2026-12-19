@@ -3,6 +3,21 @@
 from .routing import Blocked
 
 
+def departure_chain(checkpoints):
+    """M2 departure prerequisites, bound to the selected T2 corridor's POIs.
+
+    T2 resolves desk, baggage, border and security order per flight before
+    calling PAJP. No example airport's hard-coded lane IDs belong here.
+    """
+    todo = []
+    for i, target in enumerate(checkpoints):
+        todo.append(dict(
+            task=f"checkpoint_{i}", dst=target,
+            requires=[todo[-1]["task"]] if todo else [],
+        ))
+    return todo
+
+
 def tasks(j, env):
     p, f = j["profile"], j["flight"]
     controls = {}

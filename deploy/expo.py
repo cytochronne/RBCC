@@ -1,4 +1,7 @@
-"""Start an isolated Expo Go preview. Model credentials stay in this Python process."""
+"""Expo Go preview and standalone app relay. Model credentials stay in Python."""
+import argparse
+import base64
+import binascii
 import hmac
 import json
 import os
@@ -17,6 +20,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from .mac import ConfigurationError, model_settings
 
@@ -77,10 +81,50 @@ def make_app(code, config):
 
     app = FastAPI(openapi_url=None, dependencies=[Depends(authorize)])
 
+    @app.post("/_yuntu/connect")
     @app.post("/connect")
     def ready():
         return {"ready": True}
 
+    @app.post("/_yuntu/scan")
+    @app.post("/scan")
+    async def scan(request: Request):
+        # Authenticate before reading the image, including for a standalone relay.
+        # Parse manually so invalid input cannot echo a ticket in a validation response.
+        from backend import tickets, vision
+        from backend.ticket_fields import review
+        from backend.navigation.t2 import graph
+
+        key = vision.api_key()
+        if not key or not usage.enabled("ticket"):
+            raise HTTPException(503)
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise HTTPException(415)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 3 * 1024 * 1024:
+                raise HTTPException(413)
+            data.extend(chunk)
+        try:
+            body = json.loads(data)
+            if not isinstance(body, dict) or body.get("consent") is not True:
+                raise HTTPException(403)
+            image = base64.b64decode(body.get("image", ""), validate=True)
+        except (ValueError, TypeError, binascii.Error, RecursionError):
+            raise HTTPException(400) from None
+        if len(image) > 2 * 1024 * 1024:
+            raise HTTPException(413)
+        media = tickets.image_type(image)
+        try:
+            await run_in_threadpool(usage.reserve, "ticket", usage.Budget(connect, "guest-expo", request))
+        except usage.Blocked as exc:
+            raise HTTPException(429 if exc.retry_after else 503) from None
+        result = review(await vision.extract(image, media, key), graph()["gate_floors"])
+        if result is None:
+            raise HTTPException(422)
+        return JSONResponse(result.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+    @app.post("/_yuntu/ask")
     @app.post("/ask")
     def ask(query: Question, request: Request):
         # The phone owns progress and confirmed edits. Only the displayed summary
@@ -128,7 +172,7 @@ def make_app(code, config):
     return app
 
 
-def launch():
+def launch(*, relay=False):
     # Do not allow Expo's dotenv loader or exported model credentials into Metro.
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(("RBCC_", "OPENAI_", "DEEPSEEK_", "AMAP_", "YUNTU_"))}
@@ -144,15 +188,28 @@ def launch():
     if config and usage.enabled("chat"):
         code = f"{secrets.randbelow(1_000_000):06}"
         sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        sock.listen()
+        try:
+            sock.bind(("127.0.0.1", 8781 if relay else 0))
+            sock.listen()
+        except OSError as exc:
+            sock.close()
+            raise ConfigurationError("无法启动云途中继，请检查本机端口是否被占用。") from exc
         environment["YUNTU_LOCAL_PORT"] = str(sock.getsockname()[1])
         server = uvicorn.Server(uvicorn.Config(
             make_app(code, config), access_log=False, proxy_headers=False, log_level="warning"
         ))
+        print(f"\n云途 · 在助手里点 Connect AI，输入本次连接码  {code}  （仅分享给试用同学）\n", flush=True)
+        if relay:
+            print("中继仅在本机 127.0.0.1:8781 运行。请将 HTTPS 反向代理指向该地址，手机填代理的网址。", flush=True)
+            try:
+                server.run(sockets=[sock])
+            finally:
+                sock.close()
+            return 0
         worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         worker.start()
-        print(f"\n云途 · 在助手里点 Connect AI，输入本次连接码  {code}  （仅分享给试用同学）\n", flush=True)
+    elif relay:
+        raise ConfigurationError("在线问答未启用。独立 App 可直接使用本地助手。")
     else:
         print("本次仅使用本地助手。", flush=True)
     try:
@@ -165,7 +222,9 @@ def launch():
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(launch())
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--relay", action="store_true", help="Only serve local chat on 127.0.0.1:8781")
+        raise SystemExit(launch(relay=parser.parse_args().relay))
     except KeyboardInterrupt:
         pass
     except ConfigurationError as error:

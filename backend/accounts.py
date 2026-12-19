@@ -35,8 +35,22 @@ class TravelProfilePatch(BaseModel):
     wheelchair: bool | None = None
 
 
+AgeBand = Literal["under16", "young", "adult", "senior"]
+
+
+class TravelProfileInput(TravelProfilePatch):
+    # The wizard needs only a band. Older clients can still submit exact ages.
+    age_band: AgeBand | None = None
+
+    @model_validator(mode="after")
+    def single_age_source(self):
+        if {"age", "age_band"} <= self.model_fields_set:
+            raise ValueError("Choose one age input")
+        return self
+
+
 class Support(TravelProfilePatch):
-    age_group: Literal["under16", "young", "adult", "senior"] | None = None
+    age_group: AgeBand | None = None
     pregnant: bool | None = None
     disability: bool | None = None
 
@@ -309,7 +323,7 @@ def routes(connect, *, staff_enabled=True, lan=False):
             return {"configured": profile is not None and profile.travel_configured()}
 
     @api.post("/account/travel-profile")
-    def update_travel_profile(body: TravelProfilePatch, request: Request):
+    def update_travel_profile(body: TravelProfileInput, request: Request):
         with closing(connect()) as db, db:
             # Serialize partial edits from different tabs before reading old values.
             db.execute("BEGIN IMMEDIATE")
@@ -318,7 +332,12 @@ def routes(connect, *, staff_enabled=True, lan=False):
                 raise HTTPException(401, "会话已过期，请刷新后再试。")
             profile = support_for(db, owner) or Support()
             patch = body.model_dump(exclude_unset=True)
-            if "age" in patch and patch["age"] is None:
+            if "age_band" in patch:
+                # Replacing a legacy exact age must also erase it, otherwise
+                # Support.derive_group would overwrite the new selection.
+                patch["age"] = None
+                patch["age_group"] = patch.pop("age_band")
+            elif "age" in patch and patch["age"] is None:
                 patch["age_group"] = None
             updated = Support.model_validate(profile.model_dump() | patch)
             if owner.startswith("guest-"):

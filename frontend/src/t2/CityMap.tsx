@@ -452,9 +452,10 @@ export function CityMap({
     else if (airportXY.y > 56) ay = airportXY.y + 16;
     else ax = Math.max(tagWidth / 2 + 6, w - 113 - tagWidth / 2);
   }
+  const en = english();
   const originWidth = Math.min(
     compact ? 126 : 196,
-    Math.max(74, label(start?.name ?? "").length * (english()?8:14) + 26),
+    Math.max(74, label(start?.name ?? "").length * (en ? 8 : 14) + 26),
   );
   const right =
     startXY &&
@@ -504,7 +505,7 @@ export function CityMap({
       used.push({ ...startXY, w: 13, h: 13 });
     }
     const texts = places.map(([x, y, sourceName, kind, min = 0]) => {
-      const name=label(sourceName);
+      const name = label(sourceName);
       if (camera.s < min) return null;
       const at = pos({ x: x * ratio, y });
       const size =
@@ -521,7 +522,11 @@ export function CityMap({
               : compact
                 ? 11
                 : 12;
-      const r = { ...at, w: (name.length * size * (english()?0.58:1)) / 2 + 7, h: size / 2 + 5 };
+      const r = {
+        ...at,
+        w: (name.length * size * (en ? 0.58 : 1)) / 2 + 7,
+        h: size / 2 + 5,
+      };
       const collides = () =>
         r.x - r.w < 3 ||
         r.x + r.w > w - 3 ||
@@ -659,7 +664,7 @@ export function CityMap({
         })}
       </svg>
     );
-  }, [camera, w, h, paths, pieces, part, originWidth]);
+  }, [camera, w, h, paths, pieces, part, originWidth, en]);
 
   const local = (event: React.PointerEvent<HTMLDivElement>) => {
     const r = event.currentTarget.getBoundingClientRect();
@@ -760,16 +765,21 @@ export function CityMap({
           />
           <button
             className="cm-terminal"
-            aria-label={tr("白云机场 T2 · 进入室内地图 ", "Baiyun T2 · Open map ") + gate}
+            aria-label={
+              tr("白云机场 T2 · 进入室内地图 ", "Baiyun T2 · Open map ") + gate
+            }
             type="button"
             onClick={indoors}
             style={{ left: ax, top: ay, width: tagWidth, height: tagHeight }}
           >
             <Plane aria-hidden="true" />
             <span>
-              {tr("白云机场 T2","Baiyun Airport T2")}
+              {tr("白云机场 T2", "Baiyun Airport T2")}
               {!compact && (
-                <small>{tr("进入室内地图","Open T2 map")}{gate ? " · " + gate : ""}</small>
+                <small>
+                  {tr("进入室内地图", "Open T2 map")}
+                  {gate ? " · " + gate : ""}
+                </small>
               )}
             </span>
             <ChevronRight aria-hidden="true" />
@@ -788,7 +798,8 @@ export function CityMap({
         <div style={{ width: meters / scale }}>
           {meters >= 1000 ? meters / 1000 + " km" : meters + " m"}
         </div>
-        {tr("广州示意底图","Guangzhou")}{baseLabel && " · " + baseLabel}
+        {tr("广州示意底图", "Guangzhou · Schematic")}
+        {baseLabel && " · " + baseLabel}
       </div>
       <div className="cm-controls">
         <button

@@ -1,3 +1,4 @@
+import { tr } from "../language";
 import {
   departureIslands,
   gateIslands,
@@ -39,6 +40,8 @@ export type Stop = {
   after_security?: boolean;
 };
 export type Settings = {
+  traffic?: "default" | "busy";
+  pack_min?: 0 | 3;
   stops?: Stop[];
   flight_number?: string;
   island?: string;
@@ -64,6 +67,7 @@ export function assignedIsland(s: Settings) {
   return s.island && banks.includes(s.island) ? s.island : gateIslands[s.gate];
 }
 export type Stage = {
+  queue_s?: number | null;
   stop_id?: string | null;
   kind: string;
   name: string;
@@ -87,6 +91,14 @@ export type Result = {
   distance_m: number;
   stages: Stage[];
   schedule: {
+    evidence?: {
+      latest_full_at?: string | null;
+      latest_flex_at?: string | null;
+      queue_s: number;
+      remaining_s: number;
+      preserved: number;
+      delay_s: number;
+    } | null;
     status: "ok" | "tight" | "late";
     elapsed_s: number;
     arrival_at: string;
@@ -112,12 +124,14 @@ export const time = (ms: number, base = ms) => {
     day = value.slice(0, 10);
   if (day === local(base).slice(0, 10)) return value.slice(11);
   return (
-    (day === local(base + 86400_000).slice(0, 10) ? "次日" : day.slice(5)) +
+    (day === local(base + 86400_000).slice(0, 10)
+      ? tr("次日", "Next day")
+      : day.slice(5)) +
     " " +
     value.slice(11)
   );
 };
-export const mins = (s: number) => Math.ceil(s / 60) + " 分钟";
+export const mins = (s: number) => Math.ceil(s / 60) + tr(" 分钟", " min");
 export function initial(): Settings {
   return {
     gate: "",
@@ -160,6 +174,8 @@ export function tripInput(
     cutoff_at: cutoff_at + "+08:00",
     start_at: new Date(start).toISOString(),
     buffer_min,
+    traffic: settings.traffic ?? "default",
+    pack_min: settings.pack_min ?? 0,
     ...(settings.stops?.length && { stops: settings.stops }),
     shops,
   };

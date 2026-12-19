@@ -11,7 +11,6 @@
 }
 .intent-heading,
 .intent-mode,
-.intent-list,
 .t2-new.t2-dialog .intent-mode label {
   display: flex;
   align-items: center;
@@ -101,21 +100,6 @@
 .trip-intent [role="alert"] {
   color: #91490c;
 }
-.intent-list {
-  flex-wrap: wrap;
-  margin-top: 7px;
-}
-.intent-list button {
-  color: #1b50ad;
-  font-size: 12px;
-  font-weight: 550;
-  min-height: 34px;
-  background: #eef5ff;
-  border: 1px solid #d9e7ff;
-  border-radius: 18px;
-  padding: 5px 8px 5px 10px;
-  gap: 6px;
-}
 @media (pointer: coarse) {
   .intent-compose textarea {
     font-size: 16px;
@@ -124,7 +108,73 @@
     width: 44px;
     height: 44px;
   }
-  .intent-list button {
-    min-height: 40px;
-  }
+}
+.new-progress {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  margin: 8px 0 12px;
+  color: var(--sub);
+}
+.new-progress span {
+  border-top: 3px solid var(--border);
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+.new-progress span[data-reached="true"] {
+  color: #204bb8;
+  border-color: var(--blue);
+}
+.new-progress span[aria-current] {
+  font-weight: 750;
+}
+.new-trip h1:focus {
+  outline: none;
+}
+.t2-new .sample-ticket {
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  color: #194fba;
+  border-color: #aec8ff;
+  margin: 10px 0;
+}
+.t2-new .sample-ticket svg:last-child {
+  margin-left: auto;
+}
+.ticket-nav,
+.flight-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+.t2-dialog .ticket-nav .t2-submit {
+  flex: 1;
+  width: auto;
+  gap: 5px;
+  margin: 0;
+}
+.ticket-nav button {
+  min-height: 44px;
+}
+.flight-review {
+  padding: 13px 15px;
+  color: #1b438f;
+  background: #f2f6ff;
+  border: 1px solid #dce7ff;
+  border-radius: 12px;
+}
+.flight-review span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+}
+.t2-dialog .intent-mode label {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
 }

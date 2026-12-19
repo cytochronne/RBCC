@@ -1,3 +1,4 @@
+import { tr, label } from "../language";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -50,14 +51,31 @@ type Comparison = {
   options: Omit<AccessLeg, "origin">[];
   unavailable: string[];
 };
-const errors: Record<number, string> = {
-  401: "登录已失效，请刷新页面后重试。",
-  422: "未找到路线，请更换地点或出发时间后重试。",
-  429: "查询过于频繁，请稍后再试。",
-  502: "高德未返回可用结果，请检查服务权限、配额或更换路线。",
-  503: "高德地图尚未启用，请检查后端配置。",
-  504: "高德响应超时，请重试。",
-};
+function accessErrors(): Record<number, string> {
+  return {
+    401: tr(
+      "登录已失效，请刷新页面后重试。",
+      "Your session expired. Reload the page.",
+    ),
+    422: tr(
+      "未找到路线，请更换地点或出发时间后重试。",
+      "No route found. Change the starting point or departure time.",
+    ),
+    429: tr(
+      "查询过于频繁，请稍后再试。",
+      "Too many requests. Please try again later.",
+    ),
+    502: tr(
+      "高德未返回可用结果，请检查服务权限、配额或更换路线。",
+      "No route from Amap. Check service access and quota, or try another route.",
+    ),
+    503: tr(
+      "高德地图尚未启用，请检查后端配置。",
+      "Amap is unavailable. Check server settings.",
+    ),
+    504: tr("高德响应超时，请重试。", "Amap timed out. Try again."),
+  };
+}
 async function post<T>(
   path: string,
   data: object,
@@ -71,7 +89,10 @@ async function post<T>(
   });
   if (response.status === 401)
     window.dispatchEvent(new Event("session-expired"));
-  if (!response.ok) throw new Error(errors[response.status] || errors[502]);
+  if (!response.ok) {
+    const errors = accessErrors();
+    throw new Error(errors[response.status] || errors[502]);
+  }
   return response.json();
 }
 
@@ -96,6 +117,13 @@ export function Access({
   ) => void;
   onOrigin?: (origin: Place | null) => void;
 }) {
+  const errors = accessErrors();
+  const englishEntrances: Record<Settings["origin"], string> = {
+    "3F": "3F Taxi · Departures drop-off",
+    "1F": "1F Shuttle · Arrivals",
+    B1: "B1 Metro · Airport North",
+    B2: "B2 Drive · Car park (demo)",
+  };
   const cutoff = china(settings.cutoff_at);
   const suggested = Number.isFinite(cutoff) ? local(cutoff - 180 * 60000) : "";
   const [departure, setDeparture] = useState(
@@ -177,7 +205,10 @@ export function Access({
         setError(
           e instanceof Error && Object.values(errors).includes(e.message)
             ? e.message
-            : "查询失败，请检查网络后重试。",
+            : tr(
+                "查询失败，请检查网络后重试。",
+                "Check your connection and try again.",
+              ),
         );
     } finally {
       window.clearTimeout(timer);
@@ -186,14 +217,20 @@ export function Access({
   }
   function search() {
     if (!query.trim() || busy) return;
-    run("正在搜索广州地点…", async (signal) => {
+    run(tr("正在搜索广州地点…", "Searching Guangzhou…"), async (signal) => {
       const { places } = await post<{ places: Place[] }>(
         "places",
         { query: query.trim(), scope: "origin" },
         signal,
       );
       if (signal.aborted) return;
-      if (!places.length) setError("未找到该地点，请尝试附近的广州地标。");
+      if (!places.length)
+        setError(
+          tr(
+            "未找到该地点，请尝试附近的广州地标。",
+            "No matches. Try a nearby landmark in Guangzhou.",
+          ),
+        );
       setResults(places);
     });
   }
@@ -224,7 +261,12 @@ export function Access({
       withinDay(Date.parse(option.arrival_at) + settings.transfer * 60000),
     );
     if (!usable.length) {
-      setError("预计进楼时间与登机截止相差超过 24 小时，请核对日期。");
+      setError(
+        tr(
+          "预计进楼时间与登机截止相差超过 24 小时，请核对日期。",
+          "Terminal arrival and boarding deadline are more than a day apart. Check your dates.",
+        ),
+      );
       return;
     }
     onChange(usable[0], usable, unavailable);
@@ -235,34 +277,41 @@ export function Access({
       applyRoutes(demoRoutes(landmark, departure, international), []);
       return;
     }
-    run("正在比较出行方式…", async (signal) => {
-      const { options, unavailable } = await post<Comparison>(
-        "compare",
-        {
-          origin: origin.location,
-          crs: "GCJ-02",
-          departure_at: departure + "+08:00",
-          international,
-        },
-        signal,
-      );
-      if (!signal.aborted)
-        applyRoutes(
-          options.map((item) => ({ ...item, origin })),
-          unavailable,
+    run(
+      tr("正在比较出行方式…", "Comparing travel options…"),
+      async (signal) => {
+        const { options, unavailable } = await post<Comparison>(
+          "compare",
+          {
+            origin: origin.location,
+            crs: "GCJ-02",
+            departure_at: departure + "+08:00",
+            international,
+          },
+          signal,
         );
-    });
+        if (!signal.aborted)
+          applyRoutes(
+            options.map((item) => ({ ...item, origin })),
+            unavailable,
+          );
+      },
+    );
   }
   return (
-    <section className="t2-access" aria-label="到机场路线">
-      <div className="access-choice" role="group" aria-label="路线来源">
+    <section className="t2-access" aria-label={tr("到机场路线", "Route to T2")}>
+      <div
+        className="access-choice"
+        role="group"
+        aria-label={tr("路线来源", "Route source")}
+      >
         {ready && (
           <button
             type="button"
             aria-pressed={source === "amap"}
             onClick={() => choose("amap")}
           >
-            高德规划
+            {tr("高德规划", "Amap")}
           </button>
         )}
         <button
@@ -270,20 +319,20 @@ export function Access({
           aria-pressed={source === "demo"}
           onClick={() => choose("demo")}
         >
-          本地演示
+          {tr("本地演示", "Demo")}
         </button>
         <button
           type="button"
           aria-pressed={source === "manual"}
           onClick={() => choose("manual")}
         >
-          自行填写到达时间
+          {tr("自行填写到达时间", "Set arrival")}
         </button>
       </div>
       {source === "manual" ? (
         <>
           <label>
-            室内起点
+            {tr("室内起点", "Terminal entry point")}
             <select
               value={entry}
               onChange={(event) =>
@@ -292,13 +341,13 @@ export function Access({
             >
               {Object.entries(entrances).map(([key, name]) => (
                 <option key={key} value={key}>
-                  {name}
+                  {tr(name, englishEntrances[key as Settings["origin"]])}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            到达室内起点
+            {tr("到达室内起点", "Terminal arrival time")}
             <input
               type="datetime-local"
               required
@@ -308,19 +357,40 @@ export function Access({
           </label>
           <p>
             {entry === "3F"
-              ? "从" +
-                (international ? "48" : "42") +
-                " 号门外开始，包含下车、进门和初检。"
+              ? tr(
+                  "从" +
+                    (international ? "48" : "42") +
+                    " 号门外开始，包含下车、进门和初检。",
+                  "Start outside Door " +
+                    (international ? "48" : "42") +
+                    ". Includes drop-off, entry and screening.",
+                )
               : entry === "B2"
-                ? "从" +
-                  (international ? "东" : "西") +
-                  "侧停车区步行至交通中心。停车层和车位为示意。"
+                ? tr(
+                    "从" +
+                      (international ? "东" : "西") +
+                      "侧停车区步行至交通中心。停车层和车位为示意。",
+                    "Walk from the " +
+                      (international ? "east" : "west") +
+                      " car park to the transport hub. Parking is simulated.",
+                  )
                 : entry === "B1"
-                  ? "从机场北地铁出站口开始，经过连廊初检后上楼。"
-                  : "从巴士下客点开始，经过入口初检后上楼。"}
+                  ? tr(
+                      "从机场北地铁出站口开始，经过连廊初检后上楼。",
+                      "Start at Airport North metro exit. Pass through the entry check, then go upstairs.",
+                    )
+                  : tr(
+                      "从巴士下客点开始，经过入口初检后上楼。",
+                      "Start at the bus drop-off. Pass through entry screening, then go upstairs.",
+                    )}
           </p>
           {!canApply && (
-            <p role="alert">请核对到达日期，与登机截止的间隔需在 24 小时内。</p>
+            <p role="alert">
+              {tr(
+                "请核对到达日期，与登机截止的间隔需在 24 小时内。",
+                "Set an arrival within 24 hours of the boarding deadline.",
+              )}
+            </p>
           )}
           <button
             className="access-go"
@@ -330,7 +400,7 @@ export function Access({
               onArrival({ ...settings, origin: entry, start_at: arrival })
             }
           >
-            规划至登机口 <ArrowRight />
+            {tr("规划至登机口", "Plan to gate")} <ArrowRight />
           </button>
         </>
       ) : (
@@ -340,9 +410,9 @@ export function Access({
               <CircleDot />
               {source === "demo" ? (
                 <label>
-                  出发地点
+                  {tr("出发地点", "Starting point")}
                   <select
-                    aria-label="出发地点"
+                    aria-label={tr("出发地点", "Starting point")}
                     value={landmark.place.id}
                     onChange={(event) => {
                       cancel();
@@ -355,14 +425,14 @@ export function Access({
                   >
                     {landmarks.map(({ place }) => (
                       <option key={place.id} value={place.id}>
-                        {place.name}
+                        {label(place.name)}
                       </option>
                     ))}
                   </select>
                 </label>
               ) : origin ? (
                 <div>
-                  <small>出发地点</small>
+                  <small>{tr("出发地点", "Starting point")}</small>
                   <strong>{origin.name}</strong>
                 </div>
               ) : (
@@ -373,13 +443,16 @@ export function Access({
                   }}
                 >
                   <label>
-                    出发地点
+                    {tr("出发地点", "Starting point")}
                     <input
-                      aria-label="出发地点"
+                      aria-label={tr("出发地点", "Starting point")}
                       autoComplete="off"
                       value={query}
                       maxLength={80}
-                      placeholder="学校、地址或广州地标"
+                      placeholder={tr(
+                        "学校、地址或广州地标",
+                        "School, address or landmark",
+                      )}
                       onChange={(event) => {
                         cancel();
                         setQuery(event.target.value);
@@ -388,8 +461,8 @@ export function Access({
                   </label>
                   <button
                     type="submit"
-                    aria-label="搜索起点"
-                    title="搜索起点"
+                    aria-label={tr("搜索起点", "Search starting point")}
+                    title={tr("搜索起点", "Search starting point")}
                     disabled={!consent || !query.trim() || !!busy}
                   >
                     <Search />
@@ -399,7 +472,7 @@ export function Access({
               {source === "amap" && origin && (
                 <button
                   type="button"
-                  aria-label="更换起点"
+                  aria-label={tr("更换起点", "Change starting point")}
                   onClick={() => {
                     cancel();
                     setPlace(null);
@@ -412,9 +485,12 @@ export function Access({
             <div className="access-stop">
               <PlaneTakeoff />
               <div>
-                <small>目的地</small>
+                <small>{tr("目的地", "Destination")}</small>
                 <strong>
-                  广州白云机场 T2 · {international ? "国际" : "国内"}出发
+                  {tr("广州白云机场 T2", "Baiyun T2")} ·{" "}
+                  {international
+                    ? tr("国际出发", "International departures")
+                    : tr("国内出发", "Domestic departures")}
                 </strong>
               </div>
             </div>
@@ -432,7 +508,10 @@ export function Access({
                   }
                 }}
               />
-              同意将搜索词和起终点坐标发送至高德地图，并提供出发时间查询公交
+              {tr(
+                "同意将搜索词和起终点坐标发送至高德地图，并提供出发时间查询公交",
+                "Share my search and route coordinates with Amap, plus my departure time for transit.",
+              )}
             </label>
           )}
           {!!results.length && (
@@ -459,14 +538,16 @@ export function Access({
           <label className="access-time">
             <span>
               <Clock3 />
-              计划出发时间
+              {tr("计划出发时间", "Departure time")}
               <small>
-                北京时间{departure === suggested && " · 截止前 3 小时"}
+                {tr("北京时间", "China time")}
+                {departure === suggested &&
+                  tr(" · 截止前 3 小时", " · 3 hours before boarding closes")}
               </small>
             </span>
             <input
               type="datetime-local"
-              aria-label="计划出发时间"
+              aria-label={tr("计划出发时间", "Departure time")}
               required
               value={departure}
               onChange={(event) => {
@@ -476,9 +557,19 @@ export function Access({
             />
           </label>
           {!validDeparture ? (
-            <p role="alert">请填写出发时间，与登机截止的间隔需在 24 小时内。</p>
+            <p role="alert">
+              {tr(
+                "请填写出发时间，与登机截止的间隔需在 24 小时内。",
+                "Set a departure within 24 hours of the boarding deadline.",
+              )}
+            </p>
           ) : (
-            <p>自动选择用时最短的路线，步行限 2 公里内。</p>
+            <p>
+              {tr(
+                "自动选择用时最短的路线，步行限 2 公里内。",
+                "The fastest route is selected. Walking routes are limited to 2 km.",
+              )}
+            </p>
           )}
           <button
             type="button"
@@ -491,25 +582,35 @@ export function Access({
             }
             onClick={plan}
           >
-            规划到机场路线 <ArrowRight />
+            {tr("规划到机场路线", "Plan to airport")} <ArrowRight />
           </button>
           {busy && <p role="status">{busy}</p>}
           {error && <p role="alert">{error}</p>}
           {source === "demo" ? (
             <p className="access-note">
-              本地演示使用预设路线，不查询实时路况或班次。
+              {tr(
+                "本地演示使用预设路线，不查询实时路况或班次。",
+                "Demo routes use preset times and schedules.",
+              )}
             </p>
           ) : (
             <p className="access-note">
-              高德按所选时间查询公交。驾车耗时以查询时的路况估算。
+              {tr(
+                "高德按所选时间查询公交。驾车耗时以查询时的路况估算。",
+                "Amap uses your departure time for transit and current traffic for driving.",
+              )}
             </p>
           )}
           {!ready && !campus && (
             <details className="access-offline">
-              <summary>高德路线查询未启用 · 如何开启</summary>
+              <summary>
+                {tr("高德路线查询未启用 · 如何开启", "How to enable Amap")}
+              </summary>
               <p>
-                在服务端 .env 配置
-                AMAP_WEB_SERVICE_KEY，关闭离线模式后重启服务并刷新页面。
+                {tr(
+                  "在服务端 .env 配置 AMAP_WEB_SERVICE_KEY，关闭离线模式后重启服务并刷新页面。",
+                  "Set AMAP_WEB_SERVICE_KEY in the server .env, disable offline mode, restart the service and reload this page.",
+                )}
               </p>
             </details>
           )}

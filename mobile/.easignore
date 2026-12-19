@@ -1,0 +1,17 @@
+# EAS_NO_VCS builds start here. Only package the native client and the
+# generated offline bundle, even if the working directory contains secrets.
+*
+!/.easignore
+!/app.json
+!/eas.json
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/metro.config.js
+!/icon.png
+!/index.tsx
+!/Relay.tsx
+!/bundle/
+!/bundle/phone.json
+!/bundle/t2-model.json
+!/bundle/three.LICENSE.txt

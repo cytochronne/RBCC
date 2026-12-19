@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 
+from .itinerary import boarding_status
 from .models import Data
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ FACILITIES = {
     "咖啡": r"咖啡|coffee|café",
     "饮水": r"饮水|接水|打水|热水|water",
     "充电": r"充电|插座|charging",
-    "餐饮": r"餐饮|吃饭|餐厅|用餐|饿了|restaurant",
+    "餐饮": r"餐饮|吃饭|餐厅|用餐|饿了|restaurant|\b(?:dinner|lunch|food|meal|eat)\b",
     "电梯": r"电梯|直梯|升降机|elevator|lift",
     "休息": r"休息|贵宾厅|lounge",
     "停车": r"停车场|车库|parking",
@@ -63,10 +64,193 @@ def arrival(query: "Question", result: "Result") -> datetime:
     return result.schedule.arrival_at.astimezone(CHINA)
 
 
+def arrival_answer(query: "Question", result: "Result | None") -> str | None:
+    """M2 airport-entry question. Keep road ETA and café departure queries separate."""
+    raw = " ".join(query.question.casefold().split())
+    english = bool(
+        re.search(r"\b(airport|terminal|t2)\b", raw)
+        and re.search(r"\b(latest|how early|how late|when should|what time should)\b", raw)
+        and re.search(r"\b(arrive|arrival|reach|enter|entry|get to|be at)\b", raw)
+        and not re.search(r"\b(leave|leaving|gate|cafe|coffee|departure time)\b", raw)
+    )
+    text = raw.replace(" ", "")
+    if not english and not (
+        re.search(r"(?:到达?|抵达|赶到|进入?)(?:广州)?(?:白云)?(?:机场|航站楼|t2)|入楼|进楼", text)
+        and re.search(r"最晚|最迟|几点|何时|什么时候|多早", text)
+    ):
+        return None
+    if re.search(r"离开|离店|几点走|出发|机场后|进楼后|航站楼后|入楼后", text):
+        return None
+    if not re.search(r"最晚|最迟", text) and re.search(r"预计|打车|地铁|公交|路上", text):
+        return None
+    if query.locale:
+        english = query.locale == "en"
+    trip = query.trip
+    if not trip or not result:
+        if english:
+            return "Plan a route with your T2 entrance, gate and boarding cutoff to calculate the latest entry time."
+        return "先选 T2 入口，填好登机口、登机截止和预计进楼时间。规划后，我可以倒推最晚入楼时间。"
+    if query.progress or query.live:
+        eta = arrival(query, result)
+        if english:
+            return f"Your journey is underway. You should reach {trip.gate} at {eta:%H:%M on %d %b}."
+        return (f"行程已启动，按当前进度预计 {eta:%m月%d日 %H:%M} 到 {trip.gate}。"
+                "最晚入楼时间仅在出发前试算。")
+    e = result.schedule.evidence
+    cutoff = trip.cutoff_at.astimezone(CHINA)
+
+    def clock(time):
+        local = time.astimezone(CHINA)
+        if local.date() == cutoff.date():
+            return local.strftime("%H:%M")
+        return local.strftime("%d %b %H:%M" if english else "%m月%d日 %H:%M")
+
+    if english:
+        answer = f"Boarding closes at {cutoff:%H:%M}. Your buffer is {trip.buffer_min} min. "
+        if e.latest_full_at:
+            answer += f"Enter T2 on {trip.origin} by {clock(e.latest_full_at)} for your planned route. "
+        else:
+            answer += "I couldn't verify a time that fits the full route. "
+        if e.latest_flex_at and e.latest_flex_at != e.latest_full_at:
+            answer += f"If you skip optional stops, enter by {clock(e.latest_flex_at)}. "
+        return answer + "These are estimates. Check your airline's check-in and bag drop deadlines separately."
+
+    answer = f"按当前模拟路线从 {trip.origin} 入楼，登机截止 {cutoff:%H:%M}，预留 {trip.buffer_min} 分钟。"
+    if e.latest_full_at:
+        visits = "保留全部停留，" if trip.shops or trip.stops else ""
+        answer += f"{visits}最晚 {clock(e.latest_full_at)} 进入 T2。"
+    elif trip.shops or trip.stops:
+        answer += "保留全部停留的入楼时间未能核实。"
+    if e.latest_flex_at and e.latest_flex_at != e.latest_full_at:
+        required = "保留紧急停留，" if any(s.urgent for s in trip.stops) else ""
+        answer += f"取消可选停留，{required}最晚 {clock(e.latest_flex_at)} 入楼。"
+    elif not e.latest_full_at:
+        answer += "请核对行程和营业时间。"
+    return answer + "值机和托运截止请另向航司确认，建议为排队波动多留时间。"
+
+
 def is_current(live: Live, stage: "Stage") -> bool:
     # Only match a known stage. Never copy a client-supplied label into the prompt.
     label = re.sub(r" · (?:办理中|停留中|等候中|换层中|步行中|途中停留)$", "", live.stage)
     return label in {stage.name, f"{stage.floor} · {stage.name}", f"{stage.floor} · 前往 {stage.name}"}
+
+
+def _route_cursor(stages: list["Stage"], spent: int) -> tuple[int, int]:
+    """First unfinished step and seconds into it. Paused time never advances a step."""
+    for index, step in enumerate(stages):
+        if spent < step.walk_s + step.service_s:
+            return index, spent
+        spent -= step.walk_s + step.service_s
+    return len(stages), 0
+
+
+def _english_step(stage: "Stage") -> str:
+    # Keep the exact signed connector/counter number and destination floor.
+    code = re.search(r"\b[A-Z]\d{1,3}\b", stage.name, re.ASCII)
+    side = "west " if "西" in stage.name else "east " if "东" in stage.name else ""
+    place = {
+        "screen": "entrance screening", "lift": "lift", "stairs": "stairs",
+        "escalator": "escalator", "customs": "customs", "security": "security",
+        "checkin": "check-in", "bag": "bag drop", "wc": "restroom", "cafe": "café",
+        "food": "dining", "pharmacy": "medical assistance" if "AED" in stage.name else "pharmacy",
+        "info": "information", "access": "assistance", "family": "family room",
+        "charge": "charging", "water": "water", "lounge": "lounge", "shop": "shop",
+        "wait": "gate lounge", "gate": "boarding gate", "door": "entrance",
+        "hall": "departure hall", "border": "passport control", "duty": "duty-free shops",
+        "kiosk": "self-service kiosk", "walkway": "moving walkway",
+    }.get(stage.kind, "marked stop")
+    if stage.kind == "checkin" and "托运" in stage.name:
+        place += " and bag drop"
+    name = f"{stage.floor} {side}{place}"
+    if code:
+        name += " " + code.group()
+    elif stage.kind == "door" and (number := re.search(r"\d+", stage.name)):
+        name += " " + number.group()
+    return name + (f" to {stage.next_floor}" if stage.next_floor else "")
+
+
+def underground_answer(query: "Question", result: "Result | None") -> str | None:
+    """Explain the planned entrance through the first departure-hall task."""
+    raw = " ".join(query.question.upper().split())
+    text = raw.replace(" ", "")
+    english = query.locale == "en" if query.locale else not re.search(r"[\u3400-\u9fff]", raw)
+    floors = set(re.findall(r"(?<![A-Z0-9])B[12](?!\d)", raw))
+    if re.search(r"地铁出站|机场北站出站|出地铁|\b(?:METRO|SUBWAY)\b", raw):
+        floors.add("B1")
+    if re.search(r"停车后|停好车|停完车|\b(?:PARKING|PARKED|CAR PARK)\b", raw):
+        floors.add("B2")
+    transfer = re.search(r"哪[部台个座条]?(?:电梯|直梯|扶梯|楼梯)|怎么换层|WHICH(?:LIFT|ELEVATOR|ESCALATOR|STAIRS)", text)
+    screen = re.search(r"初检.*(?:怎么办|怎么走|怎么过|怎么做|在哪|去哪|做什么)|ENTRANCESCREENING", text)
+    directions = floors and re.search(r"怎么走|怎么上楼|怎么进楼|下一步|先去哪|HOWDOI|WHEREDOI|WHATNEXT|WHAT[’']SNEXT", text)
+    if len(floors) > 1 or (not floors and re.search(r"[1-4]F|安检后|候机|AFTERSECURITY", text)):
+        return None
+    if not (transfer or screen or directions):
+        return None
+    if facility(query.question) not in {None, "电梯", "停车场"} or re.search(
+        r"[AB]\d{2,3}|登机口|机位|改签|来得及|赶得上|多久|几点|最近|实时|GATE|NEAREST|CLOSEST|HOWLONG|WHATTIME", text
+    ):
+        return None
+
+    origin = query.trip.origin if query.trip else None
+    # A position without a trip may just be the preview marker.
+    floor = next(iter(floors), origin or (query.position.floor if query.position else None))
+    check = "按初检员提示放置随身行李，检查后核对并取回物品。" if screen else ""
+    note = "入楼初检不能代替出发安检，请以现场指引为准。"
+    if floor is None:
+        if english:
+            return "Select a T2 entrance and gate for exact directions from the B1 metro or B2 car park."
+        return (f"从 B1 地铁或 B2 停车区出发，先通过连廊初检，再上到 3F 出发大厅。{check}"
+                f"选择入口和登机口并规划后可查看具体换层路线。{note}")
+    if floor not in {"B1", "B2"}:
+        return None
+    if not result or floor != origin:
+        if english:
+            hint = f"Your planned entrance remains {origin}." if origin else "Plan a route to see the exact lift."
+            return f"From {floor}, follow T2 departures through entrance screening, then go up to 3F. {hint}"
+        entry = "地铁出站后前往地铁连廊" if floor == "B1" else "停车后按所在区域前往东区或西区连廊"
+        hint = f"当前行程入口仍为 {origin}。" if origin else "规划后可查看具体换层路线。"
+        return f"{floor} 入口示意。{entry}，按 T2 出发标识通过入楼初检，再上到 3F 出发大厅。{check}{hint}{note}"
+
+    stages = result.stages
+    index, elapsed = _route_cursor(stages, query.progress.spent_s if query.progress else 0)
+    hall = next((i for i, s in enumerate(stages) if s.floor == "3F"), len(stages))
+    if index >= hall:
+        if transfer and not floors:
+            return None  # A later elevator question may concern the airside transfer.
+        if english:
+            return f"You've already reached departures from {floor}. No need to go back."
+        return f"模拟行程已完成从 {floor} 到出发大厅的换层，无需返回。入楼初检和出发安检是两道检查。"
+
+    steps = stages[index:hall + 1]
+    if english:
+        answer = f"Simulated route from {floor}. "
+        if any(s.kind == "screen" for s in stages[:index]):
+            answer += "Entrance screening complete. "
+        if query.progress and elapsed >= steps[0].walk_s:
+            answer += f"Currently at {_english_step(steps[0])}. "
+            steps = steps[1:]
+        route = " → ".join(_english_step(s) for s in steps if s.kind not in {"walk", "relocate"})
+        if route:
+            answer += f"Continue to {route}. "
+        return answer + "Departure security is a separate check. Follow airport signs."
+    answer = f"{floor} 入口模拟路线。"
+    if any(s.kind == "screen" for s in stages[:index]):
+        answer += "入楼初检已完成。"
+        check = ""
+    current = steps[0]
+    if query.progress and elapsed >= current.walk_s:
+        if current.kind == "screen":
+            answer = f"{floor} 模拟行程正在进行入楼初检。{check}"
+            check = ""
+            steps = steps[1:]
+        elif current.next_floor:
+            answer += f"正在换层，{current.name}。"
+            steps = steps[1:]
+    route = "，再到 ".join(f"{s.floor} {s.name}" for s in steps if s.kind not in {"walk", "relocate"})
+    answer += ("前往 " + route + "。" if route else "") + check
+    if transfer and any(s.kind in {"stairs", "escalator"} for s in steps):
+        answer += "如需直梯，可发送「改走直梯」试算。"
+    return answer + note
 
 
 def summary(query: "Question", result: "Result | None") -> dict:
@@ -75,7 +259,7 @@ def summary(query: "Question", result: "Result | None") -> dict:
     if not result or not trip:
         return {"planned": False}
     eta = arrival(query, result)
-    margin = int((trip.cutoff_at - eta).total_seconds())
+    margin = math.floor((trip.cutoff_at - eta).total_seconds())
     steps = []
     current = None
     left = query.progress.spent_s if query.progress else None
@@ -96,7 +280,7 @@ def summary(query: "Question", result: "Result | None") -> dict:
         "cutoff": trip.cutoff_at.astimezone(CHINA).isoformat(),
         "buffer_min": trip.buffer_min,
         "margin_s_before_cutoff": margin,
-        "status": "late" if margin < 0 else "tight" if margin < trip.buffer_min * 60 else "ok",
+        "status": boarding_status(margin, trip.buffer_min),
         "steps": steps,
     }
     if query.live:
@@ -120,7 +304,13 @@ def summary(query: "Question", result: "Result | None") -> dict:
 def local_answer(query: "Question", result: "Result | None", target: str | None) -> str:
     text = query.question.lower()
     trip = query.trip
+    english = query.locale == "en"
     if re.search(r"堵|交通|打车|地铁|到机场|出发时间|路上要多久|几点走|taxi|traffic|metro", text):
+        if english:
+            if query.road:
+                duration = math.ceil(query.road.duration_s / 60)
+                return f"Allow about {duration} min for the selected trip to T2. Check current traffic before leaving."
+            return "Taxis arrive on 3F. The metro arrives at Airport North on B1. Allow time to go up to departures."
         if query.road:
             mode = {"taxi": "打车", "driving": "自驾", "transit": "公交或地铁", "walking": "步行"}[
                 query.road.mode
@@ -134,8 +324,12 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
             "在「到机场」比较两种路线。这里没有实时路况。"
         )
     if target and target not in ("咖啡", "餐饮"):
+        if english:
+            return "Open the facility list to see locations on the map. Check the floor and which side of security you're on."
         return f"点下方按钮查找「{target}」，选中结果就能在地图上查看。记得核对楼层和安检分区。"
     if not trip or not result:
+        if english:
+            return "Enter your gate, boarding cutoff and estimated arrival at T2 to plan your route."
         if target:
             return "先查查附近的店吧。填好登机口、登机截止时间和预计进楼时间后，我就能算出可以停留多久。"
         return (
@@ -143,8 +337,8 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
             "到达时间还没定也没关系，可以先手动填一个时间试算。"
         )
     eta = arrival(query, result)
-    margin = (trip.cutoff_at - eta).total_seconds()
-    spare = math.floor(margin / 60) - trip.buffer_min
+    margin = math.floor((trip.cutoff_at - eta).total_seconds())
+    spare = (margin - max(1, trip.buffer_min * 60)) // 60
     deadline = trip.cutoff_at.astimezone(CHINA)
     day = "" if eta.date() == deadline.date() else "%m 月 %d 日 "
     when = eta.strftime(day + "%H:%M")
@@ -153,31 +347,51 @@ def local_answer(query: "Question", result: "Result | None", target: str | None)
     # desk. An immediate care stop must not be dropped to save time.
     steps = result.stages
     if query.progress:
-        left = query.progress.spent_s
-        for index, step in enumerate(steps):
-            left -= step.walk_s + step.service_s
-            if left < 0:
-                steps = steps[index:]
-                break
-        else:
-            steps = []
+        index, _ = _route_cursor(steps, query.progress.spent_s)
+        steps = steps[index:]
     elif query.live:
         index = next((i for i, s in enumerate(steps) if is_current(query.live, s)), 0)
         steps = steps[index:]
     pending = {s.kind for s in trip.stops if s.urgent}
     needs_help = any(s.stop_id and s.kind in pending for s in steps)
+    if english:
+        at = eta.strftime("%H:%M" if eta.date() == deadline.date() else "%d %b %H:%M")
+        timing = f"Estimated arrival at {trip.gate} is {at}. Boarding closes at {deadline:%H:%M}. "
+        if needs_help and (spare <= 0 or target):
+            return timing + "Deal with your urgent need first. Ask airport staff for help if time is tight."
+        if margin <= 0:
+            return timing + "You may miss boarding. Contact the airline now about boarding or rebooking."
+        if query.live and query.live.stage == "已到达登机口":
+            return f"You're at {trip.gate}. Boarding closes at {deadline:%H:%M}. Have your boarding pass ready."
+        if re.search(r"免税|duty[ -]?free", text):
+            if trip.gate.startswith("B"):
+                return "The international duty-free area is outside this domestic route."
+            return "The duty-free area is on 3F after international checks. Select shops to compare arrival times."
+        if re.search(r"值机|托运|安检|下一步|怎么走|路线|check.?in|security|next|route|where do i go", text):
+            route = " → ".join(_english_step(s) for s in steps if s.kind not in ("walk", "relocate"))
+            if route:
+                return f"Follow the remaining route. {route}. Check local signs."
+        budget = f"You have {max(0, spare)} min left after your {trip.buffer_min} min buffer."
+        if target:
+            stop = 10 if target == "咖啡" else 30
+            if spare >= stop:
+                return timing + budget + f" A {stop} min stop leaves {spare - stop} min for walking and queuing."
+            return timing + budget + " I recommend heading to the gate without this stop."
+        if spare <= 0:
+            return timing + "Time is tight. Skip optional stops and head to the gate."
+        return timing + budget
     if needs_help:
-        risk = "预计晚到" if margin < 0 else "时间紧"
+        risk = "预计赶不上截止" if margin <= 0 else "时间紧"
         urgent = risk + "，请先处理紧急需求，并请工作人员协助联系航司。"
     else:
         urgent = (
-            "预计晚到，请立即联系航司确认登机或改签。"
-            if margin < 0
+            "预计无法在截止前到达，请立即联系航司确认登机或改签。"
+            if margin <= 0
             else "时间紧，建议跳过可选停留，直接前往登机口。"
         )
     if query.live and query.live.stage == "已到达登机口":
         return f"你已到达 {trip.gate}。登机截止 {deadline:%H:%M}。" + (
-            urgent if margin < 0 else "请留意登机广播，准备好证件和登机牌。"
+            urgent if margin <= 0 else "请留意登机广播，准备好证件和登机牌。"
         )
     if target:
         stop = 10 if target == "咖啡" else 30

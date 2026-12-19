@@ -1,3 +1,4 @@
+import { tr, label, english } from "../language";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Send, Sparkles, Trash2, X } from "lucide-react";
 import { gateFloor } from "../indoor/plan";
@@ -173,19 +174,25 @@ function Conversation(
   }
 
   async function confirm() {
-    if (disabled || !preview?.chosen.needs_confirmation) return;
+    if (disabled || closed || !preview?.chosen.needs_confirmation) return;
     const current = revision.current;
     confirmBusy(true);
     warn("");
     try {
       await onConfirm(preview.chosen);
-      if (revision.current === current) dismiss("已更新行程。");
+      if (revision.current === current)
+        dismiss(tr("已更新行程。", "Trip updated."));
     } catch (e) {
       if (revision.current === current)
         warn(
-          e instanceof Error && !(e instanceof TypeError)
+          e instanceof Error &&
+            !(e instanceof TypeError) &&
+            !(english() && /[㐀-鿿]/.test(e.message))
             ? e.message
-            : "更新失败，请稍后重试。",
+            : tr(
+                "更新失败，请稍后重试。",
+                "Could not update the trip. Try again.",
+              ),
         );
     } finally {
       if (revision.current === current) confirmBusy(false);
@@ -218,8 +225,8 @@ function Conversation(
         ...(result && { trip: tripInput(settings, start, shops) }),
         flight_number: settings.flight_number || undefined,
         progress,
-        candidates: preview?.choices.map((p) => p.token) ?? [],
-        selected: preview?.chosen.candidate_id,
+        candidates: closed ? [] : (preview?.choices.map((p) => p.token) ?? []),
+        selected: closed ? undefined : preview?.chosen.candidate_id,
         ...(result &&
           live && {
             live: { clock: live.clock, eta: live.eta, stage: live.stage },
@@ -231,6 +238,7 @@ function Conversation(
           },
         }),
         question: prompt,
+        locale: english() ? "en" : "zh",
         history,
         position: { floor: position.floor, x: position.x, z: position.z },
         share_with_model: cloud,
@@ -274,8 +282,16 @@ function Conversation(
       setFailure({
         question: prompt,
         answer: detail.includes("Too many")
-          ? "提问有些频繁，请稍等一分钟。"
-          : detail || "暂时连不上行程助手，请稍后再试。",
+          ? tr(
+              "提问有些频繁，请稍等一分钟。",
+              "Too many requests. Please wait a minute.",
+            )
+          : detail && !(english() && /[㐀-鿿]/.test(detail))
+            ? detail
+            : tr(
+                "暂时连不上行程助手，请稍后再试。",
+                "Could not process this request. Please retry with your current trip.",
+              ),
       });
     } finally {
       if (current === revision.current) wait("");
@@ -284,66 +300,96 @@ function Conversation(
 
   const eta =
     live?.eta ?? (result ? Date.parse(result.schedule.arrival_at) : 0);
-  const margin = result
-    ? Math.floor((china(settings.cutoff_at) - eta) / 60000)
-    : 0;
-  const urgent = preview?.chosen.priority;
-  const prompts = urgent
+  const cutoff = china(settings.cutoff_at);
+  const remaining = result ? cutoff - Math.max(eta, live?.clock ?? eta) : 0;
+  const margin = Math.floor(remaining / 60000);
+  const late = !!result && remaining <= 0;
+  const closed = !!live && live.clock >= cutoff;
+  const urgent = closed ? undefined : preview?.chosen.priority;
+  const prompts = closed
     ? [
-        ...[5, 10, 15]
-          .filter((minutes) => minutes !== urgent.minutes)
-          .map((minutes) => "停留" + minutes + "分钟"),
-        ...(preview && preview.choices.length > 1 ? ["比较方案"] : []),
-        ...(urgent.kind === "pharmacy" ? [] : ["找急救点"]),
+        tr("错过登机了，怎么改签？", "I missed boarding. How can I rebook?"),
+        tr("找急救点", "Find first aid"),
+        tr("找洗手间", "Find a restroom"),
       ]
-    : preview
+    : urgent
       ? [
-          "比较方案",
-          preview.chosen.stages.some((stage) => stage.includes("咖啡"))
-            ? "取消咖啡"
-            : "加一站咖啡，停留10分钟",
-          "改走直梯",
-          "找洗手间",
-          "找急救点",
-          "来得及登机吗？",
+          ...[5, 10, 15]
+            .filter((minutes) => minutes !== urgent.minutes)
+            .map((minutes) =>
+              tr(
+                "停留" + minutes + "分钟",
+                "Set the stop to " + minutes + " minutes",
+              ),
+            ),
+          ...(preview && preview.choices.length > 1
+            ? [tr("比较方案", "Compare options")]
+            : []),
+          ...(urgent.kind === "pharmacy"
+            ? []
+            : [tr("找急救点", "Find first aid")]),
         ]
-      : [
-          ...(result
-            ? [
-                "加一站咖啡，停留10分钟",
-                "改走直梯",
-                "来得及登机吗？",
-                "还能喝咖啡吗？",
-              ]
-            : ["打车还是地铁？", "怎么开始规划？"]),
-          ...(leg ? ["路上要多久？"] : []),
-          "找洗手间",
-          "找急救点",
-          ...(carrying ? ["最近归还点"] : ["最近的行李车", "最近的轮椅"]),
-        ];
+      : preview
+        ? [
+            tr("比较方案", "Compare options"),
+            preview.chosen.stages.some((stage) =>
+              /咖啡|coffee|café/i.test(stage),
+            )
+              ? tr("取消咖啡", "Remove coffee")
+              : tr("加一站咖啡，停留10分钟", "Add a 10 minute coffee stop"),
+            tr("改走直梯", "Use the lift"),
+            tr("找洗手间", "Find a restroom"),
+            tr("找急救点", "Find first aid"),
+            tr("来得及登机吗？", "Will I make my flight?"),
+          ]
+        : [
+            ...(result
+              ? [
+                  tr("加一站咖啡，停留10分钟", "Add a 10 minute coffee stop"),
+                  tr("改走直梯", "Use the lift"),
+                  tr("来得及登机吗？", "Will I make my flight?"),
+                  tr("还能喝咖啡吗？", "Do I have time for coffee?"),
+                ]
+              : [
+                  tr("打车还是地铁？", "Taxi or metro?"),
+                  tr("怎么开始规划？", "How do I plan a trip?"),
+                ]),
+            ...(leg ? [tr("路上要多久？", "How long to the airport?")] : []),
+            tr("找洗手间", "Find a restroom"),
+            tr("找急救点", "Find first aid"),
+            ...(carrying
+              ? [tr("最近归还点", "Where can I return my equipment?")]
+              : [
+                  tr("最近的行李车", "Nearest trolley"),
+                  tr("最近的轮椅", "Nearest wheelchair"),
+                ]),
+          ];
   return (
     <section
       hidden={!open}
       className="t2-info t2-advisor gm-chat"
-      aria-label="行程助手"
+      aria-label={tr("行程助手", "Trip assistant")}
     >
       <header>
         <span className="chat-logo">
           <Sparkles size={19} />
         </span>
         <div>
-          <h2>行程助手</h2>
+          <h2>{tr("行程助手", "Trip assistant")}</h2>
           <small>
-            {live ? "随行中 · " + time(live.clock) : "广州白云 T2"} ·{" "}
-            {cloud ? "AI 问答" : "本地问答"}
+            {live
+              ? tr("随行中 · ", "Live · ") + time(live.clock)
+              : tr("广州白云 T2", "Guangzhou Baiyun T2")}{" "}
+            ·{" "}
+            {cloud ? tr("AI 问答", "Online AI") : tr("本地问答", "Local help")}
           </small>
         </div>
         {(turns.length > 0 || failure) && (
           <button
             className="t2-quiet"
             type="button"
-            aria-label="清空对话"
-            title="清空对话"
+            aria-label={tr("清空对话", "Clear chat")}
+            title={tr("清空对话", "Clear chat")}
             disabled={disabled}
             onClick={() => {
               update([]);
@@ -359,33 +405,74 @@ function Conversation(
         <button
           className="t2-quiet"
           type="button"
-          aria-label="关闭助手"
+          aria-label={tr("关闭助手", "Close assistant")}
           onClick={close}
         >
           <X size={20} />
         </button>
       </header>
       {result && (
-        <div className="chat-status" data-tight={margin < settings.buffer_min}>
+        <div
+          className="chat-status"
+          data-tight={late || margin < settings.buffer_min}
+        >
           <b>
             {settings.gate} · {gateFloor(settings.gate)}
           </b>
-          预计 {time(eta, start)} 抵达
+          {tr("预计 " + time(eta, start) + " 抵达", "ETA " + time(eta, start))}
           <strong>
-            {margin < 0 ? "预计晚 " + -margin : "距截止余 " + margin} 分钟
+            {closed
+              ? tr("登机已截止", "Boarding closed")
+              : remaining === 0
+                ? tr("抵达时已截止", "Boarding closed on arrival")
+                : late
+                  ? tr("预计晚 " + -margin + " 分钟", -margin + " min late")
+                  : margin
+                    ? tr(
+                        "距截止余 " + margin + " 分钟",
+                        margin + " min to spare",
+                      )
+                    : tr("距截止不足 1 分钟", "Under 1 min to spare")}
           </strong>
-          {live && <small>当前 · {live.stage}</small>}
+          {live && (
+            <small>
+              {tr("当前 · ", "Now · ")}
+              {label(
+                live.stage
+                  .replace(" · 办理中", tr(" · 办理中", " · In service"))
+                  .replace(" · 等候中", tr(" · 等候中", " · Waiting"))
+                  .replace(" · 换层中", tr(" · 换层中", " · Changing floors"))
+                  .replace(" · 步行中", tr(" · 步行中", " · Walking"))
+                  .replace(" · 途中停留", tr(" · 途中停留", " · On a break"))
+                  .replace("前往 ", tr("前往 ", "Towards ")),
+              )}
+            </small>
+          )}
         </div>
       )}
       <div className="t2-question">
-        <div className="chat-log" ref={log} role="log" aria-label="对话记录">
+        <div
+          className="chat-log"
+          ref={log}
+          role="log"
+          aria-label={tr("对话记录", "Chat history")}
+        >
           {!turns.length && !pending && !failure && (
             <div className="chat-welcome">
               {result
-                ? margin < 0
-                  ? "时间很紧，请先联系航司确认登机或改签。"
-                  : "想加一站或换条路线？先看看抵达时间的变化，确认后再更新行程。"
-                : "你好，准备去白云机场吗？可以先聊聊怎么去 T2，或问我在哪里找设施。"}
+                ? late
+                  ? tr(
+                      "时间很紧，请先联系航司确认登机或改签。",
+                      "Contact your airline now about boarding or rebooking.",
+                    )
+                  : tr(
+                      "想加一站或换条路线？先看看抵达时间的变化，确认后再更新行程。",
+                      "Want a stop or a different route? Compare arrival times before confirming the change.",
+                    )
+                : tr(
+                    "你好，准备去白云机场吗？可以先聊聊怎么去 T2，或问我在哪里找设施。",
+                    "Heading to Baiyun? Ask how to reach T2 or where to find a facility.",
+                  )}
             </div>
           )}
           {turns.map((turn, i) => (
@@ -405,7 +492,7 @@ function Conversation(
                 )}
               {!!turn.sources?.length && <Sources items={turn.sources} />}
               {cloud && turn.local && !turn.station_id && (
-                <small>本地参考</small>
+                <small>{tr("本地参考", "Local guidance")}</small>
               )}
               {i === turns.length - 1 &&
                 turn.routeKey === routeKey &&
@@ -417,7 +504,8 @@ function Conversation(
                         className="chat-action"
                         onClick={() => locate(turn.station_id!)}
                       >
-                        在地图上查看 <ArrowRight size={15} />
+                        {tr("在地图上查看", "Show on map")}{" "}
+                        <ArrowRight size={15} />
                       </button>
                     )}
                     {turn.facility && findFacility && (
@@ -425,14 +513,26 @@ function Conversation(
                         className="chat-action"
                         onClick={() => findFacility(turn.facility!)}
                       >
-                        查找{turn.facility} <ArrowRight size={15} />
+                        {tr("查找", "Find ")}
+                        {english()
+                          ? ((
+                              {
+                                咖啡: "coffee",
+                                饮水: "water",
+                                电梯: "a lift",
+                                休息: "a lounge",
+                                停车: "parking",
+                              } as Record<string, string>
+                            )[turn.facility] ?? label(turn.facility))
+                          : turn.facility}{" "}
+                        <ArrowRight size={15} />
                       </button>
                     )}
                   </>
                 )}
             </div>
           ))}
-          {preview && (
+          {preview && !closed && (
             <RouteProposal
               choices={preview.choices}
               selected={preview.chosen}
@@ -450,7 +550,9 @@ function Conversation(
                 warn("");
                 show({ ...preview, chosen, highlight: false });
               }}
-              dismiss={() => dismiss("已保留原路线。")}
+              dismiss={() =>
+                dismiss(tr("已保留原路线。", "Keeping your original route."))
+              }
               confirm={confirm}
             />
           )}
@@ -468,14 +570,16 @@ function Conversation(
                 disabled={disabled}
                 onClick={() => send(failure.question)}
               >
-                重试
+                {tr("重试", "Retry")}
               </button>
             </div>
           )}
           {pending && (
             <div className="chat-turn">
               <p className="chat-mine">{pending}</p>
-              <div role="status">正在查看行程…</div>
+              <div role="status">
+                {tr("正在查看行程…", "Reviewing your trip…")}
+              </div>
             </div>
           )}
         </div>
@@ -487,8 +591,9 @@ function Conversation(
             aria-expanded={trial}
             onClick={() => toggle(!trial)}
           >
-            <Clock3 size={15} /> 晚到机场会怎样？{" "}
-            <span>{trial ? "收起" : "试算"}</span>
+            <Clock3 size={15} />{" "}
+            {tr("晚到机场会怎样？", "What if I arrive late?")}{" "}
+            <span>{trial ? tr("收起", "Hide") : tr("试算", "Compare")}</span>
           </button>
           {open && trial && <Delay {...props} result={result} />}
         </div>
@@ -509,14 +614,22 @@ function Conversation(
       >
         <input
           maxLength={600}
-          aria-label="询问行程"
+          aria-label={tr("询问行程", "Ask about your trip")}
           placeholder={
-            preview ? "继续调整或比较方案…" : "问路线、时间或附近设施…"
+            preview
+              ? tr("继续调整或比较方案…", "Refine or compare options…")
+              : tr(
+                  "问路线、时间或附近设施…",
+                  "Ask about routes, time or facilities…",
+                )
           }
           value={question}
           onChange={(e) => write(e.target.value)}
         />
-        <button aria-label="发送" disabled={disabled || !question.trim()}>
+        <button
+          aria-label={tr("发送", "Send")}
+          disabled={disabled || !question.trim()}
+        >
           <Send size={16} />
         </button>
       </form>
@@ -533,8 +646,14 @@ function Conversation(
         )}
         <small>
           {cloud
-            ? "发送问题、近 4 轮 AI 对话与行程摘要。查询机票时可能发送航班号。请勿输入隐私信息。"
-            : "本地估算，不含实时航班和排队信息。"}
+            ? tr(
+                "发送问题、近 4 轮 AI 对话与行程摘要。查询机票时可能发送航班号。请勿输入隐私信息。",
+                "Shares your question, up to four AI exchanges and a trip summary. Flight queries may include your flight number. Avoid personal details.",
+              )
+            : tr(
+                "本地估算，不含实时航班和排队信息。",
+                "Local estimates. No live flight or queue data.",
+              )}
         </small>
       </footer>
     </section>
@@ -572,14 +691,20 @@ function Delay({
         );
         if (!abort.signal.aborted) show(next);
       } catch {
-        if (!abort.signal.aborted) warn("暂时无法试算，请检查登机时间。");
+        if (!abort.signal.aborted)
+          warn(
+            tr(
+              "暂时无法试算，请检查登机时间。",
+              "Check your boarding time and try again.",
+            ),
+          );
       } finally {
         clearTimeout(timeout);
       }
     }, 120);
     const timeout = setTimeout(() => {
       abort.abort();
-      warn("等待超时，请重新试算。");
+      warn(tr("等待超时，请重新试算。", "Timed out. Please try again."));
     }, 20000);
     return () => {
       clearTimeout(id);
@@ -596,20 +721,23 @@ function Delay({
     <>
       {leg && (
         <p>
-          室外与室内合计约{" "}
+          {tr("室外与室内合计约 ", "Total travel time including the terminal ")}
           {mins(
             leg.duration_s +
               (settings.transfer + delay) * 60 +
               result.schedule.elapsed_s,
           )}
-          。
+          {tr("。", ".")}
         </p>
       )}
       {settings.gate.startsWith("A") && (
         <button onClick={openShops} className="t2-quiet">
           {result.schedule.visits.length
-            ? "已安排 " + result.schedule.visits.map((v) => v.name).join("、")
-            : "查看商店"}{" "}
+            ? tr("已安排 ", "Planned · ") +
+              result.schedule.visits
+                .map((v) => label(v.name))
+                .join(tr("、", ", "))
+            : tr("查看商店", "Browse shops")}{" "}
           <ArrowRight size={14} />
         </button>
       )}
@@ -624,7 +752,7 @@ function Delay({
             disabled={test === n}
             aria-pressed={test === n}
           >
-            {n ? "+" + n + " 分" : "准时"}
+            {n ? "+" + n + tr(" 分", " min") : tr("准时", "On time")}
           </button>
         ))}
       </div>
@@ -632,16 +760,28 @@ function Delay({
         {error ||
           (trial
             ? time(base + test * 60000, base) +
-              " 进楼，" +
+              tr(" 进楼，", " at T2 · ") +
               time(Date.parse(trial.arrival_at), base) +
-              " 到登机口。" +
-              (trial.margin_s < 0
-                ? "预计晚到 " + mins(-trial.margin_s) + "。"
-                : "距截止还有 " + Math.floor(trial.margin_s / 60) + " 分钟。") +
+              tr(" 到登机口。", " at gate. ") +
+              (trial.margin_s === 0
+                ? tr("抵达时已截止。", "Boarding closes at arrival. ")
+                : trial.margin_s < 0
+                  ? tr(
+                      "预计晚到 " + mins(-trial.margin_s) + "。",
+                      mins(-trial.margin_s) + " late. ",
+                    )
+                  : tr(
+                      "距截止还有 " +
+                        Math.floor(trial.margin_s / 60) +
+                        " 分钟。",
+                      Math.floor(trial.margin_s / 60) + " min to spare. ",
+                    )) +
               (lost.length
-                ? "将跳过 " + lost.map((v) => v.name).join("、") + "。"
+                ? tr("将跳过 ", "Skipping ") +
+                  lost.map((v) => label(v.name)).join(tr("、", ", ")) +
+                  tr("。", ".")
                 : "")
-            : "正在重新计算…")}
+            : tr("正在重新计算…", "Recalculating…"))}
       </p>
       <button
         className="t2-submit"
@@ -649,10 +789,13 @@ function Delay({
         onClick={() => apply(test)}
       >
         {delay === test
-          ? "已使用此方案"
+          ? tr("已使用此方案", "Current option")
           : test
-            ? "将到达时间延后 " + test + " 分钟"
-            : "恢复原到达时间"}
+            ? tr(
+                "将到达时间延后 " + test + " 分钟",
+                "Arrive " + test + " min later",
+              )
+            : tr("恢复原到达时间", "Reset arrival time")}
       </button>
     </>
   );

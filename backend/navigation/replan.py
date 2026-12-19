@@ -9,8 +9,10 @@ from typing import Annotated
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
+from algorithms import replanning
+
 from . import paths, t2
-from .itinerary import Excluded, Visit
+from .itinerary import Excluded, Visit, boarding_status, latest_preview
 from .models import Data
 
 Point = Annotated[list[float], Field(min_length=2, max_length=2)]
@@ -107,6 +109,32 @@ def _paused(prefix, stage):
     return used
 
 
+def _interrupted(stage, used):
+    partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
+    partial.name = stage.name
+    if stage.kind == "security":
+        # Even 0 records entry to the checkpoint. The route stays on the public side.
+        partial.queue_s = min(used, stage.queue_s or 0)
+    return partial
+
+
+def _resume_security(prefix, previous):
+    pauses = [s for s in prefix if s.interrupted_security]
+    if not pauses:
+        return None
+    check = next(s for s in previous if s.kind == "security")
+    # The signed checkpoint already excludes all earlier interruptions. Only
+    # the time newly committed to history can shorten it on this replan.
+    earlier = sum(s.service_s for s in previous if s.interrupted_security)
+    used = max(0, sum(s.service_s for s in pauses) - earlier)
+    remaining = max(0, check.service_s - used)
+    return check.model_copy(update={
+        "service_s": remaining,
+        "queue_s": None if check.queue_s is None else max(0, check.queue_s - used),
+        "desc": f"返回原安检通道继续办理，剩余 {remaining} 秒。",
+    })
+
+
 def _medical(name):
     return "急救" in name or "AED" in name.upper()
 
@@ -131,14 +159,12 @@ def _drop_target(floor, requested):
 
 def _played(progress, stops, shops):
     """Return the fixed prefix and any unwalked tail of the interrupted stage."""
-    prefix = []
-    seconds = progress.spent_s
-    for stage in progress.stages:
-        duration = stage.walk_s + stage.service_s
-        if seconds >= duration:
-            prefix.append(stage)
-            seconds -= duration
-            continue
+    clock = replanning.playback((s.walk_s, s.service_s) for s in progress.stages)
+    cursor = replanning.checkpoint(clock, progress.spent_s, progress.queue_s)
+    prefix = [progress.stages[i] for i in cursor["observed_done"]]
+    seconds = cursor["elapsed_s"]
+    if len(prefix) < len(progress.stages):
+        stage = progress.stages[len(prefix)]
         if not seconds and stage.next_floor and not stage.walk_s and not progress.drop:
             # A zero-walk connecting stair starts on the landing itself. At the
             # exact arrival instant the passenger can still choose the lift.
@@ -154,7 +180,7 @@ def _played(progress, stops, shops):
         else:
             anchor = stage.path_xz[-1]
             used = seconds - stage.walk_s
-            service = stage.service_s
+            service = used + cursor["active"]["remaining_s"]
             urgent = next((s for s in _pending(stops.values(), prefix) if s.urgent), None)
             at_target = (urgent and stage.stop_id and urgent.kind == stage.kind
                          and (urgent.kind != "pharmacy" or _medical(stage.name)))
@@ -163,28 +189,31 @@ def _played(progress, stops, shops):
                 # Only the elapsed portion is history. Retain the name and
                 # endpoint to credit it on this and subsequent replans, but
                 # never mark an interrupted check as cleared.
-                partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
-                partial.name = stage.name
+                partial = _interrupted(stage, used)
                 partial.desc = "已暂停，完成紧急停留后继续。"
                 prefix.append(partial)
                 return prefix, None
-            if stage.stop_id:
+            if stage.stop_id and progress.queue_s is None:
                 requested = 60 * stops[stage.kind].minutes if stage.kind in stops else 0
                 service = max(used, requested - _paused(prefix, stage))
-            elif stage.kind == "shop" and stage.name not in shops:
+            elif stage.kind == "shop" and stage.name not in shops and progress.queue_s is None:
                 service = used
-            if progress.queue_s is not None:
-                service = used + progress.queue_s
             if progress.drop and not stage.stop_id and stage.kind != "shop":
                 if stage.next_floor:
                     raise HTTPException(422, "正在换层，请到达后再调整位置。")
-                partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
                 if stage.kind in CONTROLS:
-                    partial.name = stage.name
+                    partial = _interrupted(stage, used)
                     partial.desc = "已暂停，返回原办理点后继续。"
+                else:
+                    partial = _history(stage.floor, stage.path_xz, stage.walk_s, used)
                 prefix.append(partial)
             else:
                 updated = stage.model_copy(update={"service_s": used if progress.drop else service})
+                if stage.kind == "security" and progress.queue_s is not None:
+                    # A report replaces the whole remaining step. It cannot tell
+                    # us which seconds are waiting and which are processing.
+                    updated.queue_s = None
+                    updated.desc = "已按旅客确认的进度更新安检时间。"
                 if (stage.stop_id or stage.kind == "shop") and updated.service_s != stage.service_s:
                     minutes, seconds = divmod(updated.service_s, 60)
                     updated.desc = f"停留时长已调整为 {minutes} 分 {seconds} 秒。"
@@ -302,12 +331,23 @@ def _remaining(q, base, prefix, lifts_only, previous, speed):
     if floor == "1F" and not any(s.floor == floor for s in source):
         # Already changed floors once. Board a new direct lift here, not at B1/B2.
         transfer = q.model_copy(update={"origin": "1F"})
-        landing = t2.plan(transfer, lifts_only=lifts_only, walk_mps=speed).stages
+        landing = t2.plan(transfer, lifts_only=lifts_only, walk_mps=speed, preview=False).stages
         source = [next(s for s in landing if s.next_floor), *source]
     remaining = [s for s in source if PUBLIC[s.floor] >= PUBLIC[floor] and _key(s) not in done]
     # Once in a lane, stay in it until security is cleared, even on a gate change.
-    if "customs" in done and "security" not in done:
+    resumed = _resume_security(prefix, previous)
+    if resumed:
+        remaining = [resumed if s.kind == "security" else s for s in remaining]
+    elif "customs" in done:
         lane = {s.kind: s for s in previous if s.kind in {"border", "security"}}
+        # The passenger cannot switch lanes here, but may still change traffic.
+        check = lane["security"]
+        point = next((p for p in t2.graph()["walk_points"] if p["kind"] == "security"
+                      and p["floor"] == check.floor and [p["x"], p["z"]] == check.path_xz[-1]), None)
+        if point is None:
+            raise HTTPException(422, "未找到已进入的安检通道，请重新规划。")
+        service, queue = t2.security_timing(point["minutes"] * 60, q.traffic)
+        lane["security"] = check.model_copy(update={"service_s": service, "queue_s": queue})
         remaining = [lane.get(s.kind, s) for s in remaining]
     if extra_bag:
         # A passenger who checked in without a bag now needs a separate drop-off.
@@ -593,8 +633,9 @@ def _retime_shops(q, prefix, stages, delay):
             duration = max(0, selections[shop.id] - _paused(prefix, stage))
             wait = _opening_wait(shop, q.start_at.astimezone(UTC) + timedelta(seconds=elapsed), duration)
             projected = gate_eta + wait + duration
-            if projected > deadline - q.buffer_min * 60:
-                reason = "DEADLINE" if projected > deadline else "BUFFER"
+            status = boarding_status(math.floor(deadline - projected), q.buffer_min)
+            if status != "ok":
+                reason = "DEADLINE" if status == "late" else "BUFFER"
                 excluded.append(Excluded(id=shop.id, reason=reason))
                 continue
             gate_eta = projected
@@ -612,8 +653,9 @@ def _schedule(q, base, stages, progress, excluded):
     """Keep playback duration separate from wall time spent standing still."""
     spent = progress.spent_s if progress else 0
     delay = progress.delay_s if progress else 0
-    elapsed = wait = 0
+    elapsed = wait = preserved = 0
     visits = []
+    urgent = {s.kind for s in q.stops if s.urgent}
     start = q.start_at.astimezone(UTC)
     for stage in stages:
         elapsed += stage.walk_s
@@ -627,22 +669,48 @@ def _schedule(q, base, stages, progress, excluded):
                 opening = max(0, stage.service_s - selected.minutes * 60) if selected else 0
             wait += opening
             visits.append(Visit(
-                id=code, node=node, name=stage.name, required=False,
+                id=code, node=node, name=stage.name, required=node == "amenity" and code in urgent,
                 arrival_at=arrival, start_at=arrival + timedelta(seconds=opening),
                 end_at=arrival + timedelta(seconds=stage.service_s),
                 duration_s=stage.service_s - opening,
             ))
         elapsed += stage.service_s
+        if progress and elapsed <= spent:
+            preserved += 1
     arrival = start + timedelta(seconds=elapsed + delay)
     margin = math.floor((q.cutoff_at - arrival).total_seconds())
     visited = {v.id for v in visits if v.node == "duty"}
     omitted = {e.id: e for e in base.schedule.excluded + excluded}
+    skipped = [omitted.get(s.id, Excluded(id=s.id, reason="NO_FEASIBLE_ROUTE"))
+               for s in q.shops if s.id not in visited]
+    evidence = base.schedule.evidence.model_copy(update={
+        "replanned": progress is not None, "preserved": preserved,
+        "remaining_s": elapsed - spent, "delay_s": delay,
+    })
+    if progress:
+        # A gate change may select a different lane in the new base route.
+        # Preserve the forecast attached to the lane actually entered.
+        security = next((s for s in stages if s.kind == "security"), None)
+        # With a manual total the route no longer contains a modelled queue.
+        evidence.queue_s = (security.queue_s or 0) if security else 0
+        # A5 keeps the observed prefix. Never offer a retroactive airport
+        # arrival as an option after the traveller has already started walking.
+        evidence.latest_full_at = evidence.latest_flex_at = None
+        evidence.checked = 0
+    elif skipped:
+        evidence.latest_full_at = None
+    else:
+        # Re-evaluate actual detours, dwell times and opening hours after
+        # coffee or other POIs were spliced into the base route.
+        evidence.latest_full_at, extra = latest_preview(
+            start, q.cutoff_at, q.buffer_min, elapsed, visits, {s.id: s for s in t2.SHOPS},
+        )
+        evidence.checked += extra
     schedule = base.schedule.model_copy(update={
         "visits": visits, "dwell_s": sum(v.duration_s for v in visits), "opening_wait_s": wait,
-        "excluded": [omitted.get(s.id, Excluded(id=s.id, reason="NO_FEASIBLE_ROUTE"))
-                     for s in q.shops if s.id not in visited],
+        "excluded": skipped, "evidence": evidence,
         "arrival_at": arrival, "elapsed_s": elapsed, "margin_s": margin,
-        "status": "late" if margin < 0 else "tight" if margin < q.buffer_min * 60 else "ok",
+        "status": boarding_status(margin, q.buffer_min),
     })
     return base.model_copy(update={
         "stages": stages, "schedule": schedule,
@@ -653,7 +721,7 @@ def _schedule(q, base, stages, progress, excluded):
 def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
           walk_mps: float | None = None) -> t2.Result:
     speed = t2.walking_speed(q.step_free, walk_mps)
-    base = t2.plan(q, lifts_only=lifts_only, walk_mps=speed)
+    base = t2.plan(q, lifts_only=lifts_only, walk_mps=speed, preview=progress is None)
     if not progress and not q.stops:
         return base
     stops = {stop.kind: stop for stop in q.stops}
@@ -672,12 +740,12 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
                       if s.kind in ("wait", "gate") else s for s in prefix]
     pending = _pending(q.stops, prefix)
 
-    def onward(plan):
+    def onward(plan, requested=pending):
         stages = _remaining(q, plan, prefix, lifts_only, previous, speed)
         if prefix:
             _join(stages, prefix[-1].path_xz[-1], speed, tail)
         index = 0
-        for stop in sorted(pending, key=lambda s: not s.urgent):
+        for stop in sorted(requested, key=lambda s: not s.urgent):
             if stop.urgent:
                 index = _urgent(q, stages, stop, speed, index, prefix, lifts_only)
                 continue
@@ -688,6 +756,8 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
                 stop = stop.model_copy(update={"id": prior.stop_id})
             index = _insert(q, stages, stop, speed, bool(progress) or len(q.stops) > 1, index, lifts_only)
         for i, stage in enumerate(stages):
+            if stage.kind == "security":
+                continue  # Its wait and handling are resumed together in _remaining.
             if (stage.stop_id or stage.kind in CONTROLS) and (used := _paused(prefix, stage)):
                 remaining = max(0, stage.service_s - used)
                 stages[i] = stage.model_copy(update={
@@ -700,7 +770,27 @@ def build(q: t2.Trip, *, lifts_only=False, progress: Progress | None = None,
     if excluded and not any(s.kind == "shop" and not s.stop_id for s in stages):
         # If a hold invalidated the last visit, also remove any lift rides
         # added solely to reach duty free from another boarding floor.
-        stages = onward(t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only, walk_mps=speed))
+        stages = onward(t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only,
+                                walk_mps=speed, preview=False))
     if len(prefix) + len(stages) > 256:
         raise HTTPException(422, "调整次数过多，请重新开始行程。")
-    return _schedule(q, base, prefix + stages, progress, excluded)
+    result = _schedule(q, base, prefix + stages, progress, excluded)
+    urgent = [s for s in pending if s.urgent]
+    if not progress and urgent:
+        # The base PAJP route has no amenity detours. Its direct entry time
+        # cannot be offered when an immediate need must still be served.
+        evidence = result.schedule.evidence
+        if len(urgent) == len(pending) and not q.shops:
+            evidence.latest_flex_at = evidence.latest_full_at
+        else:
+            direct = base
+            if q.shops:
+                direct = t2.plan(q.model_copy(update={"shops": []}), lifts_only=lifts_only,
+                                 walk_mps=speed, preview=False)
+            required = onward(direct, urgent)
+            elapsed = sum(s.walk_s + s.service_s for s in required)
+            evidence.latest_flex_at, checked = latest_preview(
+                q.start_at, q.cutoff_at, q.buffer_min, elapsed, [], {},
+            )
+            evidence.checked += checked
+    return result

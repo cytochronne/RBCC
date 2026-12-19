@@ -45,6 +45,11 @@ STOPS = {
     "pharmacy": ("药房", 5), "access": ("协助服务", 5),
     "bag": ("行李服务", 5), "kiosk": ("自助服务", 3),
 }
+EN_STOPS = {
+    **priority.EN_LABELS,
+    "cafe": "coffee", "food": "meal", "shop": "shopping", "lounge": "lounge",
+    "pharmacy": "pharmacy", "bag": "baggage services", "kiosk": "kiosk",
+}
 
 
 def change(trip: Trip, edit: Changes) -> Trip:
@@ -90,6 +95,8 @@ def change(trip: Trip, edit: Changes) -> Trip:
             "urgent": stop.urgent and not item.after_security,
         })
     data["stops"] = list(stops.values())
+    if "cafe" not in stops:
+        data["pack_min"] = 0
     return Trip.model_validate(data)
 
 
@@ -165,6 +172,11 @@ class Planner:
     def build(self, trip, cursor=None, *, drop=None, queue_s=None) -> Result:
         from . import replan
         q = trip.model_copy(deep=True)
+        # Preparation is part of the visit, never part of the signed
+        # drink preference. Replans must not accumulate preparation time.
+        if q.pack_min:
+            q.stops = [s.model_copy(update={"minutes": s.minutes + q.pack_min})
+                       if s.kind == "cafe" and s.minutes else s for s in q.stops]
         if self.assisted or self.trolley:
             q.step_free = True
             q.stairs = False
@@ -176,6 +188,10 @@ class Planner:
             )
         result = replan.build(q, lifts_only=self.trolley and not self.assisted and not trip.step_free,
                               progress=progress, walk_mps=self.speed(trip))
+        if q.pack_min:
+            for stage in result.stages:
+                if stage.kind == "cafe" and stage.service_s >= q.pack_min * 60:
+                    stage.desc = f"咖啡 {stage.service_s // 60 - q.pack_min} 分钟，收拾行李 {q.pack_min} 分钟。"
         result.route_sig = signature(self.owner, trip, result.stages, profile=self._profile(),
                                      secret=self.secret)
         return result
@@ -281,6 +297,10 @@ class Planner:
                 or (q.island != base.island and q.gate == base.gate)
             ):
                 raise HTTPException(422, "当前进度下已不能更改值机岛或办理状态。")
+            if at_desk and q.gate != base.gate:
+                # A gate change cannot relabel a desk that the passenger
+                # already reached, including while the proposal was on screen.
+                q.island = base.island or graph()["gate_islands"].get(base.gate)
         result = self.build(q, cursor, queue_s=candidate.get("queue_s"))
         return q, result
 
@@ -300,18 +320,36 @@ def service(cursor):
     raise HTTPException(422, "请在办理、排队或停留时报告进度，不能跳过尚未到达的检查点。")
 
 
-def describe(base, trip):
+def describe(base, trip, english=False):
     old = {item.kind: item for item in base.stops}
     new = {item.kind: item for item in trip.stops}
     labels = []
     for key, item in new.items():
         if old.get(key) != item:
+            if english:
+                label = EN_STOPS[key].capitalize()
+                labels.append(f"{label} {item.minutes} min" if item.minutes else f"Via {label}")
+                continue
             label = STOPS[key][0]
             labels.append(f"{label} {item.minutes} 分钟" if item.minutes else f"途经{label}")
-    labels.extend("取消" + STOPS[k][0] for k in old if k not in new)
+    labels.extend("Skip " + EN_STOPS[k] if english else "取消" + STOPS[k][0] for k in old if k not in new)
     if trip.gate != base.gate:
-        labels.append(f"改到 {trip.gate} · {graph()['gate_floors'][trip.gate]}")
-    if trip.island != base.island:
+        labels.append(("Gate " if english else "改到 ") + f"{trip.gate} · {graph()['gate_floors'][trip.gate]}")
+    if english:
+        if trip.island != base.island and trip.gate == base.gate:
+            labels.append(f"Island {trip.island}" if trip.island else "Auto-select island")
+        if trip.online != base.online:
+            labels.append("Checked in online" if trip.online else "Check in at airport")
+        if trip.bag != base.bag:
+            labels.append("Add bag drop" if trip.bag else "Skip bag drop")
+        if trip.stairs != base.stairs or trip.step_free != base.step_free:
+            labels.append("Use lifts" if trip.step_free else "Use stairs" if trip.stairs else "Auto-select transfer")
+        if trip.buffer_min != base.buffer_min:
+            labels.append(f"{trip.buffer_min} min buffer")
+        if trip.shops != base.shops:
+            labels.append("Edit duty-free stops" if trip.shops else "Skip duty-free stops")
+        return " · ".join(labels) or "Continue to the gate"
+    if trip.island != base.island and trip.gate == base.gate:
         labels.append(f"改走 {trip.island} 岛" if trip.island else "自动选岛")
     if trip.online != base.online:
         labels.append("已线上值机" if trip.online else "现场值机")
@@ -388,7 +426,7 @@ class Session:
                 stages.append(stage.floor + " " + name)
         key = candidate["candidate_id"]
         delta = round((when - before).total_seconds())
-        margin = int((q.cutoff_at - when).total_seconds())
+        margin = math.floor((q.cutoff_at - when).total_seconds())
         card = {
             "candidate_id": key, "summary": candidate["summary"],
             "arrival": when.astimezone(advisor.CHINA).isoformat(), "margin_s": margin,
@@ -397,6 +435,19 @@ class Session:
         }
         if candidate.get("priority_kind"):
             card["priority"] = priority.destination(result, start, candidate["priority_kind"])
+        if self.query.locale == "en":
+            # Render from the current trip and typed candidate so switching
+            # language does not invalidate a signed proposal.
+            if place := card.get("priority"):
+                summary = f"{priority.EN_LABELS[place['kind']].capitalize()} first · {place['minutes']} min"
+            elif card["action"] != "route":
+                summary = "Stay here" if card["action"] == "hold" else "Resume walking"
+            elif "queue_s" in candidate:
+                wait = candidate["queue_s"]
+                summary = f"{wait // 60} min remaining" if wait else "Finish this step"
+            else:
+                summary = describe(self.saved, q, english=True)
+            card["summary"] = summary
         if len(self.choices) >= 4 and key not in self.choices:
             first = next(iter(self.choices))
             del self.choices[first], self.cards[first]
@@ -484,6 +535,27 @@ class Session:
         return card
 
     def reply(self):
+        if self.query.locale == "en":
+            if self.error:
+                if not self.saved:
+                    return "Plan a trip first so I can suggest route changes."
+                if "不能跨" in self.error:
+                    return "Your new gate is in a different departure zone. Verify your ticket and plan again."
+                if "需要无台阶" in self.error:
+                    return "This trip requires a step-free route. Your lift route is unchanged."
+                if "已符合" in self.error:
+                    return "Your trip already meets those preferences."
+                return "I couldn't apply that request at your current stage. Check the gate and remaining steps."
+            if self.dismissed:
+                return "Proposal dismissed. Your route is unchanged."
+            if not self.cards:
+                return "No proposals yet. Try asking for a 10-minute coffee stop."
+            if self.compared:
+                return "Compare the time differences below and confirm your preferred option."
+            card = self.cards[self.selected]
+            if card["action"] == "route" and card["margin_s"] <= 0:
+                return "This route misses the boarding cutoff. Skip optional stops or contact the airline."
+            return "Review and confirm the proposal below. Your trip is unchanged until you confirm."
         if self.error:
             return self.error
         if self.dismissed:
@@ -495,5 +567,5 @@ class Session:
         card = self.cards[self.selected]
         if card["action"] != "route":
             return card["summary"] + "。请点「确认更新」。"
-        intro = "方案会超过登机截止，建议取消绕行。" if card["margin_s"] < 0 else ""
+        intro = "方案无法在登机截止前到达，建议取消绕行。" if card["margin_s"] <= 0 else ""
         return intro + "已试算，请核对下方方案。确认前仍按原行程走。"

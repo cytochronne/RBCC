@@ -21,7 +21,8 @@ from pydantic import AwareDatetime, Field, ValidationError, field_validator
 
 from .. import accounts, deepseek, equipment, usage, vision
 from . import advisor, amap, equipment_advice, intent
-from .agent_tools import FacilityKind
+from .agent_tools import FacilityKind, Gate as GateCode
+from .forecast import Scenario, forecast
 from .itinerary import Schedule, ShopStop, solve_itinerary
 from .models import Data, Edge, Entry, Floor, Gate, Id, Manifest, Node
 
@@ -80,6 +81,8 @@ class Stop(Data):
 
 
 class Trip(Data):
+    traffic: Scenario = "default"
+    pack_min: Literal[0, 3] = 0
     gate: str = Field(pattern=r"^[AB][0-9]{2,3}(?:,[AB]?[0-9]{2,3})?$")
     origin: Literal["B2", "B1", "1F", "3F"]
     online: bool = False
@@ -122,6 +125,7 @@ class Trip(Data):
 
 
 class Stage(Data):
+    queue_s: int | None = None
     stop_id: str | None = None
     name: str
     desc: str
@@ -132,6 +136,11 @@ class Stage(Data):
     distance_m: float
     walk_s: int
     service_s: int
+
+    @property
+    def interrupted_security(self) -> bool:
+        # History steps carry wait already spent, never airside clearance.
+        return self.kind == "walk" and self.queue_s is not None
 
 
 class Cursor(Data):
@@ -146,6 +155,7 @@ class Cursor(Data):
 class Question(Data):
     trip: Trip | None = None
     question: str = Field(min_length=1, max_length=600)
+    locale: Literal["zh", "en"] | None = None
     share_with_model: bool = False
     live: advisor.Live | None = None
     road: advisor.Road | None = None
@@ -157,7 +167,15 @@ class Question(Data):
     selected: str | None = Field(default=None, max_length=64)
 
 
+class LiveOptions(Data):
+    pack_min: Literal[0, 3] = 0
+    trip: Trip
+    progress: Cursor
+
+
 class Recalculate(Data):
+    traffic_event: Scenario | None = None
+    gate_event: GateCode | None = None
     trip: Trip
     progress: Cursor | None = None
     proposal: str | None = Field(default=None, max_length=8192)
@@ -206,6 +224,29 @@ def xyz(point):
     return [point[0] / SCALE, 0.0, point[1] / SCALE]
 
 
+def security_timing(baseline_s: int, traffic: Scenario) -> tuple[int, int]:
+    """Split the local demo time into handling and queue; transfer only the scenario difference."""
+    # A lane includes at least 60 s handling and at most 7 min of baseline queue.
+    baseline_queue = max(0, min(7 * 60, baseline_s - 60))
+    # Normal travel uses the existing local timings. No need to load the
+    # historical model until the traveller selects the busy scenario.
+    delta = 0 if traffic == "default" else forecast(traffic)["delta_s"]
+    queue = max(0, baseline_queue + delta)
+    return baseline_s - baseline_queue + queue, queue
+
+
+def security_started(stages: list[Stage], spent_s: int) -> bool:
+    elapsed = 0
+    for stage in stages:
+        elapsed += stage.walk_s
+        if stage.interrupted_security:
+            return True
+        if stage.kind == "security":
+            return stage.queue_s is None or elapsed <= spent_s
+        elapsed += stage.service_s
+    return False
+
+
 def corridor(q, *, lifts_only=False):
     """Build a directed corridor through mandatory controls with a shopping alternative."""
     data = graph()
@@ -235,6 +276,11 @@ def corridor(q, *, lifts_only=False):
     if not pier:
         raise HTTPException(422, "登机口不在当前 T2 模型中。")
     steps = [{**s, **info[s["poi"]]} for s in prefix + pier]
+    # Keep the checkpoint's actual handling time separate from its
+    # historical board estimate. The route solver charges the queue once.
+    for step in steps:
+        if step["kind"] == "security":
+            step["service"], step["queue_s"] = security_timing(step["service"], q.traffic)
     nodes, edges, labels, checkpoints = {}, [], {}, []
 
     def node(key, floor, pt):
@@ -245,7 +291,8 @@ def corridor(q, *, lifts_only=False):
         edge_id = f"e{len(edges)}"
         distance = sum(math.dist(a, b) for a, b in pairwise(path)) / SCALE
         edges.append(Edge(
-            id=edge_id, src=src, dst=dst, distance_m=distance, extra_s=service,
+            id=edge_id, src=src, dst=dst, distance_m=distance,
+            extra_s=service - label.get("queue_s", 0),
             via_m=[xyz(point) for point in path[1:-1]], kind=kind,
             step_free=kind not in {"escalator", "stairs"},
         ))
@@ -294,7 +341,7 @@ def walking_speed(step_free: bool, walk_mps: float | None = None) -> float:
     return walk_mps if walk_mps is not None else (48 if step_free else 68) / 60
 
 
-def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
+def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None, preview: bool = True) -> Result:
     if q.shops and not q.gate.startswith("A"):
         raise HTTPException(422, "国内出发路线无法进入国际出发免税区。")
     directory = {shop.id: shop for shop in SHOPS}
@@ -311,7 +358,8 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
     leg, schedule = solve_itinerary(
         pack, version(), pack.entries[0], pack.gates[0], q.step_free,
         walking_speed(q.step_free, walk_mps), start=q.start_at, cutoff=q.cutoff_at,
-        buffer_min=q.buffer_min, stops=stops,
+        buffer_min=q.buffer_min, stops=stops, preview=preview, exclusive_cutoff=True,
+        queue_s={e.dst: labels[e.id]["queue_s"] for e in pack.edges if labels[e.id].get("queue_s")},
     )
     stages = []
     for segment in leg.segments:
@@ -329,7 +377,7 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
             name=label["name"], desc=label["desc"], kind=label["kind"], floor=segment.from_floor,
             next_floor=segment.to_floor if segment.kind != "walk" else None,
             path_xz=path, distance_m=segment.distance_m,
-            walk_s=segment.duration_s - service, service_s=service,
+            walk_s=segment.duration_s - service, service_s=service, queue_s=label.get("queue_s"),
         ))
         if label["kind"] == "duty":
             for visit in schedule.visits:
@@ -349,7 +397,7 @@ def plan(q: Trip, *, lifts_only=False, walk_mps: float | None = None) -> Result:
 
 
 def routes(connect, *, lan=False):
-    from . import agent, knowledge, priority, proposals, trip_intent
+    from . import agent, knowledge, live_options, priority, proposals, trip_intent
 
     api = APIRouter(prefix="/api/v2/t2", tags=["Baiyun T2"])
 
@@ -413,6 +461,12 @@ def routes(connect, *, lan=False):
     def recover(request: Request, query: Recovery):
         return planner(request).recover(query)
 
+    @api.post("/coffee-options")
+    def compare_coffee(request: Request, query: LiveOptions):
+        session = planner(request)
+        session.validate(query.trip, query.progress)
+        return live_options.coffee_options(session, query.trip, query.progress, query.pack_min)
+
     @api.post("/recalculate")
     def recalculate(request: Request, query: Recalculate):
         # One atomic snapshot taken on confirmation, never the position from the model turn.
@@ -422,11 +476,26 @@ def routes(connect, *, lan=False):
         if query.drop and (not cursor or query.proposal or query.finish_stop):
             raise HTTPException(422, "请在 Live 室内行走时拖动位置。")
         try:
-            if query.proposal:
+            if query.traffic_event is not None:
+                if query.gate_event or query.drop or query.proposal or query.finish_stop:
+                    raise HTTPException(422, "请单独切换安检客流。")
+                if cursor:
+                    live_options.check_open(trip, cursor)
+                    if security_started(cursor.stages, cursor.spent_s):
+                        raise HTTPException(409, "已进入安检，保留本次实际进度。")
+                trip = trip.model_copy(update={"traffic": query.traffic_event})
+                result = session.build(trip, cursor)
+            elif query.gate_event:
+                if query.proposal or query.drop or query.finish_stop:
+                    raise HTTPException(422, "请分开提交换口和行程选择。")
+                trip, result = live_options.gate_change(session, trip, cursor, query.gate_event)
+            elif query.proposal:
                 candidate = session.decode(trip, query.proposal)
                 if candidate["action"] != "route":
                     raise HTTPException(422, "停留和继续步行无需修改路线。")
                 trip, result = session.calculate(trip, cursor, candidate)
+                if "coffee_anchor" in candidate:
+                    live_options.validate_choice(trip, cursor, candidate, result)
             elif cursor:
                 queue_s = None
                 if query.finish_stop:
@@ -451,7 +520,7 @@ def routes(connect, *, lan=False):
 
     @api.post("/equipment/nearest")
     def nearest(request: Request, query: equipment_advice.Lookup) -> dict:
-        return recommend(request, query.position, kind=query.kind)
+        return recommend(request, query.position, kind=query.kind, english=query.locale == "en")
 
     @api.post("/ask")
     def ask(request: Request, query: Question) -> dict:
@@ -475,22 +544,29 @@ def routes(connect, *, lan=False):
         urgent = priority.respond(session)
         if urgent:
             return urgent
-        hits = knowledge.search(query.question, query.trip.gate if query.trip else "")
+        en = query.locale == "en"
+        hits = knowledge.search(query.question, query.trip.gate if query.trip else "", english=en)
         operation = intent.parse(query.question)
         if knowledge.LIMITS.search(query.question) and not operation:
-            return {"answer": knowledge.local_info(query.question, []), "local": True}
+            return {"answer": knowledge.local_info(query.question, [], english=en), "local": True}
         if equipment_advice.is_equipment_question(query.question):
             if not query.position and not result and hits:
-                return {"answer": hits[0]["excerpt"] + " 选择起点后可查询附近库存。",
+                return {"answer": ("Select your indoor location to find available equipment nearby."
+                                   if en else hits[0]["excerpt"] + " 选择起点后可查询附近库存。"),
                         "sources": hits, "local": True}
             entry = None
             if result:
                 first = result.stages[0]
                 x, z = first.path_xz[0]
                 entry = equipment_advice.Position(floor=first.floor, x=x, z=z)
-            answer = recommend(request, query.position, question=query.question, entry=entry)
+            answer = recommend(request, query.position, question=query.question, entry=entry, english=en)
             return {**answer, "local": True, **({"sources": hits} if hits else {})}
 
+        if not operation and (entry_answer := advisor.arrival_answer(query, result)):
+            return {"answer": entry_answer, "local": True, **session.response()}
+        if not operation and (directions := advisor.underground_answer(query, result)):
+            session.cite(hits)
+            return {"answer": directions, "local": True, **session.response()}
         target = advisor.facility(query.question)
         action = {"facility": target} if target else {}
         config = deepseek.config() if query.share_with_model else None
@@ -508,7 +584,8 @@ def routes(connect, *, lan=False):
                     return {"answer": answer, **action, **session.response()}
             except (usage.Blocked, httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
                 if isinstance(exc, usage.Blocked):
-                    notice = f"{exc}，已切换到本地助手。\n"
+                    notice = ("Online quota reached. Using local guidance.\n" if en
+                              else f"{exc}，已切换到本地助手。\n")
                 # Discard any incomplete provider turn, never apply its partial actions.
                 session = proposals.Session(query, passenger, result)
                 session.cite(hits)
@@ -516,7 +593,7 @@ def routes(connect, *, lan=False):
             session.call(*operation)
             answer = session.reply()
         else:
-            answer = (knowledge.local_info(query.question, hits)
+            answer = (knowledge.local_info(query.question, hits, english=en)
                       or advisor.local_answer(query, result, target))
         return {"answer": notice + answer, "local": True, **action, **session.response()}
 

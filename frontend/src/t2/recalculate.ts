@@ -1,3 +1,4 @@
+import { tr } from "../language";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../model";
 import type { Proposal, Reply } from "./Advisor";
@@ -5,6 +6,7 @@ import type { Position } from "./equipment";
 import type { useLive } from "./live";
 import type { Overlay } from "../navigation/Scene";
 import {
+  china,
   timed,
   tripInput,
   type Settings,
@@ -15,7 +17,19 @@ import {
 class UnverifiedRoute extends Error {}
 
 type Live = ReturnType<typeof useLive>;
+export type CoffeeOption =
+  | { minutes: number; error: string }
+  | {
+      minutes: number;
+      token: string;
+      elapsed_s: number;
+      approach_s: number;
+      arrival_at: string;
+      margin_s: number;
+    };
 type Change = {
+  gate_event?: string;
+  traffic_event?: "default" | "busy";
   drop?: [number, number];
   proposal?: string;
   finish_stop?: boolean;
@@ -42,6 +56,7 @@ export function useRecalculate(
   const [dragging, dragActive] = useState(false);
   const [stale, setStale] = useState<Result>();
   const recovered = useRef<{ source: Result; verified: Replacement }>();
+  const cutoff = china(settings.cutoff_at);
   const key = [
     journeyId,
     result?.route_sig,
@@ -52,7 +67,23 @@ export function useRecalculate(
   ].join(":");
   const latest = useRef(key);
   latest.current = key;
-  const lock = useRef(false);
+  const lock = useRef<string>();
+  useEffect(() => {
+    // A slow request or a drag from the previous run cannot lock a replay.
+    lock.current = undefined;
+    wait(false);
+    dragActive(false);
+    announce("");
+  }, [journeyId]);
+  function ensureCurrent() {
+    if (key !== latest.current)
+      throw Error(
+        tr(
+          "行程已经变化，请重新试算。",
+          "Your route changed. Request a fresh estimate.",
+        ),
+      );
+  }
   useEffect(() => {
     recovered.current = undefined;
     setStale(undefined);
@@ -78,7 +109,11 @@ export function useRecalculate(
       : undefined;
   // Ask and move with the exact route the server signed. Recovery is limited
   // to a verified copy of this route, never a fresh plan from the entrance.
-  async function submit(action: "ask" | "recalculate", body: object) {
+  async function submit(
+    action: "ask" | "recalculate" | "coffee-options",
+    body: object,
+  ) {
+    ensureCurrent();
     const path = "v2/t2/" + action;
     if (!result) return request(path, body);
     const original = {
@@ -119,7 +154,10 @@ export function useRecalculate(
         live.setHolding(true);
       }
       return new UnverifiedRoute(
-        "当前路线无法安全恢复，已停在原位。请重新规划本次行程。",
+        tr(
+          "当前路线无法安全恢复，已停在原位。请重新规划本次行程。",
+          "This route could not be restored. Plan again from here.",
+        ),
       );
     };
     if (!signed.result.recovery_token) throw cannotResume();
@@ -139,7 +177,7 @@ export function useRecalculate(
         throw cannotResume();
       throw e;
     }
-    if (key !== latest.current) throw Error("行程已切换，已取消上次操作。");
+    ensureCurrent();
     recovered.current = { source: result, verified };
     try {
       return await transmit(verified);
@@ -150,17 +188,43 @@ export function useRecalculate(
     }
   }
 
-  async function replace(change: Change) {
-    if (lock.current || !result) throw Error("正在更新行程，请稍候。");
+  async function replace(
+    change: Change,
+    holdAfter = !!change.drop,
+    requireOnTime = false,
+  ) {
+    ensureCurrent();
+    if (lock.current || !result)
+      throw Error(
+        tr("正在更新行程，请稍候。", "Updating your trip. Please wait."),
+      );
     if (live.active && live.phase === "arrived")
-      throw Error("已经到达登机口，请结束 Live 后重新规划。");
-    lock.current = true;
+      throw Error(
+        tr(
+          "已经到达登机口，请结束 Live 后重新规划。",
+          "You have reached the gate. End Live to start a new plan.",
+        ),
+      );
+    lock.current = key;
     wait(true);
     if (live.active) live.setHolding(true);
     try {
       const reply: Replacement = await submit("recalculate", change);
-      if (key !== latest.current) throw Error("行程已经变化，请重新试算。");
+      ensureCurrent();
       const { trip, result: next } = reply;
+      if (
+        requireOnTime &&
+        progress &&
+        live.readClock() +
+          (next.schedule.elapsed_s - progress.spent_s) * 1000 >=
+          cutoff
+      )
+        throw Error(
+          tr(
+            "时间已变化，这个安排无法在截止前到口。",
+            "Time has moved on. This option misses boarding.",
+          ),
+        );
       const nextSettings: Settings = {
         ...settings,
         gate: trip.gate,
@@ -170,21 +234,32 @@ export function useRecalculate(
         bag: trip.bag,
         online: trip.online,
         buffer_min: trip.buffer_min,
+        traffic: trip.traffic,
+        pack_min: trip.pack_min,
         stops: trip.stops,
       };
       if (live.active)
         live.anchor(
           timed(next.stages),
           progress ? live.indoor + progress.spent_s : live.spent,
-          !!change.drop,
+          holdAfter,
         );
       accept(nextSettings, trip.shops, { ...next, signedInput: trip });
       announce(
-        change.drop
-          ? "已从新位置重新规划，点「继续赶路」出发"
-          : change.finish_stop
-            ? "已结束停留，继续赶路"
-            : "已更新路线 · " + trip.gate,
+        change.gate_event
+          ? tr("模拟换口 · ", "Gate change · ") +
+              settings.gate +
+              " → " +
+              trip.gate +
+              tr("，已从原位置更新路线", " · Rerouted from here")
+          : change.drop
+            ? tr(
+                "已从新位置重新规划，点「继续赶路」出发",
+                "Route updated. Resume walking when ready.",
+              )
+            : change.finish_stop
+              ? tr("已结束停留，继续赶路", "Stop complete. Walking resumed.")
+              : tr("已更新路线 · ", "Route updated · ") + trip.gate,
       );
     } catch (e) {
       if (
@@ -196,20 +271,30 @@ export function useRecalculate(
         live.setHolding(live.holding);
       throw e;
     } finally {
-      lock.current = false;
-      wait(false);
+      if (lock.current === key) {
+        lock.current = undefined;
+        wait(false);
+      }
     }
   }
   function direct(change: Change) {
-    replace(change).catch((e) =>
-      announce(e instanceof TypeError ? "暂时无法更新，请重试。" : e.message),
-    );
+    replace(change).catch((e) => {
+      if (key === latest.current)
+        announce(
+          e instanceof TypeError
+            ? tr("暂时无法更新，请重试。", "Update failed. Try again.")
+            : e.message,
+        );
+    });
   }
   async function confirm(proposal: Proposal) {
+    ensureCurrent();
     if (proposal.action === "hold" || proposal.action === "resume") {
       live.setHolding(proposal.action === "hold");
       announce(
-        proposal.action === "hold" ? "已停留 · 时间继续流动" : "已继续赶路",
+        proposal.action === "hold"
+          ? tr("已停留 · 时间继续流动", "Staying here · Clock running")
+          : tr("已继续赶路", "Walking resumed"),
       );
       return;
     }
@@ -219,16 +304,19 @@ export function useRecalculate(
     !busy && progress && !live.blocked
       ? {
           onDragStart: () => {
+            if (key !== latest.current) return;
             dragActive(true);
             initialHold.current = live.holding;
             live.setHolding(true);
             announce("");
           },
           onDragCancel: () => {
+            if (key !== latest.current) return;
             dragActive(false);
             live.setHolding(initialHold.current);
           },
           onDrop: (x, z) => {
+            if (key !== latest.current) return;
             dragActive(false);
             direct({ drop: [x, z] });
           },
@@ -242,6 +330,16 @@ export function useRecalculate(
     askRequest: (body: object): Promise<Reply> => submit("ask", body),
     progress,
     key,
+    changeGate: (gate: string, hold: boolean) =>
+      replace({ gate_event: gate }, hold),
+    changeTraffic: (traffic_event: "default" | "busy") =>
+      replace({ traffic_event }, live.holding),
+    compareCoffee: (
+      pack_min: 0 | 3 = 0,
+    ): Promise<{ options: CoffeeOption[] }> =>
+      submit("coffee-options", { pack_min }),
+    chooseCoffee: (token: string, hold: boolean) =>
+      replace({ proposal: token }, hold, true),
     drag,
     confirm,
     finish: () => direct({ finish_stop: true }),

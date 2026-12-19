@@ -19,6 +19,7 @@ _STORES = {shop.id for shop in SHOPS}
 
 class Draft(Data):
     message: str = Field(min_length=1, max_length=600)
+    locale: Literal["en", "zh"] | None = None
     gate: str = Field(default="", max_length=12)
     ai: bool = False
     stops: list[Stop] = Field(default_factory=list, max_length=6)
@@ -119,6 +120,20 @@ _CLEAR = re.compile(
 )
 _BAD_DURATION = re.compile(r"[-−负]\s*\d|\d\s*(?:[.~至到–]|to|or)\s*\d")
 _UNCLEAR = "请说出想去的地点，例如“喝咖啡 10 分钟”。"
+_EN = {
+    _UNCLEAR: 'Name a stop and how long you need, such as "coffee for 10 minutes".',
+    "请给每个停留点填写一个整数分钟数。": "Use whole minutes for each stop.",
+    "请说明要修改哪个停留点的时长。": "Which stop would you like to change?",
+    "请给每个停留点填写一个时长。": "Give one duration for each stop.",
+    "普通停留可选 0–120 分钟，0 表示只途经。": "Choose 0–120 minutes. Zero means you only pass by.",
+    "每家免税店可停留 1–60 分钟。": "Choose 1–60 minutes for each duty-free shop.",
+    "请说明要调整哪家免税店的时长。": "Which duty-free visit would you like to adjust?",
+    "最多安排 6 个普通停留点和 5 家免税店。": "You can plan up to 6 stops and 5 duty-free shops.",
+    "国内出发无法进入免税区，已略过免税店。": "Duty-free shopping was skipped because this is a domestic departure.",
+    "免税店仅限国际出发。": "Duty-free shopping is for international departures only.",
+    "停留安排未变。": "Your planned stops are unchanged.",
+    "已更新停留安排。": "Your planned stops have been updated.",
+}
 
 
 def _normalize(text):
@@ -350,6 +365,10 @@ def suggest(query: Draft, budget: usage.Budget) -> Suggestion:
         stops, shops = query.stops, [] if query.gate.startswith("B") else query.shops
         note = str(exc)
         clarify = True
+    if query.locale == "en":
+        if notice:
+            notice = "Using the local assistant. "
+        note = _EN.get(note, _EN[_UNCLEAR])
     return Suggestion(
         stops=stops, shops=shops, message=notice + note, source=source, needs_clarification=clarify
     )

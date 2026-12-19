@@ -4,10 +4,13 @@
   "private": true,
   "main": "index.tsx",
   "engines": {
-    "node": ">=24.3.0"
+    "node": "^22.13.0 || ^24.3.0 || >=26.0.0"
   },
   "scripts": {
     "start": "expo start --go --tunnel",
+    "build:apk": "EAS_NO_VCS=1 npx --yes eas-cli@latest build --platform android --profile preview",
+    "build:ios": "EAS_NO_VCS=1 npx --yes eas-cli@latest build --platform ios --profile preview",
+    "build:ios-simulator": "EAS_NO_VCS=1 npx --yes eas-cli@latest build --platform ios --profile simulator",
     "bundle": "expo export --platform all --max-workers 2",
     "typecheck": "tsc --noEmit"
   },

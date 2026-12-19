@@ -28,6 +28,10 @@ class Router:
         self.wheelchair = profile.get("wheelchair", False)
         self.adj = defaultdict(list)
         self.cache = {}
+        # M2 caches by endpoint until the graph has time-dependent access.
+        # T2 wheelchair routes additionally check lift hours inside path().
+        self.timed_access = self.wheelchair or any(n.get("status") == "closed" for n in env["notices"])
+        self.searches = 0
         for e in env["edges"]:
             if profile["step_free"] and not e["step_free"]:
                 continue
@@ -44,9 +48,10 @@ class Router:
                 self.adj[e["dst"]].append((e["src"], duration, e))
 
     def path(self, src, dst, start):
-        key = src, dst, start if self.env["notices"] or self.wheelchair else None
+        key = src, dst, start if self.timed_access else None
         if key in self.cache:
             return self.cache[key]
+        self.searches += 1
         best, previous = {src: 0}, {}
         heap = [(0, src)]
         while heap:
@@ -62,6 +67,7 @@ class Router:
                             src=prev,
                             dst=u,
                             duration_s=dt,
+                            processing_s=edge.get("processing_s", 0),
                             edge_id=edge["id"],
                             metres=edge["metres"],
                             type=edge["kind"],

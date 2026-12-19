@@ -602,20 +602,6 @@
   }
 }
 
-.new-trip .trip-example {
-  gap: 4px;
-  color: #1754c5;
-  background: #eff5ff;
-  border: 1px solid #d8e6fc;
-  font-size: 12px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  white-space: nowrap;
-}
-.new-trip .trip-example svg {
-  width: 15px;
-  height: 15px;
-}
 .t2-shell
   .journey
   button:hover:not(:disabled):not(.start-live):not([aria-pressed="true"]) {
@@ -628,9 +614,6 @@
   }
   .t2-shell .t2-new.t2-dialog h1 {
     font-size: 20px;
-  }
-  .t2-shell .new-trip .trip-example {
-    padding: 5px 8px;
   }
 }
 @media (max-width: 355px) {
@@ -729,5 +712,21 @@
     max-height: calc(
       100dvh - 75px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
     );
+  }
+}
+
+@media (max-width: 480px) {
+  html:lang(en) .live-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html:lang(en) .live-controls > button {
+    flex: 1;
+  }
+  html:lang(en) .live-risk {
+    grid-column: 1;
+    white-space: normal;
+  }
+  html:lang(en) .live-break {
+    flex-wrap: wrap;
   }
 }

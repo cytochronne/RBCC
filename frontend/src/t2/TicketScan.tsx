@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, ScanLine, Undo2, X } from "lucide-react";
 import type { Settings } from "./trip";
+import { tr, english } from "../language";
 import { campus } from "../model";
 import "./ticket-scan.css";
 
+const alerts: Record<string, string> = {
+  "日期不完整或截止时间无效，请核实登机截止日期和时间。":
+    "Check the boarding cutoff date and time.",
+  "未识别到登机截止或起飞时间，请手动填写登机截止时间。":
+    "No cutoff or departure was detected. Enter the cutoff manually.",
+  "时间顺序异常，请核实登机截止日期和时间。":
+    "The times appear out of order. Check the boarding cutoff.",
+  "票面航段信息有冲突，请裁剪到同一航段再上传。":
+    "Multiple legs detected. Crop the image to one flight.",
+  "票面可能不是广州白云 T2 出发，请核对出发机场和航站楼。未自动填入。":
+    "This may depart from another airport or terminal. No fields were filled.",
+  "请确认从广州白云 T2 出发。": "Confirm departure from Guangzhou Baiyun T2.",
+  "登机口未识别或未收录，请按机场航班屏核对。":
+    "Gate missing or unknown. Check the airport display.",
+};
 const maxBytes = 10 * 1024 * 1024;
 
 function isHeif(file: File) {
@@ -70,14 +86,14 @@ function summary({ fields: f }: Result) {
     f.origin && f.destination
       ? f.origin + " → " + f.destination
       : f.origin
-        ? f.origin + " 出发"
-        : f.destination && "飞往 " + f.destination,
+        ? f.origin + tr(" 出发", " departure")
+        : f.destination && tr("飞往 ", "To ") + f.destination,
     f.terminal,
-    f.gate && "登机口 " + f.gate,
-    f.seat && "座位 " + f.seat,
-    f.boarding_time && "登机 " + f.boarding_time,
-    f.cutoff_time && "截止 " + f.cutoff_time,
-    f.departure_time && "起飞 " + f.departure_time,
+    f.gate && tr("登机口 ", "Gate ") + f.gate,
+    f.seat && tr("座位 ", "Seat ") + f.seat,
+    f.boarding_time && tr("登机 ", "Boarding ") + f.boarding_time,
+    f.cutoff_time && tr("截止 ", "Cutoff ") + f.cutoff_time,
+    f.departure_time && tr("起飞 ", "Departure ") + f.departure_time,
   ].filter(Boolean);
 }
 
@@ -108,7 +124,12 @@ export function TicketScan({
     choose(undefined);
     const file = files[0];
     if (files.length !== 1 || !file.size || file.size > maxBytes) {
-      warn("请选择一张 10 MB 以内的机票图片。");
+      warn(
+        tr(
+          "请选择一张 10 MB 以内的机票图片。",
+          "Choose one ticket image up to 10 MB.",
+        ),
+      );
       return;
     }
     if (
@@ -116,7 +137,12 @@ export function TicketScan({
       !/^image\/(jpeg|png|webp)$/i.test(file.type) &&
       !(!file.type && /\.(jpe?g|png|webp)$/i.test(file.name))
     ) {
-      warn("请选择 JPG、PNG 或 WebP 图片。");
+      warn(
+        tr(
+          "请选择 JPG、PNG 或 WebP 图片。",
+          "Choose a JPG, PNG or WebP image.",
+        ),
+      );
       return;
     }
     warn("");
@@ -134,12 +160,20 @@ export function TicketScan({
       if (request.signal.aborted) return;
       if (!image) {
         warn(
-          "浏览器无法转换 HEIC / HEIF 图片。请用「预览」导出为 JPG，或改用截图。",
+          tr(
+            "浏览器无法转换 HEIC / HEIF 图片。请用「预览」导出为 JPG，或改用截图。",
+            "This browser cannot convert HEIC or HEIF. Export as JPG or use a screenshot.",
+          ),
         );
         return;
       }
       if (image.size > maxBytes) {
-        warn("转换后图片超过 10 MB，请裁剪到机票区域或改用截图。");
+        warn(
+          tr(
+            "转换后图片超过 10 MB，请裁剪到机票区域或改用截图。",
+            "Converted image exceeds 10 MB. Crop it or use a screenshot.",
+          ),
+        );
         return;
       }
       const body = new FormData();
@@ -155,12 +189,18 @@ export function TicketScan({
       if (!res.ok) {
         warn(
           (res.status === 429 && !campus
-            ? "请求较多，请稍后重试。"
+            ? tr("请求较多，请稍后重试。", "Please try again later. ")
             : res.status === 404
-              ? "当前后端版本不支持识别，请更新并重启。"
+              ? tr(
+                  "当前后端版本不支持识别，请更新并重启。",
+                  "This server does not support ticket scanning. ",
+                )
               : typeof data.detail === "string"
-                ? data.detail
-                : "识别失败，请重试。") + "原表单未变。",
+                ? english() && /[\u3400-\u9fff]/.test(data.detail)
+                  ? "Check your image or enter flight details manually. "
+                  : data.detail
+                : tr("识别失败，请重试。", "Scan failed. Try again. ")) +
+            tr("原表单未变。", "Your entries are unchanged."),
         );
         return;
       }
@@ -192,7 +232,12 @@ export function TicketScan({
       }
     } catch {
       if (!request.signal.aborted)
-        warn("无法连接识别服务，请重试或手动填写。原表单未变。");
+        warn(
+          tr(
+            "无法连接识别服务，请重试或手动填写。原表单未变。",
+            "Cannot connect. Try again or enter your ticket manually.",
+          ),
+        );
     } finally {
       if (pending.current === request) {
         pending.current = undefined;
@@ -203,17 +248,32 @@ export function TicketScan({
 
   if (!ready && !busy) {
     return (
-      <section className="ticket-scan" aria-label="机票识别">
+      <section
+        className="ticket-scan"
+        aria-label={tr("机票识别", "Ticket scan")}
+      >
         {ready === undefined ? (
-          <p role="status">正在连接识别服务…</p>
+          <p role="status">{tr("正在连接识别服务…", "Connecting…")}</p>
         ) : campus ? (
-          <p>暂未开放机票识别，请手动填写行程。</p>
+          <p>
+            {tr(
+              "暂未开放机票识别，请手动填写行程。",
+              "Ticket scan unavailable. Enter your details below.",
+            )}
+          </p>
         ) : (
           <details className="ticket-offline">
-            <summary>机票识别未启用 · 如何开启</summary>
+            <summary>
+              {tr(
+                "机票识别未启用 · 如何开启",
+                "Ticket scan unavailable · Learn more",
+              )}
+            </summary>
             <p>
-              在服务端 .env 中配置 OPENAI_API_KEY，关闭离线模式
-              （RBCC_OFFLINE=0），重启服务后刷新页面。也可直接手动填写行程。
+              {tr(
+                "在服务端 .env 中配置 OPENAI_API_KEY，关闭离线模式（RBCC_OFFLINE=0），重启服务后刷新页面。也可直接手动填写行程。",
+                "Enter the details manually or ask the host to enable ticket recognition and restart the server.",
+              )}
             </p>
           </details>
         )}
@@ -222,12 +282,12 @@ export function TicketScan({
   }
 
   return (
-    <section className="ticket-scan" aria-label="机票识别">
+    <section className="ticket-scan" aria-label={tr("机票识别", "Ticket scan")}>
       <input
         ref={fileInput}
         hidden
         type="file"
-        aria-label="选择机票图片"
+        aria-label={tr("选择机票图片", "Choose a ticket image")}
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
         onChange={(e) => {
           if (e.target.files) selectFile(e.target.files);
@@ -260,17 +320,24 @@ export function TicketScan({
         <span>
           <strong>
             {busy
-              ? "正在识别，点此取消"
+              ? tr("正在识别，点此取消", "Scanning · Tap to cancel")
               : dragging
-                ? "松开以选择图片"
+                ? tr("松开以选择图片", "Drop image here")
                 : selected || result
-                  ? "重新选择机票"
-                  : "选择机票或登机牌"}
+                  ? tr("重新选择机票", "Choose another image")
+                  : tr("选择机票或登机牌", "Upload a ticket or boarding pass")}
           </strong>
           <small>
             {busy
-              ? "取消后不回填，已发送的图片无法撤回"
-              : selected?.name || "可拖入 JPG、PNG、WebP 图片 · 最大 10 MB"}
+              ? tr(
+                  "取消后不回填，已发送的图片无法撤回",
+                  "Cancel to skip autofill. Sent images cannot be recalled.",
+                )
+              : selected?.name ||
+                tr(
+                  "可拖入 JPG、PNG、WebP 图片 · 最大 10 MB",
+                  "Drop a JPG, PNG or WebP image · 10 MB max",
+                )}
           </small>
         </span>
         {busy && <X />}
@@ -278,13 +345,16 @@ export function TicketScan({
       <div aria-live="polite">
         {selected && (
           <div className="ticket-confirm">
-            请先遮挡姓名、证件号、票号和条码。
+            {tr(
+              "请先遮挡姓名、证件号、票号和条码。",
+              "Hide your name, ID, ticket number and barcode before uploading.",
+            )}
             <div className="t2-row">
               <button type="button" onClick={() => choose(undefined)}>
-                取消
+                {tr("取消", "Cancel")}
               </button>
               <button type="button" className="primary" onClick={share}>
-                确认发送给 OpenAI 识别
+                {tr("确认发送给 OpenAI 识别", "Send to OpenAI for recognition")}
               </button>
             </div>
           </div>
@@ -295,8 +365,8 @@ export function TicketScan({
             <div className="t2-row">
               <strong>
                 {result.status === "review"
-                  ? "识别结果 · 请核对"
-                  : "未自动填入"}
+                  ? tr("识别结果 · 请核对", "Review the detected details")
+                  : tr("未自动填入", "No fields filled")}
               </strong>
               {prior && (
                 <button
@@ -308,7 +378,7 @@ export function TicketScan({
                     warn("");
                   }}
                 >
-                  <Undo2 /> 撤销
+                  <Undo2 /> {tr("撤销", "Undo")}
                 </button>
               )}
             </div>
@@ -318,8 +388,19 @@ export function TicketScan({
               ))}
             </div>
             {result.warnings.map((msg) => (
-              <div className="ticket-caution" key={msg}>
-                {msg}
+              <div
+                className="ticket-caution"
+                key={tr(
+                  msg,
+                  alerts[msg] ??
+                    "Check the details against your flight information.",
+                )}
+              >
+                {tr(
+                  msg,
+                  alerts[msg] ??
+                    "Check the details against your flight information.",
+                )}
               </div>
             ))}
           </div>

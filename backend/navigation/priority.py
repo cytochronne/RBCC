@@ -21,6 +21,12 @@ LABELS = {
     "charge": "充电",
 }
 AID = "受伤请先向身边的机场工作人员求助。情况紧急请立即拨打 120，别等导航。"
+EN_AID = "Ask airport staff for help now. In a medical emergency, call 120 immediately. Don't wait for directions. "
+EN_LABELS = {
+    "wc": "restroom", "pharmacy": "first aid", "family": "family room",
+    "water": "drinking water", "access": "assistance desk", "info": "information desk",
+    "charge": "charging point",
+}
 
 
 def _details(point, distance, walk, minutes):
@@ -67,7 +73,16 @@ def _finished(cursor):
     return counts
 
 
-def _location(info):
+def _location(info, english=False):
+    if english:
+        label = EN_LABELS[info["kind"]]
+        if info["kind"] == "wc" and "无障碍" in info["name"]:
+            label = "accessible restroom"
+        floor, seconds = info["floor"], info["walk_s"]
+        if not seconds:
+            return f"You're near the {label} on {floor}. "
+        duration = f"{seconds} sec" if seconds < 60 else f"{math.ceil(seconds / 60)} min"
+        return f"The {label} on {floor} is about {info['distance_m']} m away, a {duration} walk. "
     name = f"{info['floor']} {info['name']}"
     if not info["walk_s"]:
         return f"你已在{name}附近。"
@@ -80,6 +95,7 @@ def _lookup(query, stop, response, speed):
     from . import replan
 
     position = query.position
+    en = query.locale == "en"
     if position and (
         not query.road or query.live and query.live.stage == "已到达登机口"
     ):
@@ -96,12 +112,13 @@ def _lookup(query, stop, response, speed):
             return {
                 **response,
                 "priority": info,
-                "answer": response["answer"] + "按地图所选位置，" + _location(info),
+                "answer": response["answer"] + ("From the selected spot. " if en else "按地图所选位置，") + _location(info, en),
             }
     return {
         **response,
         "answer": response["answer"]
-        + "还没有可用的室内位置，无法确定最近入口。请就近询问工作人员。",
+        + ("I don't have an indoor position for you yet. Please ask nearby staff for directions."
+           if en else "还没有可用的室内位置，无法确定最近入口。请就近询问工作人员。"),
     }
 
 
@@ -125,7 +142,8 @@ def respond(session):
 
     kind, asked = topic
     aid = kind == "pharmacy"
-    notice = AID if aid else ""
+    en = query.locale == "en"
+    notice = (EN_AID if en else AID) if aid else ""
     response = {"local": True, "answer": notice, "facility": LABELS[kind]}
     prior = next(
         (s for s in stops if s.kind == kind and s.occurrence > done.get(kind, 0)), None
@@ -158,7 +176,8 @@ def respond(session):
         return {
             **response,
             "dismissed": True,
-            "answer": notice + "你还没进入航站楼，请先向身边的工作人员或司机求助。",
+            "answer": notice + ("You're still outside the terminal. Ask a staff member or your driver for help."
+                                if en else "你还没进入航站楼，请先向身边的工作人员或司机求助。"),
         }
 
     # Always compute the first leg from the actual cursor, including on
@@ -172,7 +191,8 @@ def respond(session):
     except HTTPException as exc:
         # Never leave the previous meal's confirmation button under a failed
         # medical or restroom request.
-        return {**response, "dismissed": True, "answer": notice + str(exc.detail)}
+        guidance = "I couldn't plan a reachable stop. Please ask nearby staff for help." if en else str(exc.detail)
+        return {**response, "dismissed": True, "answer": notice + guidance}
     # A duration correction updates this urgent request in place. Keep
     # unrelated alternatives, not four copies of the same bathroom route.
     for key in list(session.choices):
@@ -187,6 +207,17 @@ def respond(session):
         if info["name"] in stage:
             break
         before.append(stage)
+    if en:
+        notice += _location(info, True)
+        if before:
+            notice += "Follow the required entrance or transfer steps shown on the map first. "
+        notice += f"Allow {minutes} min there. You can adjust the time or leave early. "
+        if aid:
+            notice += "The first-aid point is simulated. Follow staff instructions. "
+        if card["margin_s"] <= 0:
+            notice += "You may miss boarding. Ask staff to contact your airline. "
+        notice += "Confirm the proposed route to go there."
+        return {**response, **session.response(), "answer": notice, "priority": info}
     if before:
         notice += "需先经过" + "、".join(before) + "，然后去"
     elif info["walk_s"]:
@@ -195,7 +226,7 @@ def respond(session):
     notice += f"暂估停留 {minutes} 分钟，可以改时长或提前结束。"
     if aid:
         notice += "这是演示急救点，请以现场指引为准。"
-    if card["margin_s"] < 0:
+    if card["margin_s"] <= 0:
         notice += "预计会错过登机截止，请联系航司。"
     notice += "点「确认更新」后改走新路线。"
     return {**response, **session.response(), "answer": notice, "priority": info}

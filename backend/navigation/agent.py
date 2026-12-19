@@ -72,9 +72,14 @@ def _parse(message):
 def _messages(query, result):
     context = advisor.summary(query, result)
     sources = agent_tools.retrieve(query.question, query.trip.gate if query.trip else "")
-    prompt = (
-        PROMPT + "\n" + json.dumps({"journey": context, "sources": sources}, ensure_ascii=False)
-    )
+    prompt = PROMPT
+    if query.locale:
+        language = "English" if query.locale == "en" else "Simplified Chinese"
+        prompt = prompt.replace("用旅客提问的语言，", "")
+        prompt += (f"\nRespond in {language}, including instructions and summaries. "
+                   "Keep official gate, counter and flight codes unchanged. "
+                   "Previous messages and source material may be in another language.")
+    prompt += "\n" + json.dumps({"journey": context, "sources": sources}, ensure_ascii=False)
     messages = [{"role": "system", "content": prompt}]
     for turn in query.history:
         if equipment_advice.is_equipment_question(turn.question) or _markup(turn.answer):
@@ -89,11 +94,11 @@ def _messages(query, result):
     return messages
 
 
-def _reply(text, pending, question):
+def _reply(text, pending, question, locale=None):
     if not pending:
         return text
     # The provider can select a draft, never authorize or commit it.
-    zh = bool(re.search(r"[\u3400-\u9fff]", question))
+    zh = locale == "zh" if locale else bool(re.search(r"[\u3400-\u9fff]", question))
     note = (
         "请在界面确认，当前行程尚未修改。"
         if zh
@@ -159,7 +164,7 @@ def run(
             continue
         text, calls = reply
         if not calls:
-            return _reply(text, pending, query.question)
+            return _reply(text, pending, query.question, query.locale)
         used += len(calls)
         if final or used > MAX_CALLS:
             break

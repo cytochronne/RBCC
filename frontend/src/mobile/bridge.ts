@@ -11,18 +11,21 @@ const pending = new Map<number, (result: Result) => void>();
 host.yuntuResult = (id, status, answer) =>
   pending.get(id)?.({ status, answer });
 export function native(
-  action: "tab" | "share" | "ready" | "language" | "disconnect",
+  action: "tab" | "setup" | "share" | "ready" | "language" | "disconnect",
   value = "",
 ) {
   host.ReactNativeWebView?.postMessage(JSON.stringify({ action, value }));
 }
 export function call(
-  action: "ask" | "connect",
+  action: "ask" | "connect" | "scan",
   value: unknown,
 ): Promise<Result> {
   return new Promise((resolve) => {
     const id = ++seq;
-    const timer = setTimeout(() => host.yuntuResult?.(id, 503, ""), 31000);
+    const timer = setTimeout(
+      () => host.yuntuResult?.(id, 503, ""),
+      action === "connect" ? 180000 : action === "scan" ? 60000 : 31000,
+    );
     pending.set(id, (result) => {
       clearTimeout(timer);
       pending.delete(id);

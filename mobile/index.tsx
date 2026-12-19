@@ -1,12 +1,11 @@
 import { registerRootComponent } from "expo";
-import Constants from "expo-constants";
+import { expoRelay, PairRelay } from "./Relay";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
   KeyboardAvoidingView,
-  NativeModules,
   Platform,
   Pressable,
   Share,
@@ -32,15 +31,34 @@ type Language = keyof typeof labels;
 const pref = "yuntu.language";
 const blue = "#205be5";
 
-// Resolve the same HTTPS tunnel Expo Go used to load this project.
-// Never let content inside the document select a remote URL.
-function apiRoot() {
-  const host =
-    Constants.expoConfig?.hostUri ?? NativeModules.SourceCode?.scriptURL;
-  if (typeof host !== "string") return;
-  const authority = host.replace(/^[a-z]+:\/\//i, "").split("/")[0];
-  if (!/^[a-z0-9.-]+(?::\d+)?$/i.test(authority)) return;
-  return "https://" + authority.replace(/:(80|443)$/, "") + "/_yuntu/";
+// Send the compressed airport only on demand. Each frame transfers a small
+// base64 slice to keep individual native WebView messages bounded.
+function sendModel(web: WebView<object>, finished: () => void) {
+  const part = 128 * 1024;
+  let frame = 0,
+    offset = 0;
+  function pump() {
+    try {
+      const { data } = require("./bundle/t2-model.json") as { data: string };
+      const chunk = data.slice(offset, offset + part);
+      offset += chunk.length;
+      const last = offset >= data.length;
+      web.injectJavaScript(
+        "window.yuntuModelPart?.(" +
+          JSON.stringify(chunk) +
+          "," +
+          last +
+          ");true;",
+      );
+      if (last) finished();
+      else frame = requestAnimationFrame(pump);
+    } catch {
+      finished();
+      web.injectJavaScript("window.yuntuModelPart?.('',true);true;");
+    }
+  }
+  frame = requestAnimationFrame(pump);
+  return () => cancelAnimationFrame(frame);
 }
 
 function Yuntu() {
@@ -53,6 +71,10 @@ function Yuntu() {
   );
   const [generation, restart] = useState(0);
   const en = language === "en";
+  const [setup, showSetup] = useState(false);
+  const [finishPair, pair] = useState<((root?: string) => void) | undefined>();
+  const cancelModel = useRef<(() => void) | null>(null);
+  const relay = useRef("");
   const code = useRef("");
   const session = useRef(0);
   const send = (js: string) => page.current?.injectJavaScript(js + ";true;");
@@ -89,16 +111,27 @@ function Yuntu() {
     return () => sub.remove();
   }, [status]);
 
+  useEffect(() => {
+    if (status === "error") {
+      showSetup(false);
+      pair(undefined);
+      relay.current = code.current = "";
+      session.current++;
+    }
+    // A new document must never receive the tail of an earlier 3D request.
+    return () => {
+      cancelModel.current?.();
+      cancelModel.current = null;
+    };
+  }, [generation, status === "error"]);
+
   async function request(
-    action: "ask" | "connect",
+    action: "ask" | "connect" | "scan",
     id: number,
     payload: unknown,
   ) {
     const before = session.current;
-    const root = apiRoot();
     const pin = action === "connect" ? String(payload) : code.current;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
     const respond = (status: number, answer = "") => {
       if (before === session.current)
         send(
@@ -111,8 +144,23 @@ function Yuntu() {
             ")",
         );
     };
+    if (!/^\d{6}$/.test(pin)) return respond(503);
+    let root = action === "connect" ? expoRelay() : relay.current;
+    if (!root && action === "connect") {
+      root = await new Promise<string | undefined>((resolve) => {
+        pair(() => (url?: string) => {
+          pair(undefined);
+          resolve(url);
+        });
+      });
+    }
+    if (!root || before !== session.current) return respond(503);
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      action === "scan" ? 55000 : 30000,
+    );
     try {
-      if (!root || !/^\d{6}$/.test(pin)) return respond(503);
       const response = await fetch(root + action, {
         method: "POST",
         signal: controller.signal,
@@ -127,8 +175,17 @@ function Yuntu() {
         body.ready === true &&
         session.current === before
       ) {
+        relay.current = root;
         code.current = pin;
         respond(200);
+      } else if (
+        action === "scan" &&
+        body?.fields &&
+        ["review", "ambiguous", "incompatible"].includes(body.status)
+      ) {
+        const result = JSON.stringify(body);
+        if (result.length <= 8192) respond(200, result);
+        else respond(502);
       } else if (
         action === "ask" &&
         typeof body.answer === "string" &&
@@ -143,7 +200,9 @@ function Yuntu() {
     }
   }
   function receive({ nativeEvent: { data } }: WebViewMessageEvent) {
-    if (data.length > 24576) return;
+    // Larger bridge messages are reserved for one explicitly approved JPEG.
+    const maxEncoded = 4 * Math.ceil((2 * 1024 * 1024) / 3);
+    if (data.length > maxEncoded + 256) return;
     let event;
     try {
       event = JSON.parse(data);
@@ -151,6 +210,24 @@ function Yuntu() {
       return;
     }
     const { action, value, id } = event ?? {};
+    if (action === "scan") {
+      if (
+        Number.isSafeInteger(id) &&
+        value?.consent === true &&
+        typeof value.image === "string" &&
+        value.image.length <= maxEncoded &&
+        value.image.startsWith("/9j/")
+      )
+        void request("scan", id, { image: value.image, consent: true });
+      return;
+    }
+    if (data.length > 24576) return;
+    if (action === "loadModel" && page.current && !cancelModel.current) {
+      cancelModel.current = sendModel(page.current, () => {
+        cancelModel.current = null;
+      });
+    }
+    if (action === "setup") showSetup(value === "open");
     if (action === "tab" && /^[0-3]$/.test(value)) setTab(Number(value));
     if (action === "ready") {
       setStatus("ready");
@@ -165,7 +242,7 @@ function Yuntu() {
     if (action === "exit") BackHandler.exitApp();
     if (action === "disconnect") {
       session.current++;
-      code.current = "";
+      relay.current = code.current = "";
     }
     if ((action === "ask" || action === "connect") && Number.isSafeInteger(id))
       void request(action, id, value);
@@ -192,45 +269,49 @@ function Yuntu() {
             overScrollMode="never"
             contentInsetAdjustmentBehavior="never"
             allowFileAccess={false}
+            androidLayerType="hardware"
             javaScriptCanOpenWindowsAutomatically={false}
             onRenderProcessGone={() => setStatus("error")}
             onContentProcessDidTerminate={() => setStatus("error")}
             onError={() => setStatus("error")}
           />
         )}
+        {finishPair && <PairRelay en={en} finish={finishPair} />}
         {status === "ready" ? (
-          <View accessibilityRole="tablist" style={styles.tabs}>
-            {icons.map((Icon, i) => {
-              const selected = tab === i,
-                color = selected ? blue : "#647792";
-              return (
-                <Pressable
-                  key={i}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  style={styles.tab}
-                  onPress={() => send("window.yuntuTab?.(" + i + ")")}
-                >
-                  <View style={[styles.icon, selected && styles.selected]}>
-                    <Icon
-                      color={color}
-                      size={21}
-                      strokeWidth={selected ? 2.5 : 1.9}
-                    />
-                  </View>
-                  <Text
-                    style={{
-                      color,
-                      fontSize: 12,
-                      fontWeight: selected ? "700" : "500",
-                    }}
+          !setup && (
+            <View accessibilityRole="tablist" style={styles.tabs}>
+              {icons.map((Icon, i) => {
+                const selected = tab === i,
+                  color = selected ? blue : "#647792";
+                return (
+                  <Pressable
+                    key={i}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    style={styles.tab}
+                    onPress={() => send("window.yuntuTab?.(" + i + ")")}
                   >
-                    {labels[language][i]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <View style={[styles.icon, selected && styles.selected]}>
+                      <Icon
+                        color={color}
+                        size={21}
+                        strokeWidth={selected ? 2.5 : 1.9}
+                      />
+                    </View>
+                    <Text
+                      style={{
+                        color,
+                        fontSize: 12,
+                        fontWeight: selected ? "700" : "500",
+                      }}
+                    >
+                      {labels[language][i]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
         ) : (
           <View style={styles.splash}>
             <PlaneTakeoff size={44} color={blue} />
@@ -241,8 +322,6 @@ function Yuntu() {
               <Pressable
                 style={styles.retry}
                 onPress={() => {
-                  session.current++;
-                  code.current = "";
                   load(undefined);
                   setStatus("loading");
                   restart(generation + 1);

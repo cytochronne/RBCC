@@ -1,7 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
   ArrowUpDown,
   CarFront,
   CarTaxiFront,
@@ -31,7 +30,6 @@ import {
 } from "lucide-react";
 import {
   floors,
-  gates,
   gateFloor,
   lookup,
   titles,
@@ -41,10 +39,13 @@ import {
 } from "../indoor/plan";
 import { icons } from "../navigation/MapSymbols";
 import { Scene, type Overlay } from "../navigation/Scene";
+import { FirstPerson } from "../t2/FirstPerson";
 import { FloorMap } from "../t2/FloorMap";
 import { CityMap } from "../t2/CityMap";
 import { FacilityPreview, FacilitySearch } from "../t2/Facilities";
-import { landmarks } from "../t2/accessDemo";
+import { GateChange } from "./GateChange";
+import { TripEditor } from "./TripEditor";
+import { category, stopMinutes } from "./intent";
 import type { Equipment } from "../t2/equipment";
 import { useLive } from "../t2/live";
 import { china, time as cnTime, point, type Timed } from "../t2/trip";
@@ -70,6 +71,8 @@ import { english, tr, label, describe, type Language } from "../language";
 import { host, native, call } from "./bridge";
 import { Connect, connectionError } from "./Connect";
 
+const offline =
+  (window as Window & { yuntuOffline?: boolean }).yuntuOffline === true;
 type Live = ReturnType<typeof useLive>;
 const time = (n: number, base = n) =>
   cnTime(n, base).replace("次日", tr("次日", "Next day"));
@@ -85,7 +88,7 @@ type Message = {
   text: string;
   source?: "ai" | "local";
   place?: Location;
-  proposal?: { kind: Kind; minutes: number; delta: number };
+  proposal?: { kind: Kind; minutes: number; delta: number; compare?: boolean };
 };
 const clock = (n: number) =>
   time(n) + ":" + String(new Date(n).getSeconds()).padStart(2, "0");
@@ -97,212 +100,6 @@ const allowance = (n: number) =>
         Math.floor(n / 60000) + " min left",
       );
 const node = (t: Timed) => points.get(t.stop_id ?? "");
-const category = (q: string): Kind | undefined => {
-  if (
-    /受伤|流血|医疗|急救|医务|摔伤|first aid|injur|medical|bleeding|hurt|emergency|\bAED\b/i.test(
-      q,
-    )
-  )
-    return "pharmacy";
-  if (
-    /厕所|洗手间|卫生间|如厕|\bwc\b|restroom|toilet|bathroom|washroom/i.test(q)
-  )
-    return "wc";
-  if (/咖啡|coffee|拿铁|latte|caf[eé]/i.test(q)) return "cafe";
-  if (/轮椅|wheelchair/i.test(q)) return "wheelchair";
-  if (/推车|行李车|trolley|luggage cart|baggage cart/i.test(q))
-    return "trolley";
-  if (
-    /吃|餐|面馆|food|\beat\b|lunch|dinner|meal|restaurant|breakfast|hungry/i.test(
-      q,
-    )
-  )
-    return "food";
-  if (/充电|charg(e|ing)/i.test(q)) return "charge";
-  if (/水|water/i.test(q)) return "water";
-  if (/休息|lounge/i.test(q)) return "lounge";
-  if (/商店|购物|买东西|shop|duty[ -]?free/i.test(q)) return "shop";
-};
-function stopMinutes(q: string, kind: Kind) {
-  const match = q.match(/(\d+)\s*(分|min)/i);
-  return match
-    ? Math.min(90, Math.max(1, Number(match[1])))
-    : kind === "food"
-      ? 25
-      : kind === "wc"
-        ? 5
-        : 10;
-}
-
-function Edit({
-  trip,
-  close,
-  apply,
-}: {
-  trip: Trip;
-  close: () => void;
-  apply: (t: Trip) => void;
-}) {
-  const [draft, set] = useState(trip);
-  const patch = (part: Partial<Trip>) => set({ ...draft, ...part });
-  const valid =
-    draft.leave && draft.cutoff && china(draft.cutoff) > china(draft.leave);
-  const ageValid =
-    !draft.age ||
-    (+draft.age >= 1 && +draft.age <= 110 && Number.isInteger(+draft.age));
-  return (
-    <section className="scroll edit">
-      <header>
-        <button className="ghost" onClick={close}>
-          {tr("取消", "Cancel")}
-        </button>
-        <b>{tr("调整行程", "Edit trip")}</b>
-        <button
-          className="ghost"
-          disabled={!valid || !ageValid}
-          onClick={() => apply(draft)}
-        >
-          {tr("保存", "Save")}
-        </button>
-      </header>
-      <div className="eyebrow">
-        {tr("白云机场 T2 · 北京时间", "Baiyun T2 · China time")}
-      </div>
-      <div className="sheet rows">
-        <label>
-          {tr("航班号", "Flight")}
-          <input
-            value={draft.flight}
-            maxLength={10}
-            placeholder={tr("选填", "Optional")}
-            onChange={(e) => patch({ flight: e.target.value.toUpperCase() })}
-          />
-        </label>
-        <label>
-          {tr("登机口", "Gate")}
-          <select
-            value={draft.gate}
-            onChange={(e) => patch({ gate: e.target.value })}
-          >
-            {gates.map((g) => (
-              <option value={g.ref} key={g.ref}>
-                {g.ref} · {g.floor}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {tr("出发地点", "From")}
-          <select
-            value={draft.from}
-            onChange={(e) => patch({ from: +e.target.value, travel: "taxi" })}
-          >
-            {landmarks.map((p, i) => (
-              <option value={i} key={p.place.id}>
-                {label(p.place.name)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {tr("出发时间", "Leave at")}
-          <input
-            type="datetime-local"
-            value={draft.leave}
-            onChange={(e) => patch({ leave: e.target.value })}
-          />
-        </label>
-        <label>
-          {tr(tr("登机截止", "Gate closes"), "Gate closes")}
-          <input
-            type="datetime-local"
-            value={draft.cutoff}
-            onChange={(e) => patch({ cutoff: e.target.value })}
-          />
-        </label>
-        <label>
-          {tr("预留时间", "Buffer")}
-          <select
-            value={draft.buffer}
-            onChange={(e) => patch({ buffer: +e.target.value })}
-          >
-            {[5, 10, 15, 20, 30, 45].map((n) => (
-              <option key={n} value={n}>
-                {mins(n * 60)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {!valid && (
-        <p className="warning">
-          {tr(
-            "登机截止应晚于出发时间。",
-            "Boarding must close after you leave.",
-          )}
-        </p>
-      )}
-      <div className="eyebrow">
-        {tr("通行需求 · 仅本次使用", "Travel preferences · This trip only")}
-      </div>
-      <div className="sheet rows">
-        <label>
-          {tr("年龄", "Age")}
-          <input
-            inputMode="numeric"
-            type="number"
-            min="1"
-            max="110"
-            placeholder={tr("选填 · 用于估算步速", "Optional · Pace estimate")}
-            value={draft.age}
-            onChange={(e) => patch({ age: e.target.value })}
-          />
-        </label>
-        {(
-          [
-            ["online", tr("已在线值机", "Checked in online")],
-            ["bag", tr("有行李托运", "Bags to check")],
-            [
-              "chair",
-              tr("轮椅协助和无台阶路线", "Wheelchair & step-free route"),
-            ],
-          ] as const
-        ).map(([key, title]) => (
-          <label key={key}>
-            {title}
-            <input
-              type="checkbox"
-              checked={draft[key]}
-              onChange={(e) => patch({ [key]: e.target.checked })}
-            />
-          </label>
-        ))}
-      </div>
-      {!ageValid && (
-        <p className="warning">
-          {tr(
-            "请填写 1 到 110 之间的整数年龄或留空。",
-            "Enter a whole number from 1 to 110 or leave it blank.",
-          )}
-        </p>
-      )}
-      <p className="hint">
-        {tr(
-          "使用示例信息即可。请以航司通知为准，轮椅服务需另行预约。更换登机口后会清除选加的停留。",
-          "Use sample details. Confirm with your airline and request wheelchair assistance separately. Changing the gate clears optional stops.",
-        )}
-      </p>
-      <button
-        className="primary"
-        disabled={!valid || !ageValid}
-        onClick={() => apply(draft)}
-      >
-        {tr("保存并重新规划", "Save and replan")} <ArrowRight />
-      </button>
-    </section>
-  );
-}
-
 function Player({ live, jump }: { live: Live; jump: () => void }) {
   const arrived = live.phase === "arrived";
   return (
@@ -418,7 +215,9 @@ function App() {
       {tr("EN", "中文")}
     </button>
   );
-  const connectButton = (
+  const connectButton = offline ? (
+    <span className="tag">{tr("离线助手", "Offline assistant")}</span>
+  ) : (
     <button
       className={"tag" + (online ? " connected" : "")}
       onClick={() => pairing(true)}
@@ -430,7 +229,12 @@ function App() {
   const [trip, setTrip] = useState(defaultTrip);
   const [stops, setStops] = useState<Stop[]>([]);
   const [tab, setTab] = useState(0),
-    [edit, editing] = useState(false);
+    [edit, editing] = useState(true),
+    [initial, welcome] = useState(true);
+  function finishSetup() {
+    editing(false);
+    welcome(false);
+  }
   const [manual, override] = useState<Timed[]>();
   const [stock, setStock] = useState<Record<string, number>>(initialStock);
   const [held, hold] = useState<Equipment["held"]>(null);
@@ -449,10 +253,25 @@ function App() {
   const eta = live.active ? live.eta : start + end(stages) * 1000;
   const margin = cutoff - eta;
   const leaveBy = china(trip.leave) + margin - trip.buffer * 60000;
+  const enterBy = cutoff - end(stages) * 1000 - trip.buffer * 60000;
+  const [gatePreview, previewGate] = useState<{
+    gate: string;
+    holding: boolean;
+  }>();
+  function offerGate(gate = "") {
+    previewGate({ gate, holding: live.holding });
+    // Keep the decision at the current dot, but don't freeze the clock.
+    live.setHolding(true);
+  }
+  function cancelGate() {
+    live.setHolding(gatePreview?.holding ?? false);
+    previewGate(undefined);
+  }
   const late = margin < trip.buffer * 60000;
+  const screening = stages.find((s) => s.kind === "security");
   const [selected, select] = useState<Location>();
   const [level, levelTo] = useState<Floor>();
-  const [flat, flatTo] = useState(false),
+  const [viewMode, setViewMode] = useState<"2D" | "2.5D" | "3D">("2.5D"),
     [search, find] = useState(false);
   const [area, setArea] = useState<"follow" | "city" | "inside">("follow");
   const [note, notify] = useState("");
@@ -462,11 +281,18 @@ function App() {
   const wasHolding = useRef(false);
   const askRef = useRef<HTMLInputElement>(null);
   const floor = level ?? step.floor;
+  const cameraView = {
+    floor,
+    t2: model,
+    gate: floor === gateFloor(trip.gate) ? trip.gate : "",
+  };
+  const onRoute = !selected && (indoor || arrived) && floor === step.floor;
+  const served = spent - step.start - step.walk_s;
   const city =
     area === "city" ||
     (area === "follow" && live.active && !indoor && !arrived);
   function navigate(n: number) {
-    editing(false);
+    finishSetup();
     find(false);
     setTab(n);
     native("tab", String(n));
@@ -487,9 +313,10 @@ function App() {
     [selected],
   );
   function back() {
-    if (pair) pairing(false);
+    if (gatePreview) cancelGate();
+    else if (pair) pairing(false);
     else if (search) find(false);
-    else if (edit) editing(false);
+    else if (edit) finishSetup();
     else if (tab === 1 && selected) follow();
     else if (tab !== 0) navigate(0);
     else return false;
@@ -498,6 +325,7 @@ function App() {
   useEffect(() => {
     host.yuntuTab = (n) => {
       pairing(false);
+      if (gatePreview) cancelGate();
       if (n === tab) follow();
       navigate(n);
     };
@@ -512,9 +340,12 @@ function App() {
     live.setSpeed(30);
   }, []);
   useEffect(() => {
+    native("setup", edit ? "open" : "done");
+  }, [edit]);
+  useEffect(() => {
     if (!document.hidden && live.active && live.running && late)
       notify(
-        margin < 0
+        margin <= 0
           ? tr(
               "预计晚到，请联系航司确认改签。",
               "You may miss boarding. Ask your airline about rebooking.",
@@ -524,7 +355,7 @@ function App() {
               "Time is tight. Go straight to the gate.",
             ),
       );
-  }, [late, margin < 0, live.active]);
+  }, [late, margin <= 0, live.active]);
   useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => notify(""), 3300);
@@ -730,28 +561,51 @@ function App() {
     return nearest(kind, step.floor, here, stock);
   }
   function candidate(kind: Kind, minutes: number) {
+    const urgent = kind === "pharmacy" || kind === "wc";
     if (indoor) {
-      const hit = closest(kind);
-      if (hit && !live.blocked)
+      let index = live.stageIndex,
+        offset = spent;
+      let hit = closest(kind);
+      if (!hit && urgent) {
+        // At the curb, the first legal route may start just inside the
+        // entrance. Retain the scan, then divert before the check-in desk.
+        const screen = stages.findIndex(
+          (s) => s.kind === "screen" && s.end > spent,
+        );
+        const next = stages[screen + 1];
+        if (screen >= 0 && next) {
+          index = screen + 1;
+          offset = next.start;
+          hit = nearest(kind, next.floor, next.path_xz[0], stock);
+        }
+      }
+      if (hit && !live.blocked) {
+        const { place, path, meters } = hit;
         return {
-          p: hit.place,
-          delta: 2 * Math.ceil(hit.meters / info.mps) + minutes * 60,
+          p: place,
+          approach: Math.ceil(meters / info.mps) + offset - spent,
+          entry: index !== live.stageIndex,
+          delta: 2 * Math.ceil(meters / info.mps) + minutes * 60,
           apply: () =>
             applyRoute(
-              divert(stages, live.stageIndex, spent, hit.path, info.mps, {
-                id: hit.place.id,
+              divert(stages, index, offset, path, info.mps, {
+                id: place.id,
                 minutes,
               }),
             ),
         };
+      }
     } else if (!arrived) {
       const stop = scheduledStop(kind, trip, minutes);
       if (stop) {
-        const next = [...stops.filter((v) => v.id !== stop.id), stop];
+        const rest = stops.filter((v) => v.id !== stop.id);
+        const next = urgent ? [stop, ...rest] : [...rest, stop];
         const path = journey(trip, next, held?.kind).stages;
         if (path.some((s) => s.stop_id === stop.id))
           return {
             p: points.get(stop.id)!,
+            entry: false,
+            approach: undefined,
             delta: end(path) - end(stages),
             apply: () => {
               setStops(next);
@@ -790,6 +644,60 @@ function App() {
       wait(false);
       say([...thread, { by: "guide", text: message, place, proposal, source }]);
     };
+    if (
+      !kind &&
+      gate &&
+      /更换|换到|换成|换口|改成|改到|改为|切换|change|switch|moved|reassign/i.test(
+        text,
+      )
+    ) {
+      if (gate.ref === trip.gate)
+        return answer(tr("已经是当前登机口。", "That is already your gate."));
+      if (gate.ref[0] !== trip.gate[0])
+        return answer(
+          tr(
+            "国内与国际区域不能直接换口，请重新核对航班。",
+            "You cannot change between domestic and international areas. Check your flight details.",
+          ),
+        );
+      if (live.active && !arrived) {
+        answer(
+          tr("请确认新的登机口。", "Review the new gate before confirming."),
+        );
+        offerGate(gate.ref);
+        return;
+      }
+      return answer(
+        tr("请在行程页调整航班信息。", "Edit your flight on the Trip page."),
+      );
+    }
+    if (
+      !kind &&
+      !live.active &&
+      /最[迟晚].*(?:到|进|入).*(机场|T2|楼)|latest.*(?:arrive|enter|reach|airport|terminal)/i.test(
+        text,
+      )
+    ) {
+      const entry = time(enterBy, china(trip.leave));
+      return answer(
+        tr(
+          "按本次路线，最晚 " +
+            entry +
+            " 从 " +
+            leg.entry +
+            " 进入 T2，已留出 " +
+            trip.buffer +
+            " 分钟缓冲。值机截止请另行确认。",
+          "Enter T2 via " +
+            leg.entry +
+            " by " +
+            entry +
+            " to keep your " +
+            trip.buffer +
+            " min buffer. Confirm the check-in deadline separately.",
+        ),
+      );
+    }
     if (kind === "wheelchair" || kind === "trolley") {
       const p =
         closest(kind)?.place ??
@@ -816,6 +724,13 @@ function App() {
         p,
       );
     }
+    if (kind === "duty" && !trip.gate.startsWith("A"))
+      return answer(
+        tr(
+          "免税区在国际出发安检后。当前国内航班无法到达。",
+          "Duty free is after international security and unavailable for this domestic flight.",
+        ),
+      );
     if (kind) {
       const minutes =
         prev && prev.kind === kind && extend
@@ -838,11 +753,39 @@ function App() {
             ),
         );
       const { p, delta } = option;
+      if (
+        kind === "cafe" &&
+        !extend &&
+        !/\d+\s*(分|min)|半小时|half an hour/i.test(text) &&
+        !stages.some((s) => s.kind === "cafe" && s.end > spent)
+      ) {
+        return answer(
+          p.f +
+            " · " +
+            label(p.name) +
+            tr(
+              "。点选时长后再确认，已计入绕路时间。",
+              " · Pick a duration to review. The detour is included.",
+            ),
+          p,
+          { kind, minutes, delta, compare: true },
+        );
+      }
       return answer(
         notice +
+          (option.entry
+            ? tr("入楼初检后先去", "After entry screening, go first to ")
+            : "") +
           p.f +
           " · " +
           label(p.name) +
+          (option.approach !== undefined
+            ? " · " +
+              tr(
+                "约 " + mins(option.approach) + " 到达",
+                mins(option.approach) + " away",
+              )
+            : "") +
           tr("，停留 " + minutes + " 分钟。", " · " + minutes + " min stop. ") +
           (margin - delta * 1000 < trip.buffer * 60000
             ? tr(
@@ -932,7 +875,7 @@ function App() {
               allowance(margin) +
               ". ",
           ) +
-          (margin < 0
+          (margin <= 0
             ? tr(
                 "请联系航司确认能否改签。",
                 "Ask your airline about rebooking.",
@@ -972,6 +915,28 @@ function App() {
           "Your position has changed. Please ask again.",
         ),
       );
+      return;
+    }
+    if (
+      kind === "cafe" &&
+      (margin - option.delta * 1000 <= 0 ||
+        (margin - option.delta * 1000 < trip.buffer * 60000 &&
+          margin - msg.proposal!.delta * 1000 >= trip.buffer * 60000))
+    ) {
+      if (margin - option.delta * 1000 <= 0)
+        notify(
+          tr(
+            "预计赶不上登机，请跳过咖啡。",
+            "Skip coffee to avoid missing boarding.",
+          ),
+        );
+      else
+        speak(
+          tr(
+            "加一站咖啡 " + minutes + " 分钟",
+            "Add coffee for " + minutes + " min",
+          ),
+        );
       return;
     }
     option.apply();
@@ -1022,10 +987,16 @@ function App() {
       </div>
       <h2>{current}</h2>
       <p>{suggestion}</p>
+      {!live.active && (
+        <p>
+          {tr("最晚入楼", "Enter T2 by")} · {time(enterBy, china(trip.leave))} ·{" "}
+          {leg.entry}
+        </p>
+      )}
       {late && (
         <div className="warning">
           <TriangleAlert />
-          {margin < 0
+          {margin <= 0
             ? tr(
                 "预计赶不上，请联系航司确认改签。",
                 "You may miss your flight. Ask the airline about rebooking.",
@@ -1039,7 +1010,21 @@ function App() {
     </section>
   );
   if (edit)
-    return <Edit trip={trip} close={() => editing(false)} apply={reset} />;
+    return (
+      <TripEditor
+        trip={trip}
+        stops={stops}
+        carrying={held?.kind}
+        toggle={toggle}
+        initial={initial}
+        paired={online}
+        close={finishSetup}
+        apply={(next, visits) => {
+          reset(next);
+          setStops(visits);
+        }}
+      />
+    );
   return (
     <main className="phone">
       {tab === 0 && (
@@ -1086,9 +1071,12 @@ function App() {
                   )}
                 </span>
               </b>
-              <button disabled={live.active} onClick={() => editing(true)}>
+              <button
+                disabled={arrived}
+                onClick={() => (live.active ? offerGate() : editing(true))}
+              >
                 <Pencil />
-                {tr("调整", "Edit")}
+                {live.active ? tr("换口", "Change gate") : tr("调整", "Edit")}
               </button>
             </div>
             <div className="flight">
@@ -1121,6 +1109,40 @@ function App() {
           </div>
           <div className="sheet next">
             {guide}
+            {screening && (
+              <div className="phone-traffic">
+                <div className="line">
+                  <b>
+                    {tr("模拟安检", "Security")} · {mins(screening.service_s)}
+                  </b>
+                  <div
+                    role="group"
+                    className="segments"
+                    aria-label={tr("模拟客流", "Simulated traffic")}
+                  >
+                    {[false, true].map((busy) => (
+                      <button
+                        key={String(busy)}
+                        disabled={live.active}
+                        aria-pressed={trip.busy === busy}
+                        onClick={() => {
+                          if (!live.active && busy !== trip.busy)
+                            reset({ ...trip, busy });
+                        }}
+                      >
+                        {busy ? tr("繁忙", "Busy") : tr("常规", "Normal")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <small>
+                  {tr(
+                    "按费城机场（PHL）历史差值模拟，含安检办理时间。",
+                    "Based on historical PHL wait differences. Includes screening time.",
+                  )}
+                </small>
+              </div>
+            )}
             <div className="actions">
               <button className="primary" onClick={() => startTrip()}>
                 <Navigation />
@@ -1135,17 +1157,9 @@ function App() {
               )}
             </div>
           </div>
-          <button
-            className="prompt"
-            onClick={() => {
-              navigate(2);
-              speak(
-                tr("现在还有时间喝杯咖啡吗？", "Do I have time for coffee?"),
-              );
-            }}
-          >
+          <button className="prompt" onClick={() => navigate(2)}>
             <Sparkles />
-            {tr("现在还有时间喝杯咖啡吗？", "Do I have time for coffee?")}
+            {tr("告诉行程助手你的需求", "Ask Yuntu about your trip")}
             <ChevronRight />
           </button>
           <div className="section-heading">
@@ -1264,14 +1278,21 @@ function App() {
               {city ? tr("全程", "City") : tr("白云 T2", "Baiyun T2")}
             </button>
             {!city && (
-              <div className="segments">
-                {[false, true].map((v) => (
+              <div
+                className="segments"
+                role="group"
+                aria-label={tr("地图视角", "Map view")}
+              >
+                {(["2D", "2.5D", "3D"] as const).map((v) => (
                   <button
-                    key={String(v)}
-                    aria-pressed={flat === v}
-                    onClick={() => flatTo(v)}
+                    key={v}
+                    aria-label={
+                      v === "3D" ? tr("3D 第一人称", "3D first person") : v
+                    }
+                    aria-pressed={viewMode === v}
+                    onClick={() => setViewMode(v)}
                   >
-                    {v ? "2D" : "3D"}
+                    {v}
                   </button>
                 ))}
               </div>
@@ -1310,7 +1331,40 @@ function App() {
                 progress={live.active ? live.outdoorProgress : undefined}
                 onEnter={() => setArea("inside")}
               />
-            ) : flat ? (
+            ) : viewMode === "3D" ? (
+              <FirstPerson
+                stages={stages}
+                index={onRoute ? live.stageIndex : -1}
+                progress={onRoute ? live.progress : 0}
+                floor={floor}
+                position={
+                  selected
+                    ? [selected.x, selected.z]
+                    : onRoute
+                      ? here
+                      : undefined
+                }
+                gate={trip.gate}
+                simTime={(live.clock - china(trip.leave)) / 1000}
+                serviceProgress={
+                  onRoute && indoor && served >= 0 && step.service_s
+                    ? Math.min(1, served / step.service_s)
+                    : undefined
+                }
+                view={cameraView}
+                overlay={overlay}
+                onFail={(message) => {
+                  setViewMode("2D");
+                  notify(
+                    message ||
+                      tr(
+                        "3D 暂不可用，已切回平面图。",
+                        "3D is unavailable. Switched to 2D.",
+                      ),
+                  );
+                }}
+              />
+            ) : viewMode === "2D" ? (
               <FloorMap
                 floor={floor}
                 model={model}
@@ -1321,19 +1375,15 @@ function App() {
               />
             ) : (
               <Scene
-                view={{
-                  floor,
-                  t2: model,
-                  gate: floor === gateFloor(trip.gate) ? trip.gate : "",
-                }}
+                view={cameraView}
                 overlay={overlay}
                 onPick={pick}
                 focusPoint={focus}
                 walking={indoor && live.running && !live.holding}
-                back={() => flatTo(true)}
+                back={() => setViewMode("2D")}
               />
             )}
-            {!city && (
+            {!city && viewMode !== "3D" && (
               <div className="caption">© OpenStreetMap contributors</div>
             )}
             {selected && (
@@ -1430,19 +1480,71 @@ function App() {
                     {tr("地图上查看", "View on map")} <ChevronRight />
                   </button>
                 )}
-                {i === messages.length - 1 && m.proposal && (
-                  <div className="proposal">
-                    {tr("预计到达", "Gate ETA")}{" "}
-                    <strong>
-                      {time(eta, china(trip.leave))} →{" "}
-                      {time(eta + m.proposal.delta * 1000, china(trip.leave))}
-                    </strong>
-                    <b>{allowance(margin - m.proposal.delta * 1000)}</b>
-                    <button className="primary" onClick={() => confirm(m)}>
-                      {tr("确认更新", "Confirm change")} <Check />
-                    </button>
+                {i === messages.length - 1 && m.proposal?.compare && (
+                  <div className="coffee-review">
+                    {[20, 5, 0].map((n) => {
+                      const v = m.proposal!;
+                      const delta = n ? v.delta + (n - v.minutes) * 60 : 0;
+                      const left = margin - delta * 1000;
+                      return (
+                        <button
+                          key={n}
+                          disabled={n > 0 && left <= 0}
+                          onClick={() => {
+                            if (n)
+                              speak(
+                                tr(
+                                  "加一站咖啡 " + n + " 分钟",
+                                  "Add coffee for " + n + " min",
+                                ),
+                              );
+                            else {
+                              say([
+                                ...messages,
+                                {
+                                  by: "guide",
+                                  text: tr(
+                                    "已保留原路线。",
+                                    "Your current route is unchanged.",
+                                  ),
+                                },
+                              ]);
+                              follow();
+                              navigate(live.active ? 1 : 0);
+                            }
+                          }}
+                        >
+                          <span>{n ? mins(n * 60) : tr("跳过", "Skip")}</span>
+                          <strong>
+                            {time(eta + delta * 1000, china(trip.leave))}
+                          </strong>
+                          <small
+                            className={
+                              left < trip.buffer * 60000 ? "risk" : "good"
+                            }
+                          >
+                            {allowance(left)}
+                          </small>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
+                {i === messages.length - 1 &&
+                  m.proposal &&
+                  !m.proposal.compare && (
+                    <div className="proposal">
+                      {tr("预计到达", "Gate ETA")}{" "}
+                      <strong>
+                        {time(eta, china(trip.leave))} →{" "}
+                        {time(eta + m.proposal.delta * 1000, china(trip.leave))}
+                      </strong>
+                      <b>{allowance(margin - m.proposal.delta * 1000)}</b>
+                      <button className="primary" onClick={() => confirm(m)}>
+                        {tr("确认更新", "Confirm change")} <Check />
+                      </button>
+                    </div>
+                  )}
               </div>
             ))}
             {waiting && (
@@ -1454,7 +1556,7 @@ function App() {
           <div className="chips">
             {(english()
               ? [
-                  "Add a 10 min coffee stop",
+                  "Do I have time for coffee?",
                   "I need a restroom now",
                   "Will I make my flight?",
                   "Find first aid",
@@ -1462,7 +1564,7 @@ function App() {
                   "Nearest wheelchair",
                 ]
               : [
-                  "加一站咖啡 10 分钟",
+                  "来得及喝咖啡吗？",
                   "我现在想上厕所",
                   "来得及登机吗",
                   "找急救点",
@@ -1554,22 +1656,27 @@ function App() {
           </div>
           <h3>{tr("云途服务", "Yuntu services")}</h3>
           <div className="sheet menu">
-            <button onClick={() => pairing(true)}>
-              <Sparkles />
-              <div>
-                <b>
-                  {online
-                    ? tr("在线 AI 已连接", "AI connected")
-                    : tr("连接在线 AI", "Connect AI")}
-                </b>
-                <small>
-                  {online
-                    ? tr("管理本次连接", "Manage this connection")
-                    : tr("使用 Mac 终端中的连接码", "Use the code on the Mac")}
-                </small>
-              </div>
-              <ChevronRight />
-            </button>
+            {!offline && (
+              <button onClick={() => pairing(true)}>
+                <Sparkles />
+                <div>
+                  <b>
+                    {online
+                      ? tr("在线 AI 已连接", "AI connected")
+                      : tr("连接在线 AI", "Connect AI")}
+                  </b>
+                  <small>
+                    {online
+                      ? tr("管理本次连接", "Manage this connection")
+                      : tr(
+                          "使用 Mac 终端中的连接码",
+                          "Use the code on the Mac",
+                        )}
+                  </small>
+                </div>
+                <ChevronRight />
+              </button>
+            )}
             <button
               onClick={() => {
                 reset(defaultTrip());
@@ -1597,7 +1704,8 @@ function App() {
             <p>
               {tr(
                 "本机演示无需登录或联网。行程、年龄和通行偏好仅保留在本次运行中，未连接真实定位或机场设备。",
-                "The demo uses a simulated position and equipment. Trip settings last for this session. Online AI is optional.",
+                "The demo uses a simulated position and equipment. Trip settings last for this session." +
+                  (offline ? "" : " Online AI is optional."),
               )}
             </p>
           </div>
@@ -1612,7 +1720,34 @@ function App() {
           </p>
         </section>
       )}
-      {pair && (
+      {gatePreview && (
+        <GateChange
+          trip={trip}
+          stages={stages}
+          index={live.stageIndex}
+          spent={spent}
+          mps={info.mps}
+          carrying={held?.kind}
+          selected={gatePreview.gate}
+          eta={eta}
+          close={cancelGate}
+          save={(gate, next) => {
+            applyRoute(next, gatePreview.holding);
+            setTrip({ ...trip, gate });
+            previewGate(undefined);
+            say([
+              ...messages,
+              {
+                by: "guide",
+                text: tr("路线已更新至 ", "Route updated to ") + gate,
+              },
+            ]);
+            navigate(1);
+            notify(tr("新登机口", "New gate") + " · " + gate);
+          }}
+        />
+      )}
+      {!offline && pair && (
         <Connect
           online={online}
           close={() => pairing(false)}

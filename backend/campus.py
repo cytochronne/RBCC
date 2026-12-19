@@ -25,7 +25,7 @@ PAGES = ("/", "/t2")
 HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; "
+        "img-src 'self' blob: data:; connect-src 'self' blob:; worker-src 'self'; "
         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     ),
     "Referrer-Policy": "same-origin",

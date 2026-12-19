@@ -1,3 +1,4 @@
+import { tr, label, english } from "../language";
 import { useEffect, useState } from "react";
 import {
   Accessibility,
@@ -15,6 +16,31 @@ import {
   type Position,
 } from "./equipment";
 
+export function equipmentMessage(text: string) {
+  if (!english()) return text;
+  const messages: Record<string, string> = {
+    "无法同步库存，请刷新重试。": "Stock is out of sync. Refresh to try again.",
+    "已领取，随行时将优先走直梯。":
+      "Picked up. Your route will prioritise lifts.",
+    "已归还，本站库存已更新。": "Returned. Station stock updated.",
+    "请核对最新库存后重试。": "Refresh stock and try again.",
+    "请先归还正在使用的设备。": "Return your current equipment first.",
+    "此处暂时没有可借设备，请选择其他取还点。":
+      "Nothing available here. Choose another station.",
+    "请在同类设备的取还点归还。":
+      "Use a return point for the same type of equipment.",
+    "行李车不能进入安检后区域，请在安检前归还。":
+      "Return trolleys before security.",
+    "当前借用已失效，请刷新设备状态。":
+      "This loan has expired. Refresh your equipment status.",
+    "未找到该取还点，请刷新地图。": "Station not found. Refresh the map.",
+    "请刷新页面，重新进入行程。": "Reload the page to resume your trip.",
+  };
+  return (
+    messages[text] ??
+    (/[㐀-鿿]/.test(text) ? "Check your equipment status and refresh." : text)
+  );
+}
 type Recommendation = { answer: string; station_id?: string };
 type Props = {
   equipment: Equipment;
@@ -43,6 +69,7 @@ export function EquipmentPanel({
   >({});
   const { floor, x, z } = position;
   const kind = held?.kind;
+  const locale = english() ? "en" : "zh";
   const devices: Device[] = kind ? [kind] : ["trolley", "wheelchair"];
   useEffect(() => {
     let stale = false;
@@ -51,9 +78,15 @@ export function EquipmentPanel({
     for (const type of types) {
       request("v2/t2/equipment/nearest", {
         kind: type,
+        locale,
         position: { floor, x, z },
       })
-        .catch(() => ({ answer: "暂时无法推荐，可查看全部站点。" }))
+        .catch(() => ({
+          answer: tr(
+            "暂时无法推荐，可查看全部站点。",
+            "Recommendations unavailable. Browse all stations.",
+          ),
+        }))
         .then((data) => {
           if (!stale) setMatches((old) => ({ ...old, [type]: data }));
         });
@@ -61,27 +94,53 @@ export function EquipmentPanel({
     return () => {
       stale = true;
     };
-  }, [counts, kind, floor, x, z]);
+  }, [counts, kind, floor, x, z, locale]);
 
   return (
-    <section className="t2-info equipment-panel" aria-label="设备服务">
+    <section
+      className="t2-info equipment-panel"
+      aria-label={tr("设备服务", "Equipment services")}
+    >
       <div className="t2-row">
-        <h2>{held ? "归还随行设备" : "附近可借设备"}</h2>
-        <button className="t2-quiet" aria-label="关闭设备服务" onClick={close}>
+        <h2>
+          {held
+            ? tr("归还随行设备", "Return equipment")
+            : tr("附近可借设备", "Equipment nearby")}
+        </h2>
+        <button
+          className="t2-quiet"
+          aria-label={tr("关闭设备服务", "Close equipment services")}
+          onClick={close}
+        >
           <X />
         </button>
       </div>
       <p className="equipment-reference">
         <MapPin />
-        {floor} · {reference}
+        {floor} · {label(reference)}
       </p>
       {blocked && (
-        <p role="alert">已停在安检前。请先归还行李车，再继续前往登机口。</p>
+        <p role="alert">
+          {tr(
+            "已停在安检前。请先归还行李车，再继续前往登机口。",
+            "Stopped before security. Return your trolley to continue to the gate.",
+          )}
+        </p>
       )}
-      {syncFailed && <p role="alert">设备位置未同步，请检查网络。</p>}
+      {syncFailed && (
+        <p role="alert">
+          {tr(
+            "设备位置未同步，请检查网络。",
+            "Equipment location is out of sync. Check your connection.",
+          )}
+        </p>
+      )}
       {error && (
         <p role="alert">
-          {error} <button onClick={equipment.refresh}>刷新库存</button>
+          {equipmentMessage(error)}{" "}
+          <button onClick={equipment.refresh}>
+            {tr("刷新库存", "Refresh stock")}
+          </button>
         </p>
       )}
       {devices.map((type) => {
@@ -92,13 +151,19 @@ export function EquipmentPanel({
           <div className="equipment-option" data-kind={type} key={type}>
             <strong>
               <Icon />
-              {equipmentName[type]}
+              {label(equipmentName[type])}
               {held && " · " + held.id}
             </strong>
-            <p>{match?.answer ?? "正在查找附近站点…"}</p>
+            <p>
+              {match?.answer ??
+                tr("正在查找附近站点…", "Finding nearby stations…")}
+            </p>
             {id && (
               <button onClick={() => locate(id)}>
-                {held ? "查看归还点" : "查看领取点"} <ArrowRight />
+                {held
+                  ? tr("查看归还点", "Show return point")
+                  : tr("查看领取点", "Show pickup point")}{" "}
+                <ArrowRight />
               </button>
             )}
           </div>
@@ -106,11 +171,13 @@ export function EquipmentPanel({
       })}
       <button className="equipment-all" onClick={browse}>
         <Search />
-        全部取还点
+        {tr("全部取还点", "All equipment stations")}
       </button>
       <small>
-        演示库存 ·
-        未接入室内定位。确认取还即表示已到站，设备随行程红点移动。行李车需在安检前归还。
+        {tr(
+          "演示库存 · 未接入室内定位。确认取还即表示已到站，设备随行程红点移动。行李车需在安检前归还。",
+          "Demo stock and simulated location. Confirm when you reach the station. Equipment follows the red dot. Return trolleys before security.",
+        )}
       </small>
     </section>
   );

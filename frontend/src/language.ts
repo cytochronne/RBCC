@@ -9,6 +9,7 @@ export function english() {
 export const tr = (zh: string, en: string) => (english() ? en : zh);
 
 const labels: Record<string, string> = {
+  国际出发免税集中区: "International duty free",
   广州白云: "Guangzhou Baiyun",
   白云机场: "Baiyun Airport",
   白云机场北: "Airport North",

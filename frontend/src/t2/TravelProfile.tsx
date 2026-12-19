@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { lan, request } from "../model";
+import { tr } from "../language";
 import "./travel-profile.css";
 
 export function ProfileEntry({
@@ -24,7 +25,7 @@ export function ProfileEntry({
     <button
       type="button"
       className="travel-entry"
-      aria-label="设置出行偏好"
+      aria-label={tr("设置出行偏好", "Set travel preferences")}
       aria-haspopup="dialog"
       disabled={disabled}
       onClick={open}
@@ -33,20 +34,34 @@ export function ProfileEntry({
         <SlidersHorizontal />
       </span>
       <span>
-        <strong>{lan ? "模拟旅客 · 出行偏好" : "出行偏好"}</strong>
-        <small>{configured ? "已应用偏好" : "选填"} · 自动估算步速</small>
+        <strong>
+          {lan
+            ? tr("模拟旅客 · 出行偏好", "Demo preferences")
+            : tr("出行偏好", "Travel preferences")}
+        </strong>
+        <small>
+          {configured ? tr("已应用偏好", "Applied") : tr("选填", "Optional")} ·{" "}
+          {tr("自动估算步速", "Automatic pace estimate")}
+        </small>
       </span>
       <b>
-        {configured ? "修改" : "设置"} <ChevronRight />
+        {configured ? tr("修改", "Edit") : tr("设置", "Set up")}{" "}
+        <ChevronRight />
       </b>
     </button>
   );
 }
 
-type Patch = {
-  age?: number | null;
-  walk_mps: null;
-  wheelchair?: boolean | null;
+export type Traveler = {
+  guest: boolean;
+  configured: boolean;
+  applied: (configured: boolean) => void;
+};
+
+type Intro = {
+  initialRest?: number;
+  restLimit: boolean;
+  next: (rest?: number) => void;
 };
 
 export function TravelProfile({
@@ -54,44 +69,245 @@ export function TravelProfile({
   configured,
   close,
   applied,
-}: {
-  guest: boolean;
-  configured: boolean;
+  intro,
+}: Traveler & {
   close: () => void;
-  applied: (configured: boolean) => void;
+  intro?: Intro;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [age, setAge] = useState("");
+  const [band, setBand] = useState("");
   const [assistance, setAssistance] = useState<boolean>();
+  const [rest, setRest] = useState<number>();
   const [clearing, clear] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, warn] = useState("");
+  const [error, warn] = useState(false);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  const changed = !!age || assistance != null;
+  const changed = !!band || assistance != null;
   async function save() {
-    if (busy || (!clearing && !changed)) return;
-    const patch: Patch = {
-      age: clearing ? null : age ? Number(age) : undefined,
-      wheelchair: clearing ? null : assistance,
-      // Remove legacy manual speeds, even on a partial edit.
-      walk_mps: null,
-    };
+    if (busy) return;
+    if (!clearing && !changed) {
+      intro?.next(rest);
+      return;
+    }
     setBusy(true);
-    warn("");
+    warn(false);
     try {
-      const result = await request("account/travel-profile", patch);
+      const result = await request("account/travel-profile", {
+        age_band: clearing ? null : band || undefined,
+        wheelchair: clearing ? null : assistance,
+        walk_mps: null,
+      });
       applied(result.configured);
+      intro?.next(rest);
     } catch {
-      warn(
-        (clearing ? "清除失败。" : "保存失败。") +
-          (lan ? "请检查网络后重试。" : "请检查网络或登录状态后重试。"),
-      );
+      warn(true);
     } finally {
       setBusy(false);
     }
   }
+  const form = (
+    <form
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      {clearing ? (
+        <div className="travel-clear-note" role="alert">
+          <strong>
+            {tr("确定清除出行偏好？", "Clear travel preferences?")}
+          </strong>
+          <p>
+            {tr(
+              "将清除年龄、轮椅需求和旧步速设置，保留本次停留安排。",
+              "This removes saved age, wheelchair and pace settings. Your planned stops stay in place.",
+            )}
+          </p>
+        </div>
+      ) : (
+        <fieldset disabled={busy} className="travel-fields">
+          <p className="travel-pace">
+            <Footprints aria-hidden />
+            <span>
+              {configured
+                ? tr(
+                    "已有偏好已隐藏。不改动的项目将沿用原设置。",
+                    "Your saved choices are hidden. Leave any field blank to keep its current setting.",
+                  )
+                : tr(
+                    "云途会按年龄段和通行需求估算步速。你也可以跳过，使用默认步速。",
+                    "Yuntu estimates your pace from age and mobility. Skip to use the default pace.",
+                  )}
+            </span>
+          </p>
+          <fieldset>
+            <legend>{tr("年龄段", "Age group")}</legend>
+            <div className="travel-options bands">
+              {[
+                ["under16", tr("16 岁以下", "Under 16")],
+                ["young", "16–24"],
+                ["adult", "25–59"],
+                ["senior", "60+"],
+              ].map(([key, name]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={band === key}
+                  onClick={() => setBand(band === key ? "" : key)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>
+              {tr("需要轮椅协助吗？", "Do you need wheelchair assistance?")}
+            </legend>
+            <div className="travel-options">
+              {[true, false].map((value) => (
+                <button
+                  key={String(value)}
+                  type="button"
+                  aria-pressed={assistance === value}
+                  onClick={() =>
+                    setAssistance(assistance === value ? undefined : value)
+                  }
+                >
+                  {assistance === value && <Check />}
+                  {value ? tr("需要轮椅", "Yes") : tr("不需要", "No")}
+                </button>
+              ))}
+            </div>
+            <p>
+              {tr(
+                "选择需要时，路线会优先安排直梯和无台阶通道。轮椅服务需另向航司申请。",
+                "Select Yes for lifts and step-free access. Arrange wheelchair service separately with your airline.",
+              )}
+            </p>
+          </fieldset>
+          {intro && (
+            <label className="travel-break">
+              {tr("安检后需要休息吗？", "Allow a break after security?")}
+              <select
+                disabled={intro.restLimit}
+                value={rest ?? intro.initialRest ?? 0}
+                onChange={(event) => setRest(Number(event.target.value))}
+              >
+                <option value={0}>
+                  {intro.restLimit
+                    ? tr("停留已满，先删除一站", "Remove a stop to add a break")
+                    : tr("暂不安排", "No planned break")}
+                </option>
+                {Array.from(
+                  new Set([5, 10, 15, 20, 30, intro.initialRest]),
+                ).map((n) =>
+                  n ? (
+                    <option key={n} value={n}>
+                      {n}
+                      {tr(" 分钟", " min")}
+                    </option>
+                  ) : null,
+                )}
+              </select>
+            </label>
+          )}
+          <p className="travel-notice">
+            {lan ? (
+              <>
+                <Info />
+                <span>
+                  {window.location.protocol === "https:"
+                    ? tr(
+                        "演示由第三方转发，请勿填写真实年龄或健康信息。",
+                        "This demo uses a third-party relay. Use fictional age and mobility information.",
+                      )
+                    : tr(
+                        "校内演示使用未加密连接，请勿填写真实年龄或健康信息。",
+                        "This campus demo uses an unencrypted connection. Use fictional details.",
+                      )}
+                </span>
+              </>
+            ) : (
+              <>
+                <LockKeyhole />
+                <span>
+                  {guest
+                    ? tr(
+                        "访客偏好仅在本次会话内有效。",
+                        "Guest preferences expire with this session. ",
+                      )
+                    : tr(
+                        "偏好保存至当前账号。",
+                        "Preferences are saved to your account. ",
+                      )}
+                  {tr(
+                    "年龄段和轮椅需求加密保存，不发送给 AI。请使用演示数据。",
+                    "Age and mobility settings are encrypted and kept out of AI requests. Use demo data.",
+                  )}
+                </span>
+              </>
+            )}
+          </p>
+        </fieldset>
+      )}
+      {error && (
+        <p role="alert">
+          {tr(
+            "保存失败，请检查网络或登录状态后重试。",
+            "Save failed. Check your connection and sign-in, then try again.",
+          )}
+        </p>
+      )}
+      <footer>
+        {configured && !clearing && !intro && (
+          <button
+            type="button"
+            className="plain"
+            disabled={busy}
+            onClick={() => {
+              warn(false);
+              clear(true);
+            }}
+          >
+            {tr("清除偏好", "Clear")}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            warn(false);
+            if (clearing) clear(false);
+            else close();
+          }}
+        >
+          {intro || !configured ? tr("跳过", "Skip") : tr("取消", "Cancel")}
+        </button>
+        <button
+          type="submit"
+          className="primary"
+          disabled={busy || (!intro && !clearing && !changed)}
+        >
+          {clearing
+            ? busy
+              ? tr("清除中…", "Clearing…")
+              : tr("确认清除", "Clear preferences")
+            : busy
+              ? tr("保存中…", "Saving…")
+              : intro
+                ? changed
+                  ? tr("保存并继续", "Save and continue")
+                  : tr("下一步 · 航班", "Next · Flight")
+                : tr("保存偏好", "Save preferences")}
+        </button>
+      </footer>
+    </form>
+  );
+  if (intro) return <div className="travel-profile travel-intro">{form}</div>;
   return (
     <dialog
       className="travel-profile"
@@ -107,14 +323,15 @@ export function TravelProfile({
           <SlidersHorizontal />
         </span>
         <div>
-          <h2 id="travel-title">出行偏好</h2>
+          <h2 id="travel-title">{tr("出行偏好", "Travel preferences")}</h2>
           {!clearing && (
             <p>
               {lan
-                ? "请为模拟旅客填写虚构信息。"
-                : configured
-                  ? "原设置已隐藏，未填写的项目保持不变。"
-                  : "两项均可选填，跳过也能规划行程。"}
+                ? tr(
+                    "请为模拟旅客填写虚构信息。",
+                    "Use fictional details for this demo.",
+                  )
+                : tr("以下项目均为选填。", "All fields are optional.")}
             </p>
           )}
         </div>
@@ -123,135 +340,12 @@ export function TravelProfile({
           className="plain"
           disabled={busy}
           onClick={close}
-          aria-label="关闭出行偏好"
+          aria-label={tr("关闭出行偏好", "Close preferences")}
         >
           <X />
         </button>
       </header>
-      <form
-        autoComplete="off"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        {clearing ? (
-          <div className="travel-clear-note" role="alert">
-            <strong>确定清除出行偏好？</strong>
-            <p>
-              {lan
-                ? "将清除模拟旅客的年龄和轮椅需求，保留本次停留安排。"
-                : "将清除年龄和轮椅需求，保留其他个人资料与本次停留安排。"}
-            </p>
-          </div>
-        ) : (
-          <fieldset disabled={busy} className="travel-fields">
-            <p className="travel-pace">
-              <Footprints aria-hidden />
-              系统按年龄段和通行需求自动估算步速。未设置偏好时使用默认值。
-            </p>
-            <label className="travel-age">
-              <span>
-                年龄 <small>岁</small>
-              </span>
-              <input
-                aria-label="年龄（岁）"
-                type="number"
-                min="1"
-                max="120"
-                step="1"
-                inputMode="numeric"
-                placeholder="选填"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-              />
-            </label>
-            <fieldset>
-              <legend>需要轮椅协助吗？</legend>
-              <div className="travel-options">
-                {[true, false].map((value) => (
-                  <button
-                    key={String(value)}
-                    type="button"
-                    aria-pressed={assistance === value}
-                    onClick={() =>
-                      setAssistance(assistance === value ? undefined : value)
-                    }
-                  >
-                    {assistance === value && <Check />}
-                    {value ? "需要轮椅" : "不需要"}
-                  </button>
-                ))}
-              </div>
-              <p>
-                选择需要时，规划会安排直梯和无台阶通道。实际轮椅服务需另向航司申请。
-              </p>
-            </fieldset>
-            <p className="travel-notice">
-              {lan ? (
-                <>
-                  <Info />
-                  <span>
-                    {window.location.protocol === "https:"
-                      ? "跨网演示由第三方转发，请勿填写真实年龄或健康信息。"
-                      : "校内演示使用未加密连接，请勿填写真实年龄或健康信息。"}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <LockKeyhole />
-                  <span>
-                    {guest
-                      ? "访客偏好仅在本次会话内有效，切换账号后不保留。"
-                      : "偏好会保存至当前账号，下次登录继续使用。"}
-                    这两项资料由服务端加密保存，不发送给 AI。请使用演示数据。
-                  </span>
-                </>
-              )}
-            </p>
-          </fieldset>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <footer>
-          {configured && !clearing && (
-            <button
-              type="button"
-              className="plain"
-              disabled={busy}
-              onClick={() => {
-                warn("");
-                clear(true);
-              }}
-            >
-              清除偏好
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              warn("");
-              if (clearing) clear(false);
-              else close();
-            }}
-          >
-            {configured ? "取消" : "跳过"}
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={busy || (!clearing && !changed)}
-          >
-            {clearing
-              ? busy
-                ? "清除中…"
-                : "确认清除"
-              : busy
-                ? "保存中…"
-                : "保存偏好"}
-          </button>
-        </footer>
-      </form>
+      {form}
     </dialog>
   );
 }

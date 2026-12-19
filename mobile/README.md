@@ -1,31 +1,53 @@
-# Yuntu · Expo Go
+# Yuntu mobile
 
-### Open the demo
+## Quick start on a Mac
 
-On a Mac with Python 3.11+ and Node.js 24 LTS (24.3+), run `./Yuntu-App.command` at the repository root. The launcher installs missing dependencies and prompts the host to log in to Expo if required. Use an Expo account on the Mac and a compatible version of Expo Go (SDK 58) on each phone.
+From the repository root, run `./Yuntu-App.command`. Your existing Node.js 22.19.0 is compatible with Expo SDK 58. The launcher accepts 22.13+ on Node 22, 24.3+ on Node 24 and 26+. It also looks for Node in common nvm, Volta and Homebrew locations. No Node compilation is needed.
 
-1. Keep the Mac awake with the terminal running. Share the terminal QR privately. Both phones need Internet access to the Expo tunnel. They can be on different networks.
-2. Scan with Camera on iPhone or **Scan QR code** in Expo Go on Android. The first load may take a while. If the tunnel fails, check Expo login and the host network.
-3. Use the **中文** or **EN** button on any main tab. It switches the four tabs, trip editor, Live controls, map signs and assistant. The phone remembers this choice. Chat history stays in its original language.
-4. To enable online answers, tap **Assistant → Connect AI** and enter the six-digit code printed on the Mac. The code expires when the host stops the service. Tap **AI on** to disconnect.
-5. Press **Control + C** on the Mac to end sharing.
+1. Install a compatible version of Expo Go on your iPhone or Android phone. Use Python 3.11+ and npm on the Mac. The launcher installs missing project dependencies.
+2. Log in to Expo on the Mac if prompted. A hidden prompt for a model key can be skipped by pressing Return to use local guidance.
+3. Scan the terminal QR with Camera on iPhone or **Scan QR code** in Expo Go on Android. Keep the terminal open. Participants need Internet access to the Expo tunnel and may use different networks.
+4. For online answers, use **Assistant → Connect AI** and enter the six-digit code from the Mac. Use **AI on** to disconnect. Press **Control + C** on the Mac when finished.
 
-### A short walkthrough
+For a recording without a server, download the separate [offline Android trial](../releases/Yuntu-Offline.apk). It supports manual ticket entry and local guidance only. [Installation and signing notes](offline-android/README.md)
 
-- **Trip → Edit** changes the sample flight, gate, departure time, boarding deadline, check-in and baggage. Optional age and mobility settings affect the route and pace.
-- Compare the demo routes to Baiyun T2. Tap **Start Live** for the whole trip, or **Start at T2** to skip the city segment.
-- Open **Map** and switch between 2D and 3D. During the terminal leg drag the red dot within the current accessible zone. **Stay here** pauses the passenger while time passes. **Pause clock** pauses the demo clock.
-- In **Assistant**, try “I need a restroom now”, “Add a 10 min coffee stop” or “Will I make my flight?” Check the proposed gate ETA before confirming a detour.
-- Under **Profile → Facilities & equipment**, explore the directory. The demo offers pickup before Live and return at a matching station. Stock stays on this phone.
+## Standalone installs
 
-### Hosting and privacy
+The commands below start internal builds on Expo Application Services (EAS). They upload the mobile client. They do not submit the app to public stores. The host needs a team Expo account with build access. Follow the prompts to link the Expo project and configure signing.
 
-Model settings belong in the **repository root** `.env` on the Mac. Keep this file private with `chmod 600 .env`. Set `RBCC_OFFLINE=0`, `RBCC_AGENT_ENABLED=1` and either `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`. With no configured provider the launcher offers hidden input for this session. Press Enter for local mode. Never put keys inside `mobile/`, Expo settings, the phone or an `EXPO_PUBLIC_*` variable.
+| Command from repo root | Output |
+| --- | --- |
+| `./Yuntu-App.command apk` | Signed Android APK for direct installation |
+| `./Yuntu-App.command ios` | Signed iOS internal build for registered devices, requires Apple Developer membership and provisioning |
+| `./Yuntu-App.command ios-simulator` | Simulator build for Xcode, cannot be installed on an iPhone |
 
-Expo Go is a development preview. Anyone with the tunnel URL can load the demo. Only give trusted participants the QR and code. Each online question uses the host's provider account. The temporary session shares a quota across phones (default 30 requests per China day and 12 per minute, subject to the global cap). The server keeps aggregate counters. The model receives the question, up to four previous online exchanges, gate, trip stage, travel mode, check-in and baggage flags, timing summary and matching T2 guide excerpts. Do not put sensitive information in questions. The app does not automatically send the age, accessibility preferences, precise map coordinates or provider credentials to other phones.
+For a new iPhone, register its device identifier with the team before building. Expo can guide you through registration during the build. Open the completed EAS installation link on an eligible device. The build runs in the cloud, so the Mac does not need local Android Studio or Xcode to produce a phone build.
 
-### Scope and development
+The installed app launches with local maps and planning even when Metro and the Mac are off. To connect to the model, enter the six-digit code under **Assistant → Connect AI**. The app then asks for the trusted host address. You have two options.
 
-This hybrid Expo project uses React Native for navigation, language persistence, sharing and network calls. A bundled WebView renders the phone interface and reuses the existing T2 map, local planner and Live clock. It does not load a remote website. The Mac serves a dedicated chat endpoint through the same Expo tunnel. Local facility lookup and proposed stops work without a provider. Online Q&A uses the project's retrieval and model configuration. The phone owns route edits and requires confirmation. The full desktop tool set, ticket OCR, accounts and shared inventory are outside this phone preview. Locations, queues and travel times are simulated.
+- With the preview running, paste its Expo tunnel address, such as `exp://your-host.example`. The app sends only HTTPS requests to that host.
+- To host AI without Metro, run `./Yuntu-App.command relay` on the Mac. It listens on `127.0.0.1:8781` only. Use a trusted HTTPS reverse proxy with a request limit of 24 KiB for POST requests to `/_yuntu/ask` and `/_yuntu/connect`. For optional ticket recognition, also forward POST `/_yuntu/scan` with a 3 MiB request limit to the same loopback service. Enter the proxy origin, such as `https://your-host.example`, on the phone. The launcher does not create a public hostname in this mode.
 
-The committed document is built from `frontend/src/mobile`. After editing it, run `pnpm build:mobile` from `frontend/` and include the updated `mobile/bundle/phone.json`. For React Native changes use `npm run typecheck` and `npm run bundle` in `mobile/`. The export produces iOS and Android JavaScript bundles. A signed standalone app requires a production API host and a separate native build.
+Use only a host you trust with the code and online questions. The host address and code are session-only. A new host process generates a new code.
+
+## What to try
+
+- Set preferences and describe a stop in one sentence. Edit your flight, deadline, baggage and check-in settings on the Trip tab.
+- Compare routes to T2, then select **Start Live** or begin at T2. Use the Map tab to switch between 2D, 2.5D and first-person 3D. Drag the marker in a map view. **Stay here** pauses the passenger. **Pause clock** stops simulated time.
+- Ask “I need a restroom now” or “Add a 10 minute coffee stop”. Review the proposed arrival time and confirm changes.
+- Switch languages from the main tabs. The phone remembers the language. Previous messages stay in their original language.
+- Use the facilities directory to pick up or return equipment at a matching station. Phone inventory, location, queues and travel times are simulated.
+
+## Hosting and privacy
+
+Configure the Mac in the **repository root** `.env` with permissions `chmod 600 .env`. Set `RBCC_OFFLINE=0`, `RBCC_AGENT_ENABLED=1` and either `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`. Keep all secrets outside `mobile/`, Expo settings, EAS build inputs and `EXPO_PUBLIC_*` variables. Only the Mac process calls the model provider.
+
+Share the tunnel link and code privately. Online calls use the host account. The Mac tracks aggregate usage with a shared default limit of 30 requests per China day and 12 per minute, subject to global caps. The model receives the question, up to four prior online exchanges, journey timing, travel mode, gate, stage, baggage and check-in status, plus matching T2 guide excerpts. Age, accessibility preferences and exact map coordinates stay local unless you type them into chat.
+
+The first setup sentence is interpreted locally on the phone. The optional photo step sends a previewed JPEG (up to 2 MiB) to the Mac only after confirmation. The Mac needs an active AI relay and `OPENAI_API_KEY` to send it to OpenAI for recognition. The default shared photo allowance is three calls per day and one per minute. Cover names, codes and ticket numbers first. Confirm the extracted fields, especially any estimated deadline, against the airline's information.
+
+## Development
+
+React Native handles tabs, language persistence, device sharing and the authenticated relay. A bundled WebView runs the phone interface, planner and Live clock. The first-person asset ships with the app and transfers to the WebView in 128 KiB chunks on request. The mobile planner owns confirmed route edits. The native app and web app have separate journey state, account and inventory scopes.
+
+After editing `frontend/src/mobile` or the 3D asset, run `pnpm build:mobile` in `frontend/` and include the generated files under `mobile/bundle/`. The EAS command runs from `mobile/` with `EAS_NO_VCS=1`. Update `mobile/.easignore` if the native client needs additional files. A local `npm run bundle` exports JavaScript bundles only.

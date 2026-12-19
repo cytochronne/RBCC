@@ -80,10 +80,30 @@ import { demoRoutes, landmarks } from "./accessDemo";
 import { LiveBar, Overview, liveStage } from "./Journey";
 import { useLive } from "./live";
 import { useRecalculate } from "./recalculate";
+import { describe, label as translate, tr, type Language } from "../language";
+import { FirstPerson } from "./FirstPerson";
+import { JourneyDecisions } from "./JourneyDecisions";
 import "./t2.css";
 import "./equipment.css";
 import "./journey.css";
 
+const modes = ["2D", "2.5D", "3D"] as const;
+type MapMode = (typeof modes)[number];
+const tabEN = {
+  ticket: "Trip",
+  out: "To T2",
+  overview: "Overview",
+  in: "Terminal",
+  shops: "Duty free",
+};
+function setLanguage(language: Language) {
+  document.documentElement.lang = language === "en" ? "en" : "zh-CN";
+  try {
+    localStorage.setItem("yuntu-lang", language);
+  } catch {
+    /* Private browsing */
+  }
+}
 const tabs = [
   ["ticket", "行程", PlaneTakeoff],
   ["out", "到机场", BusFront],
@@ -162,7 +182,20 @@ function stagesOnFloor(
 export function T2App() {
   // A LAN demo is served at a per-launch path. Keep it on reset and new trips.
   const entryPath = lan ? window.location.pathname : "/";
-  const passengerLabel = lan ? "模拟旅客" : "个人需求";
+  const [language, switchLanguage] = useState<Language>(() => {
+    let lang: Language = "zh";
+    try {
+      if (localStorage.getItem("yuntu-lang") === "en") lang = "en";
+    } catch {
+      /* Private browsing */
+    }
+    setLanguage(lang);
+    return lang;
+  });
+  const en = language === "en";
+  const passengerLabel = lan
+    ? tr("模拟旅客", "Traveller")
+    : tr("个人需求", "Profile");
   const [advisor, ask] = useState(false),
     [delay, postpone] = useState(0);
   const [catalog, loaded] = useState<Catalog>(),
@@ -211,7 +244,13 @@ export function T2App() {
   const [fromAdvisor, markAdvisor] = useState(false);
   const [view, show] = useState<Floor>(),
     [focus, aim] = useState<number[]>(),
-    [flat, project] = useState(false);
+    [mapMode, project] = useState<MapMode>("2.5D");
+  const [cameraError, reportCamera] = useState("");
+  useEffect(() => {
+    if (!cameraError) return;
+    const timer = setTimeout(() => reportCamera(""), 5200);
+    return () => clearTimeout(timer);
+  }, [cameraError]);
   const [result, receive] = useState<Result>();
   const [gearPosition, setGearPosition] = useState<Position>();
   const {
@@ -335,12 +374,15 @@ export function T2App() {
   const panel = useRef<HTMLDivElement>(null),
     strip = useRef<HTMLDivElement>(null);
   const badges = schedule
-    ? schedule.margin_s < 0
-      ? "晚 " + mins(-schedule.margin_s)
-      : "余 " + Math.floor(schedule.margin_s / 60) + " 分钟"
+    ? schedule.margin_s === 0
+      ? tr("已截止", "Closed")
+      : schedule.margin_s < 0
+        ? tr("晚 ", "Late ") + mins(-schedule.margin_s)
+        : tr("余 ", "Spare ") +
+          Math.floor(schedule.margin_s / 60) +
+          tr(" 分钟", " min")
     : "";
   useEffect(() => {
-    document.documentElement.lang = "zh-CN";
     let cancelled = false;
     async function init() {
       warn("");
@@ -355,7 +397,13 @@ export function T2App() {
       if (!cancelled) loaded(data);
     }
     init().catch(() => {
-      if (!cancelled) warn("暂时无法连接行程服务，请检查后端。");
+      if (!cancelled)
+        warn(
+          tr(
+            "暂时无法连接行程服务，请检查后端。",
+            "Cannot reach the planner. Check the server.",
+          ),
+        );
     });
     return () => {
       cancelled = true;
@@ -393,12 +441,22 @@ export function T2App() {
       // waiting for the actual request, starting when it is dispatched.
       timeout = setTimeout(() => {
         controller.abort();
-        warn("规划等待时间过长，请重试。");
+        warn(
+          tr(
+            "规划等待时间过长，请重试。",
+            "Planning timed out. Please try again.",
+          ),
+        );
       }, 20000);
       try {
         const data = await fetchTrip(settings, start, shops, controller.signal);
         if (data.map_version !== catalog.map_version)
-          throw Error("地图已更新，请刷新页面。");
+          throw Error(
+            tr(
+              "地图已更新，请刷新页面。",
+              "The map changed. Refresh to continue.",
+            ),
+          );
         if (controller.signal.aborted) return;
         previousTrip.current = { settings, shops, start };
         if (replan) {
@@ -430,7 +488,7 @@ export function T2App() {
           warn(
             e instanceof Error && !(e instanceof TypeError)
               ? e.message
-              : "连接中断，请重试。",
+              : tr("连接中断，请重试。", "Connection lost. Please try again."),
           );
       } finally {
         clearTimeout(timeout);
@@ -734,9 +792,67 @@ export function T2App() {
   function enterTerminal() {
     if (planned) pickTab("in");
     else peekIndoor(true);
-    show(origin);
-    if (leg) project(true);
+    show(live.active && inTerminal ? undefined : origin);
   }
+  const current =
+    traveler?.floor === floor &&
+    !facility &&
+    !atStation &&
+    (!held || live.active || onRoute);
+  const at =
+    facility?.f === floor
+      ? facility
+      : atStation?.f === floor
+        ? atStation
+        : where?.floor === floor
+          ? where
+          : undefined;
+  const progress = live.active ? live.progress : motion.progress;
+  const elapsed = live.active
+    ? live.spent - live.indoor
+    : active
+      ? active.start + active.walk_s * progress
+      : 0;
+  const inService =
+    active && active.service_s && progress >= 1
+      ? Math.min(
+          1,
+          Math.max(
+            0,
+            (elapsed - active.start - active.walk_s) / active.service_s,
+          ),
+        )
+      : undefined;
+  function chooseView(mode: MapMode) {
+    if (replan.dragging) return;
+    reportCamera("");
+    project(mode);
+    // A pinned floor can hide the passenger on their next transfer.
+    if (current && !facility) show(undefined);
+  }
+  useEffect(() => {
+    function changeCamera(event: KeyboardEvent) {
+      if (
+        city ||
+        replan.dragging ||
+        event.repeat ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.key.toLowerCase() !== "m" ||
+        document.querySelector("dialog[open], [aria-modal=true]") ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest("input,select,textarea,[contenteditable]"))
+      )
+        return;
+      event.preventDefault();
+      chooseView(modes[(modes.indexOf(mapMode) + 1) % modes.length]);
+    }
+    window.addEventListener("keydown", changeCamera);
+    return () => window.removeEventListener("keydown", changeCamera);
+  });
   const map3d = (
     <Scene
       view={{ floor, t2: model, gate: visibleGate }}
@@ -744,7 +860,8 @@ export function T2App() {
       onPick={pick}
       focusPoint={focus}
       walking={walking && !facility}
-      back={() => project(true)}
+      key={language}
+      back={() => project("2D")}
     />
   );
   return (
@@ -759,21 +876,21 @@ export function T2App() {
         <a
           href={entryPath}
           className="t2-brand"
-          aria-label="Yuntu 云途，开始新行程"
+          aria-label={tr("Yuntu 云途，开始新行程", "Yuntu, start a new trip")}
         >
           <span>
             <PlaneTakeoff />
           </span>{" "}
-          Yuntu 云途
+          {tr("Yuntu 云途", "Yuntu")}
         </a>
         <div className="t2-airport">
-          <strong>广州白云</strong>
+          <strong>{tr("广州白云", "Baiyun")}</strong>
           <b>T2</b>
-          <span>出发</span>
+          <span>{tr("出发", "Departures")}</span>
         </div>
         <button
           className="t2-source"
-          aria-label="地图说明"
+          aria-label={tr("地图说明", "Map info")}
           onClick={() => {
             highlight(undefined);
             closeGear();
@@ -783,54 +900,71 @@ export function T2App() {
           }}
           aria-expanded={info}
         >
-          <Info /> <span>地图说明</span>
+          <Info /> <span>{tr("地图说明", "Map info")}</span>
         </button>
         <button
           className="t2-ask top-directory"
-          aria-label="查找机场设施"
-          title="查找机场设施"
+          aria-label={tr("查找机场设施", "Find facilities")}
+          title={tr("查找机场设施", "Find facilities")}
           onClick={() => openDirectory(false)}
         >
           <Search />
-          <span>机场设施</span>
+          <span>{tr("机场设施", "Facilities")}</span>
         </button>
         <button
           className="t2-ask equipment-toggle"
-          aria-label="取还设备"
-          title="取还设备"
+          aria-label={tr("取还设备", "Equipment")}
+          title={tr("取还设备", "Equipment")}
           data-held={!!held}
           aria-expanded={gearOpen}
           disabled={!passenger}
           onClick={() => (gearOpen ? closeGear() : showEquipment())}
         >
           <ShoppingCart />
-          <span>{held ? held.id + " · 使用中" : "取还设备"}</span>
+          <span>
+            {held
+              ? held.id + tr(" · 使用中", " \u00b7 In use")
+              : tr("取还设备", "Equipment")}
+          </span>
         </button>
         <button
           className="t2-ask agent-toggle"
-          aria-label="行程助手"
-          title="随时问 AI 行程助手"
+          aria-label={tr("行程助手", "Assistant")}
+          title={tr("随时问 AI 行程助手", "Ask the assistant")}
           aria-expanded={advisor}
           onClick={toggleAdvisor}
         >
           <Sparkles />
           <b>AI</b>
-          <span>行程助手</span>
+          <span>{tr("行程助手", "Assistant")}</span>
         </button>
         <button
           className="t2-account"
           disabled={!passenger}
           onClick={() => openAccount(true)}
           aria-label={passengerLabel}
-          title={lan ? passengerLabel : "个人需求与账号"}
+          title={
+            lan ? passengerLabel : tr("个人需求与账号", "Profile and account")
+          }
         >
           <CircleUserRound />
           <span>{passengerLabel}</span>
         </button>
+        <button
+          className="t2-lang"
+          lang={en ? "zh-CN" : "en"}
+          onClick={() => {
+            const next = en ? "zh" : "en";
+            setLanguage(next);
+            switchLanguage(next);
+          }}
+        >
+          {en ? "中文" : "EN"}
+        </button>
       </header>
       <div className="t2-body">
         <aside className="t2-panel" hidden={closed}>
-          <nav className="t2-tabs" aria-label="行程分段">
+          <nav className="t2-tabs" aria-label={tr("行程分段", "Trip sections")}>
             {tabs.map(([key, label, Icon]) => (
               <button
                 disabled={
@@ -847,7 +981,7 @@ export function T2App() {
                 aria-pressed={key === tab}
               >
                 <Icon />
-                {label}
+                {en ? tabEN[key] : label}
                 {key === "shops" && !!shops.length && <b>{shops.length}</b>}
               </button>
             ))}
@@ -862,13 +996,22 @@ export function T2App() {
                     again((n) => n + 1);
                   }}
                 >
-                  重试
+                  {tr("重试", "Retry")}
                 </button>
               </div>
             )}
             {tab === "ticket" && (
               <Ticket
                 setup
+                traveler={
+                  passenger
+                    ? {
+                        guest: passenger.guest,
+                        configured: profileConfigured,
+                        applied: setProfileConfigured,
+                      }
+                    : undefined
+                }
                 example={example}
                 shops={shops}
                 catalog={catalog}
@@ -893,7 +1036,9 @@ export function T2App() {
             {!lan && <InstallApp visible={tab === "ticket"} />}
             <div hidden={tab !== "out"}>
               {tab === "out" && !catalog && !error && (
-                <p role="status">正在连接行程服务…</p>
+                <p role="status">
+                  {tr("正在连接行程服务…", "Connecting to the planner…")}
+                </p>
               )}
               {gate && (
                 <div className="t2-pass t2-access-pass">
@@ -902,16 +1047,26 @@ export function T2App() {
                       <strong>
                         {settings.flight_number &&
                           settings.flight_number + " · "}
-                        {gate} · {gateLevel} · {intl ? "国际" : "国内"}出发
+                        {gate} · {gateLevel} ·{" "}
+                        {intl
+                          ? tr("国际出发", "International")
+                          : tr("国内出发", "Domestic")}
                       </strong>
                       <small>
-                        {cutoff_at.replace("T", " ")} 截止登机
-                        {settings.cutoff_estimate_min && "（估算）"}
+                        {cutoff_at.replace("T", " ")}{" "}
+                        {tr("截止登机", "Boarding closes")}
+                        {settings.cutoff_estimate_min &&
+                          tr("（估算）", " (estimated)")}
                       </small>
                       {island && (
                         <small>
-                          3F {online && !intl ? "托运" : "值机"} · {island} 岛
-                          {!settings.island && "（演示分配）"}
+                          3F{" "}
+                          {online && !intl
+                            ? tr("托运", "Bag drop")
+                            : tr("值机", "Check-in")}{" "}
+                          · {island}
+                          {tr(" 岛", "")}
+                          {!settings.island && tr("（演示分配）", " (demo)")}
                         </small>
                       )}
                     </div>
@@ -920,7 +1075,7 @@ export function T2App() {
                         planned ? showEdit(true) : pickTab("ticket")
                       }
                     >
-                      <Settings2 /> 修改
+                      <Settings2 /> {tr("修改", "Edit")}
                     </button>
                   </div>
                 </div>
@@ -946,6 +1101,17 @@ export function T2App() {
                 />
               )}
             </div>
+            {planned && result && (tab === "overview" || tab === "in") && (
+              <JourneyDecisions
+                key={replan.key}
+                settings={settings}
+                result={result}
+                live={live}
+                stages={stages}
+                replan={replan}
+                previewTraffic={(traffic) => set({ ...settings, traffic })}
+              />
+            )}
             {tab === "overview" && leg && (
               <Overview
                 leg={leg}
@@ -1002,26 +1168,32 @@ export function T2App() {
                     >
                       <b>{gate}</b>
                       <span className="gate-level">{gateLevel}</span>
-                      {intl ? "国际" : "国内"}出发
+                      {intl
+                        ? tr("国际出发", "International")
+                        : tr("国内出发", "Domestic")}
                       <ChevronRight />
                     </button>
                     <button
                       onClick={() => showEdit(true)}
                       className="t2-edit"
-                      aria-label="行程设置"
+                      aria-label={tr("行程设置", "Trip settings")}
                     >
-                      <Settings2 /> 调整
+                      <Settings2 /> {tr("调整", "Edit")}
                     </button>
                   </div>
                   {!fold && (
                     <>
                       <div className="t2-ticketline">
                         <div>
-                          <span>{leg ? "接驳后" : "进入 T2"}</span>
+                          <span>
+                            {leg
+                              ? tr("接驳后", "Transfer")
+                              : tr("进入 T2", "T2 entry")}
+                          </span>
                           <strong>{time(start)}</strong>
                         </div>
                         <div>
-                          <span>预计到登机口</span>
+                          <span>{tr("预计到登机口", "Gate ETA")}</span>
                           <strong>
                             {schedule
                               ? time(
@@ -1040,8 +1212,8 @@ export function T2App() {
                               ? ""
                               : cutoff_at.slice(5, 10) + " "}
                             {settings.cutoff_estimate_min
-                              ? "截止（估算）"
-                              : "登机截止"}
+                              ? tr("截止（估算）", "Est. cutoff")
+                              : tr("登机截止", "Boarding cutoff")}
                           </span>
                           <strong>{cutoff_at.slice(11)}</strong>
                         </div>
@@ -1049,16 +1221,24 @@ export function T2App() {
                       <div className="t2-ticketnote">
                         {settings.flight_number &&
                           settings.flight_number + " · "}
-                        {island && "3F " + island + " 岛 · "}
-                        {online ? "已线上值机" : "需值机"} ·{" "}
-                        {bag ? "有托运" : "无托运"} · 提前 {buffer_min} 分钟
+                        {island && "3F " + island + tr(" 岛 · ", " · ")}
+                        {online
+                          ? tr("已线上值机", "Checked in")
+                          : tr("需值机", "Check-in needed")}{" "}
+                        ·{" "}
+                        {bag
+                          ? tr("有托运", "Bag drop")
+                          : tr("无托运", "Carry-on only")}{" "}
+                        · {tr("提前", "Buffer")} {buffer_min}{" "}
+                        {tr("分钟", "min")}
                       </div>
                     </>
                   )}
                 </section>
                 {delay > 0 && (
                   <button className="t2-linkout" onClick={() => postpone(0)}>
-                    到达延后 {delay} 分钟 · 恢复原时间 <RotateCcw />
+                    {tr("到达延后", "Delay")} {delay}{" "}
+                    {tr("分钟 · 恢复原时间", "min · Reset time")} <RotateCcw />
                   </button>
                 )}
                 {leg && (
@@ -1066,37 +1246,56 @@ export function T2App() {
                     className="t2-linkout"
                     onClick={() => pickTab("overview")}
                   >
-                    <MapPinned /> 全程总览 · {time(Date.parse(leg.arrival_at))}{" "}
-                    到达 · 换乘 {transfer} 分钟 <ChevronRight />
+                    <MapPinned /> {tr("全程总览", "Overview")} ·{" "}
+                    {time(Date.parse(leg.arrival_at))}{" "}
+                    {tr("到达 · 换乘", "arrival · transfer")} {transfer}{" "}
+                    {tr("分钟", "min")} <ChevronRight />
                   </button>
                 )}
                 {result && schedule ? (
                   <>
                     <div className="t2-summary t2-row">
-                      <h2>室内行程</h2>
+                      <h2>{tr("室内行程", "Inside T2")}</h2>
                       <span>
                         <Footprints />
-                        {Math.round(result.distance_m)} 米 · {mins(total)}
+                        {Math.round(result.distance_m)} {tr("米", "m")} ·{" "}
+                        {mins(total)}
                       </span>
                     </div>
-                    {margin !== undefined && margin < buffer_min * 60 && (
-                      <p className="t2-warn" role="status">
-                        {margin < 0
-                          ? "预计晚到，请立即联系航司。"
-                          : settings.stops?.some((stop) => stop.urgent)
-                            ? "剩余时间不足预留目标，请联系航司说明情况。"
-                            : "剩余时间不足预留目标，请优先前往登机口。"}
-                      </p>
-                    )}
+                    {margin !== undefined &&
+                      (margin <= 0 || margin < buffer_min * 60) && (
+                        <p className="t2-warn" role="status">
+                          {margin <= 0
+                            ? tr(
+                                "预计无法在截止前抵达，请立即联系航司。",
+                                "You may miss boarding. Contact the airline now.",
+                              )
+                            : settings.stops?.some((stop) => stop.urgent)
+                              ? tr(
+                                  "剩余时间不足预留目标，请联系航司说明情况。",
+                                  "Your buffer is too short. Contact the airline.",
+                                )
+                              : tr(
+                                  "剩余时间不足预留目标，请优先前往登机口。",
+                                  "Your buffer is running low. Head to the gate.",
+                                )}
+                        </p>
+                      )}
                     {(schedule.excluded.length > 0 ||
                       schedule.search_limited) && (
                       <button
                         className="t2-linkout"
                         onClick={() => pickTab("shops")}
                       >
-                        {schedule.excluded.length} 家未排入
-                        {schedule.search_limited ? " · 规划达到搜索上限" : ""} ·
-                        查看详情 <ArrowRight />
+                        {schedule.excluded.length}{" "}
+                        {tr("家未排入", "stops left out")}
+                        {schedule.search_limited
+                          ? tr(
+                              " · 规划达到搜索上限",
+                              " \u00b7 Search limit reached",
+                            )
+                          : ""}{" "}
+                        ·{tr("查看详情", "Details")} <ArrowRight />
                       </button>
                     )}
                     <ol className="t2-stages">
@@ -1117,8 +1316,11 @@ export function T2App() {
                           </i>
                           <span>
                             {leg?.travel === "walking"
-                              ? "3F 步行 · 出发层入口"
-                              : entrances[origin]}
+                              ? tr(
+                                  "3F 步行 · 出发层入口",
+                                  "3F walk \u00b7 Departures entrance",
+                                )
+                              : translate(entrances[origin])}
                           </span>
                           <small>{time(start)}</small>
                         </button>
@@ -1137,26 +1339,27 @@ export function T2App() {
                                 <Icon />
                               </i>
                               <span>
-                                {s.name}
+                                {translate(s.name)}
                                 <small>
                                   {s.floor}
                                   {s.walk_s > 0
-                                    ? " · 步行 " +
+                                    ? " · " +
+                                      tr("步行 ", "Walk ") +
                                       Math.round(s.distance_m) +
-                                      " 米"
+                                      tr(" 米", " m")
                                     : ""}
                                   {s.service_s > 0
                                     ? " · " +
                                       (s.stop_id
-                                        ? "停留 "
+                                        ? tr("停留 ", "Stay ")
                                         : s.kind === "shop"
                                           ? s.service_s >
                                             (schedule.visits.find(
                                               (v) => v.name === s.name,
                                             )?.duration_s ?? 0)
-                                            ? "含等候 "
-                                            : "停留 "
-                                          : "用时 ") +
+                                            ? tr("含等候 ", "Incl. wait ")
+                                            : tr("停留 ", "Stay ")
+                                          : tr("用时 ", "Duration ")) +
                                       mins(s.service_s)
                                     : ""}
                                 </small>
@@ -1176,13 +1379,21 @@ export function T2App() {
                     </ol>
                   </>
                 ) : (
-                  !error && <p role="status">正在计算室内行程…</p>
+                  !error && (
+                    <p role="status">
+                      {tr("正在计算室内行程…", "Planning your indoor route…")}
+                    </p>
+                  )
                 )}
               </>
             )}
           </div>
         </aside>
-        <section className="t2-map" aria-label="行程地图">
+        <section
+          className="t2-map"
+          data-camera={mapMode}
+          aria-label={tr("行程地图", "Journey map")}
+        >
           {city ? (
             <CityMap
               leg={tab === "out" ? null : leg}
@@ -1198,7 +1409,30 @@ export function T2App() {
             />
           ) : (
             <>
-              {flat ? (
+              {mapMode === "3D" ? (
+                <FirstPerson
+                  stages={stages}
+                  gate={gate}
+                  floor={floor}
+                  position={at ? [at.x, at.z] : undefined}
+                  view={{ floor, t2: model, gate: visibleGate }}
+                  overlay={{
+                    ...now,
+                    traveler: at
+                      ? point([at.x, at.z])
+                      : point([reference.x, reference.z]),
+                  }}
+                  index={current ? index : -1}
+                  progress={progress}
+                  simTime={live.active ? (live.clock - start) / 1000 : elapsed}
+                  serviceProgress={inService}
+                  crowd={settings.traffic === "busy" ? "busy" : "normal"}
+                  onFail={(message) => {
+                    reportCamera(message);
+                    project("2D");
+                  }}
+                />
+              ) : mapMode === "2D" ? (
                 <FloorMap
                   model={model}
                   floor={floor}
@@ -1210,11 +1444,15 @@ export function T2App() {
               ) : (
                 map3d
               )}
-              <div className="t2-floors" role="group" aria-label="选择楼层">
+              <div
+                className="t2-floors"
+                role="group"
+                aria-label={tr("选择楼层", "Select floor")}
+              >
                 {floors.map((f) => (
                   <button
                     key={f}
-                    title={titles[f]}
+                    title={translate(titles[f])}
                     aria-pressed={f === floor}
                     data-route={stages.some((s) => s.floor === f)}
                     onClick={() => {
@@ -1235,7 +1473,7 @@ export function T2App() {
                   onClick={() => peekIndoor(false)}
                 >
                   <Map />
-                  返回广州
+                  <span>{tr("返回广州", "City map")}</span>
                 </button>
               )}
               {facility && facility.f === floor ? (
@@ -1258,20 +1496,47 @@ export function T2App() {
               ) : (
                 <div className="map-floor-name">
                   <strong>{floor}</strong>
-                  {titles[floor]}
+                  {translate(titles[floor])}
                 </div>
               )}
-              <div className="t2-views">
-                {[false, true].map((p) => (
+              <div
+                className="t2-views"
+                role="group"
+                aria-label={tr("地图视角", "Map view")}
+              >
+                {modes.map((mode) => (
                   <button
-                    key={String(p)}
-                    onClick={() => project(p)}
-                    aria-pressed={flat === p}
+                    key={mode}
+                    title={
+                      (mode === "3D"
+                        ? tr("第一人称", "First person")
+                        : mode === "2D"
+                          ? tr("平面图", "Floor plan")
+                          : tr("立体俯视", "Bird’s-eye view")) + " · M"
+                    }
+                    onClick={() => chooseView(mode)}
+                    disabled={replan.dragging}
+                    aria-pressed={mapMode === mode}
                   >
-                    {p ? "2D" : "3D"}
+                    {mode}
                   </button>
                 ))}
               </div>
+              {traveler && !current && !facility && (
+                <button
+                  type="button"
+                  className="t2-return"
+                  onClick={backToRoute}
+                >
+                  <Navigation size={15} />
+                  {tr("返回当前位置", "My location")} · {traveler.floor}
+                </button>
+              )}
+              {cameraError && (
+                <div className="live-message" role="status">
+                  {cameraError}
+                </div>
+              )}
               <div className="t2-credit">
                 <a
                   target="_blank"
@@ -1286,7 +1551,9 @@ export function T2App() {
           <button
             className="t2-collapse"
             onClick={() => collapse(!closed)}
-            aria-label={closed ? "展开行程" : "收起行程"}
+            aria-label={
+              closed ? tr("展开行程", "Show trip") : tr("收起行程", "Hide trip")
+            }
           >
             {closed ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
@@ -1307,7 +1574,12 @@ export function T2App() {
               position={gearPosition ?? position}
               reference={
                 atStation?.name ??
-                (where ? "旅客当前位置" : "以" + reference.name + "为起点")
+                (where
+                  ? tr("旅客当前位置", "Current location")
+                  : tr(
+                      "以" + reference.name + "为起点",
+                      "From " + translate(reference.name),
+                    ))
               }
               blocked={live.active ? live.blocked : motion.blocked}
               syncFailed={syncFailed}
@@ -1318,7 +1590,9 @@ export function T2App() {
           )}
           {!replan.dragging && (replan.busy || replan.notice) && !advisor && (
             <div className="live-message" role="status">
-              {replan.busy ? "正在重算剩余路线…" : replan.notice}
+              {replan.busy
+                ? tr("正在重算剩余路线…", "Updating the route\u2026")
+                : replan.notice}
             </div>
           )}
           <div hidden={!advisor}>
@@ -1366,37 +1640,40 @@ export function T2App() {
           {info && (
             <section className="t2-info">
               <div className="t2-row">
-                <h2>数据与适用范围</h2>
+                <h2>{tr("数据与适用范围", "About this map")}</h2>
                 <button
                   className="t2-quiet"
                   onClick={() => explain(false)}
-                  aria-label="关闭说明"
+                  aria-label={tr("关闭说明", "Close")}
                 >
                   <X />
                 </button>
               </div>
               <p>
-                本图为出发流程示意，B2
-                停车区、入口初检和无障碍设施位置均未实测。3F 的 13
-                个值机岛采用演示编号，实际分配请看现场航班屏。
+                {tr(
+                  "本图演示出发流程，停车区、初检、值机岛和服务点位置未经现场实测。请以航显和现场标识为准。",
+                  "This departure guide is a prototype. Parking, screening, desks and service locations are illustrative. Follow airport signs and flight displays.",
+                )}
               </p>
               <p>
-                登机口楼层参考 T2 Walk，另有部分演示点位。1F
-                登机口需乘摆渡车，3F 登机口在安检后同层可达。
-                请按完整编号查找，实际安排以航显和现场导视为准。
+                {tr(
+                  "平面图、立体俯视和第一人称共用同一条行程。1F–4F 的精细场景按路标对齐，地下层和未覆盖区域使用轻量场景。按 M 切换视角。",
+                  "All views follow one trip. The detailed model uses matching landmarks on floors 1–4. Underground and unmatched locations use the lightweight scene. Press M to switch views.",
+                )}
               </p>
               <p>
-                高德仅用于室外，换乘时间由你预留。室内采用 PAJP
-                规划，位置、排队和通行时间均为估算。免税店共用 3F
-                查验后区域，无逐店定位与实时库存。
+                {tr(
+                  "高德仅用于室外。室内位置、通行和排队时间均为估算。繁忙情景借用费城机场历史看板的排队变化，白云机场尚未接入实时数据。",
+                  "Amap covers the outdoor leg. Indoor positions and times are simulated. The busy scenario uses a historical change in posted wait times in Philadelphia. No live Baiyun queue data is available.",
+                )}
               </p>
               <p>© OpenStreetMap contributors · ODbL 1.0</p>
               <a href={dataUrl} download="osm.json">
-                下载原始点位
+                {tr("下载原始点位", "Download map points")}
               </a>{" "}
               ·{" "}
               <a href="/api/v2/t2/graph" download>
-                下载路径数据
+                {tr("下载路径数据", "Download routes")}
               </a>
             </section>
           )}
@@ -1445,20 +1722,23 @@ export function T2App() {
               <div className="t2-guide">
                 <b>
                   {time(start + (active.start + active.walk_s) * 1000, start)}{" "}
-                  <ChevronRight /> {active.floor} · {active.name}
+                  <ChevronRight /> {active.floor} · {translate(active.name)}
                 </b>
-                <span>{active.desc}</span>
+                <span>{describe(active)}</span>
               </div>
               <button
                 className="t2-play"
                 aria-label={
                   walking
-                    ? "暂停前进"
+                    ? tr("暂停前进", "Pause preview")
                     : motion.finished
-                      ? "从头前进"
-                      : "沿路线前进"
+                      ? tr("从头前进", "Restart preview")
+                      : tr("沿路线前进", "Preview route")
                 }
-                title="加速预览室内路线，不改变行程时间"
+                title={tr(
+                  "加速预览室内路线，不改变行程时间",
+                  "Fast preview, keeping trip time unchanged",
+                )}
                 onClick={() => {
                   if (walking) motion.pause();
                   else {
@@ -1470,16 +1750,16 @@ export function T2App() {
                 {walking ? <Pause /> : <Play />}
                 <span>
                   {walking
-                    ? "暂停前进"
+                    ? tr("暂停前进", "Pause preview")
                     : motion.finished
-                      ? "从头前进"
-                      : "沿路线前进"}
+                      ? tr("从头前进", "Restart preview")
+                      : tr("沿路线前进", "Preview route")}
                 </span>
               </button>
               <button
                 className="start-live"
                 onClick={beginLive}
-                aria-label="开始 Live"
+                aria-label={tr("开始 Live", "Start Live")}
               >
                 <Radio /> Live
               </button>
@@ -1487,11 +1767,16 @@ export function T2App() {
                 {badges}
               </strong>
             </div>
-            <div className="t2-strip" ref={strip} aria-label="行程时间线">
+            <div
+              className="t2-strip"
+              ref={strip}
+              aria-label={tr("行程时间线", "Timeline")}
+            >
               {leg && (
                 <>
                   <button onClick={() => pickTab("overview")}>
-                    <small>{time(Date.parse(leg.departure_at))}</small>出发
+                    <small>{time(Date.parse(leg.departure_at))}</small>
+                    {tr("出发", "Depart")}
                   </button>
                   <button onClick={() => pickTab("overview")}>
                     <small>
@@ -1500,21 +1785,21 @@ export function T2App() {
                         Date.parse(leg.departure_at),
                       )}
                     </small>
-                    抵达机场
+                    {tr("抵达机场", "At the airport")}
                   </button>
                 </>
               )}
               <button onClick={() => pick("start-0")}>
                 <small>{time(start)}</small>
                 {origin === "B2"
-                  ? "停车后出发"
+                  ? tr("停车后出发", "Parking")
                   : origin === "B1"
-                    ? "地铁出站"
+                    ? tr("地铁出站", "Metro exit")
                     : origin === "3F"
                       ? leg?.travel === "walking"
-                        ? "出发层入口"
-                        : "出发层下车"
-                      : "接驳下车"}
+                        ? tr("出发层入口", "Departures entrance")
+                        : tr("出发层下车", "Departures drop-off")
+                      : tr("接驳下车", "Shuttle stop")}
               </button>
               {stages.map((s, i) => (
                 <button
@@ -1527,8 +1812,8 @@ export function T2App() {
                     {s.floor}
                   </small>
                   {s.kind === "screen"
-                    ? "入楼初检"
-                    : s.name.replace(/ · .*/, "")}
+                    ? tr("入楼初检", "Entry check")
+                    : translate(s.name.replace(/ · .*/, ""))}
                 </button>
               ))}
             </div>
@@ -1539,7 +1824,12 @@ export function T2App() {
           passenger={passenger}
           profileEntry={
             live.active ? (
-              <p>结束 Live 后可修改出行偏好。</p>
+              <p>
+                {tr(
+                  "结束 Live 后可修改出行偏好。",
+                  "End Live to edit travel preferences.",
+                )}
+              </p>
             ) : (
               <ProfileEntry
                 configured={profileConfigured}

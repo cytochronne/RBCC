@@ -222,3 +222,29 @@
     gap: 8px;
   }
 }
+.travel-profile.travel-intro {
+  width: 100%;
+  max-height: none;
+}
+.travel-profile.travel-intro .travel-fields {
+  padding: 0 0 14px;
+  gap: 16px;
+}
+.travel-profile.travel-intro footer {
+  padding: 10px 0;
+}
+.travel-intro footer .primary {
+  flex: 1;
+}
+.travel-profile .bands button {
+  font-size: 13px;
+}
+.travel-intro.travel-profile label.travel-break,
+.travel-intro.travel-profile p.travel-pace,
+.travel-intro.travel-profile p.travel-notice {
+  margin: 0;
+}
+.travel-intro.travel-profile label.travel-break {
+  font-size: 15px;
+  font-weight: 650;
+}

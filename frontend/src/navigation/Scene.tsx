@@ -14,6 +14,7 @@ import type { layout } from "../indoor/plan";
 import { MapSymbols } from "./MapSymbols";
 import { Traveler } from "./Traveler";
 import type { P } from "../indoor/terminal";
+import { Perspective } from "./Perspective";
 import "./camera.css";
 
 export type Pin = {
@@ -27,6 +28,12 @@ export type Overlay = {
   highlighted: number[][];
   pins: Pin[];
   traveler?: number[];
+  progress?: number;
+  underground?: {
+    crowd: "off" | "normal" | "busy";
+    clock: number;
+    paused: boolean;
+  };
   onDragStart?: () => void;
   onDrop?: (x: number, z: number) => void;
   onDragCancel?: () => void;
@@ -52,21 +59,37 @@ export type Engine = {
   ground: (x: number, y: number) => P | undefined;
 };
 
-export function Scene({
-  view,
-  overlay,
-  onPick,
-  back,
-  focusPoint,
-  walking,
-}: {
+type SceneProps = {
   view: View;
   overlay: Overlay;
   onPick?: (id: string) => void;
   back?: () => void;
   focusPoint?: number[];
   walking?: boolean;
-}) {
+  immersive?: boolean;
+  onUnavailable?: () => void;
+};
+
+export function Scene(props: SceneProps) {
+  if (props.immersive)
+    return (
+      <Perspective
+        view={props.view}
+        overlay={props.overlay}
+        onUnavailable={props.onUnavailable}
+      />
+    );
+  return <Overview {...props} />;
+}
+
+function Overview({
+  view,
+  overlay,
+  onPick,
+  back,
+  focusPoint,
+  walking,
+}: SceneProps) {
   const host = useRef<HTMLDivElement>(null);
   const dot = useRef<HTMLSpanElement>(null);
   const engine = useRef<Engine>();
@@ -118,7 +141,14 @@ export function Scene({
       else instance.mode(state.mode);
       setStatus("");
     };
-    start().catch(() => fail(tr("三维地图未能打开。请重试，或切至二维地图。", "3D is unavailable. Retry or switch to 2D.")));
+    start().catch(() =>
+      fail(
+        tr(
+          "三维地图未能打开。请重试，或切至二维地图。",
+          "3D is unavailable. Retry or switch to 2D.",
+        ),
+      ),
+    );
     return () => {
       abort.abort();
       engine.current?.dispose();

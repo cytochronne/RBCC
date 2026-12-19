@@ -17,12 +17,27 @@ import {
   walk,
   type BoardingFloor,
 } from "../indoor/terminal";
+import { queueDeltaSeconds } from "../decision/traffic";
 import { demoRoutes, landmarks } from "../t2/accessDemo";
 import { china, local, timed, type Stage, type Timed } from "../t2/trip";
 import type { AccessLeg } from "../t2/Access";
 import { along } from "../t2/motion";
 
 export const model = layout();
+// Match the shared 3F international retail zone used by the web planner.
+// It is reached immediately after security, even when the gate is on 4F.
+const duty: Location = {
+  id: "mobile-duty",
+  kind: "duty",
+  name: "国际出发免税集中区",
+  f: "3F",
+  x: 37,
+  z: -37,
+  minutes: 10,
+  optional: true,
+  note: "国际出发安检后的示意区域，营业信息请以现场为准。",
+};
+model.points.push(duty);
 export const points = new Map(model.points.map((p) => [p.id, p]));
 export const modes = {
   taxi: "打车",
@@ -41,7 +56,11 @@ export const defaultTrip = () => {
     cutoff: day + "T14:45",
     bag: true,
     online: false,
-    age: "",
+    age: "" as "" | "child" | "young" | "adult" | "senior",
+    relaxed: false,
+    stepFree: false,
+    firstVisit: false,
+    busy: false,
     chair: false,
     buffer: 10,
   };
@@ -50,12 +69,16 @@ export type Trip = ReturnType<typeof defaultTrip>;
 export type Stop = { id: string; minutes: number };
 export const variants = (trip: Trip) =>
   demoRoutes(landmarks[trip.from], trip.leave, trip.gate.startsWith("A"));
-export const speed = (trip: Trip) =>
-  trip.chair
-    ? 0.8
-    : trip.age && (+trip.age >= 70 || +trip.age < 12)
-      ? 0.9
-      : 1.13;
+// Same demo metres/minute as backend.accounts.Support.indoor_pace.
+export function speed(trip: Trip) {
+  if (trip.chair) return 0.8;
+  const pace = trip.age
+    ? { child: 57, young: 72, adult: 68, senior: 54 }[trip.age]
+    : trip.stepFree
+      ? 48
+      : 68;
+  return (trip.relaxed ? Math.min(54, pace) : pace) / 60;
+}
 export const length = (path: P[]) =>
   path.slice(1).reduce((a, v, i) => a + dist(path[i], v), 0) / unitsPerMetre;
 export function journey(trip: Trip, stops: Stop[], carrying?: Kind) {
@@ -69,33 +92,63 @@ export function journey(trip: Trip, stops: Stop[], carrying?: Kind) {
     online: trip.online,
     bag: trip.bag,
     accessible: trip.chair || carrying === "wheelchair",
-    liftsOnly: carrying === "trolley",
+    liftsOnly: trip.stepFree || carrying === "trolley",
     stops: stops.map((s) => s.id),
   });
   const mps = carrying === "wheelchair" ? 0.8 : speed(trip);
-  const stages = timed(
-    route.steps
-      .filter((s) => s.poi.kind !== "board")
-      .map((s) => {
-        const p = s.poi;
-        const minutes =
-          p.kind === "wait" || p.kind === "gate"
-            ? 0
-            : (stops.find((a) => a.id === p.id)?.minutes ?? p.minutes);
-        return {
-          name: s.name,
-          desc: s.desc,
-          floor: p.f,
-          path_xz: s.path,
-          kind: p.kind,
-          stop_id: p.id,
-          next_floor: s.next,
-          distance_m: s.m,
-          walk_s: Math.ceil(s.m / mps),
-          service_s: Math.round(minutes * 60),
-        };
-      }),
-  );
+  const itinerary: Stage[] = route.steps
+    .filter((s) => s.poi.kind !== "board")
+    .map((s) => {
+      const p = s.poi;
+      const minutes =
+        p.kind === "wait" || p.kind === "gate"
+          ? 0
+          : (stops.find((a) => a.id === p.id)?.minutes ?? p.minutes);
+      return {
+        name: s.name,
+        desc: s.desc,
+        floor: p.f,
+        path_xz: s.path,
+        kind: p.kind,
+        stop_id: p.id,
+        next_floor: s.next,
+        distance_m: s.m,
+        walk_s: Math.ceil(s.m / mps),
+        service_s:
+          Math.round(minutes * 60) +
+          (trip.busy && p.kind === "security" ? queueDeltaSeconds : 0),
+      };
+    });
+  const visit = stops.find((s) => s.id === duty.id);
+  if (visit && trip.gate.startsWith("A")) {
+    const i = itinerary.findIndex((s) => s.kind === "security") + 1;
+    const next = itinerary[i];
+    if (i > 0 && next?.floor === "3F") {
+      const start = next.path_xz[0],
+        zone: P = [duty.x, duty.z];
+      const approach: P[] = [start, [start[0], zone[1]], zone];
+      const leave: P[] = [
+        zone,
+        ...next.path_xz.slice(next.path_xz[1]?.[1] === zone[1] ? 1 : 0),
+      ];
+      const into = length(approach);
+      next.path_xz = leave;
+      next.distance_m = length(leave);
+      next.walk_s = Math.ceil(next.distance_m / mps);
+      itinerary.splice(i, 0, {
+        kind: duty.kind,
+        stop_id: duty.id,
+        floor: duty.f,
+        name: duty.name,
+        desc: duty.note,
+        path_xz: approach,
+        distance_m: into,
+        walk_s: Math.ceil(into / mps),
+        service_s: visit.minutes * 60,
+      });
+    }
+  }
+  const stages = timed(itinerary);
   return { list, leg, start, mps, stages, cutoff: china(trip.cutoff) };
 }
 export type Journey = ReturnType<typeof journey>;
@@ -115,10 +168,19 @@ export function scheduledStop(
   kind: Kind,
   trip: Trip,
   mins: number,
+  afterSecurity?: boolean,
 ): Stop | undefined {
+  if (kind === "duty")
+    return trip.gate.startsWith("A") && afterSecurity !== false
+      ? { id: duty.id, minutes: mins }
+      : undefined;
   const floor = gateFloor(trip.gate);
   // Before entering T2 prefer an early public stop for essential needs.
-  if (kind === "pharmacy" || kind === "wc") {
+  if (
+    kind === "pharmacy" ||
+    (kind === "wc" && !afterSecurity) ||
+    afterSecurity === false
+  ) {
     const start =
       variants(trip).find((o) => o.travel === trip.travel)?.entry ?? "3F";
     for (const f of new Set([start, "3F"])) {
@@ -131,6 +193,7 @@ export function scheduledStop(
       );
       if (first) return { id: first.id, minutes: mins };
     }
+    if (afterSecurity === false) return;
   }
   const target =
     model.points.find(
@@ -140,13 +203,15 @@ export function scheduledStop(
         p.f === floor &&
         airsideArea(p.f, p.x, p.z) === trip.gate[0],
     ) ??
-    model.points.find(
-      (p) =>
-        p.optional &&
-        service(kind, p) &&
-        p.f === "3F" &&
-        !airsideArea(p.f, p.x, p.z),
-    );
+    (afterSecurity
+      ? undefined
+      : model.points.find(
+          (p) =>
+            p.optional &&
+            service(kind, p) &&
+            p.f === "3F" &&
+            !airsideArea(p.f, p.x, p.z),
+        ));
   return target ? { id: target.id, minutes: mins } : undefined;
 }
 export type Detour = { place: Location; path: P[]; meters: number };
@@ -281,4 +346,99 @@ export function divert(
     },
     ...stages.slice(i + 1),
   ]);
+}
+
+// A same-zone gate change only replaces the route after the last committed
+// checkpoint, service or scheduled visit. Inside a walking leg, split at the
+// actual dot so even the approach to the previous gate remains in history.
+export function changeGate(
+  trip: Trip,
+  gate: string,
+  stages: Timed[],
+  i: number,
+  spent: number,
+  mps: number,
+  carrying?: Kind,
+) {
+  if (trip.gate[0] !== gate[0] || trip.gate === gate) return;
+  const area = gate.startsWith("A") ? "A" : "B";
+  const current = stages[i];
+  const destination = points.get("wait" + gate);
+  const scan = points.get("gate" + gate);
+  if (!current || !destination || !scan) return;
+  const security = stages.findIndex((s) => s.kind === "security");
+  if (security < 0) return;
+  // Retain all planned amenities and an already entered lift. Never pin the
+  // new route to a transfer that hasn't started and is no longer necessary.
+  let keep = security;
+  for (let j = Math.max(i, security + 1); j < stages.length; j++) {
+    const s = stages[j];
+    if (
+      (s.stop_id && points.get(s.stop_id)?.optional) ||
+      (j === i && s.next_floor && spent >= s.start + s.walk_s)
+    )
+      keep = j;
+  }
+  const prefix =
+    keep >= i ? stages.slice(0, keep + 1) : split(stages, i, spent).prefix;
+  const last = prefix.at(-1);
+  if (!last) return;
+  let floor = last.next_floor ?? last.floor;
+  let at: P = last.next_floor
+    ? stages[prefix.length].path_xz[0]
+    : last.path_xz.at(-1)!;
+  const tail: Stage[] = [];
+  const segment = (p: Location, path: P[], next_floor?: Floor) => {
+    const distance_m = length(path);
+    tail.push({
+      floor,
+      next_floor,
+      stop_id: p.id,
+      name: p.name + (next_floor ? " → " + next_floor : ""),
+      path_xz: path,
+      distance_m,
+      walk_s: Math.ceil(distance_m / mps),
+      service_s: next_floor ? p.minutes * 60 : 0,
+      kind: p.kind,
+      desc: p.note,
+    });
+    at = path.at(-1)!;
+  };
+  const pathTo = (p: Location): P[] => {
+    const to: P = [p.x, p.z];
+    const from: P = at[1] === -32 ? [at[0], -37] : at;
+    return [at, ...walk(floor as BoardingFloor, area, from, to), to];
+  };
+  while (floor !== destination.f) {
+    // Domestic 4F is the isolated East 6 branch. Other domestic 4F
+    // transfers must pass through the secure bridge on 3F.
+    const east = area === "B" && (floor === "4F" || destination.f === "4F");
+    const to: Floor =
+      east && floor !== "3F" && destination.f !== "3F" ? "3F" : destination.f;
+    const options = model.points
+      .filter(
+        (p) =>
+          p.group &&
+          p.f === floor &&
+          (p.kind === "lift" ||
+            (p.kind === "escalator" &&
+              !(trip.stepFree || trip.chair || carrying))) &&
+          airsideArea(floor, p.x, p.z) === area &&
+          points.has(p.group + to),
+      )
+      .map((p) => ({ p, path: pathTo(p) }));
+    const best = options.sort(
+      (a, b) =>
+        (length(a.path) - length(b.path)) / mps +
+        (a.p.minutes - b.p.minutes) * 60,
+    )[0];
+    if (!best) return;
+    segment(best.p, best.path, to);
+    const landing = points.get(best.p.group! + to)!;
+    floor = to;
+    at = [landing.x, landing.z];
+  }
+  segment(destination, pathTo(destination));
+  segment(scan, [at, [scan.x, scan.z]]);
+  return timed([...prefix, ...tail]);
 }

@@ -1,3 +1,4 @@
+import { equipmentMessage } from "./EquipmentPanel";
 import { label, tr, describe, mapEnglish } from "../language";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -116,7 +117,7 @@ const aliases: Partial<Record<Kind, string>> = {
   lounge: "休息室 候机 lounge",
   access: "无障碍 帮助 协助 assistance",
   security: "安检 security",
-  screen: "入口扫描 初检",
+  screen: "入口扫描 初检 entry screening",
 };
 function isDesk(p: Location) {
   return p.group?.length === 1 && (p.kind === "checkin" || p.kind === "bag");
@@ -220,7 +221,9 @@ export function FacilitySearch({
       // Group hundreds of desks by island until a user searches a number or a service.
       const numbered = desk && /^[A-Z]\d/.test(term);
       const allDesks =
-        numbered || group === "无障碍" || /低位|托运|无障碍|ACCESSIBLE|BAGDROP/.test(term);
+        numbered ||
+        group === "无障碍" ||
+        /低位|托运|无障碍|ACCESSIBLE|BAGDROP/.test(term);
       if (desk && !allDesks && !p.label) continue;
       const name =
         desk && !allDesks
@@ -230,7 +233,9 @@ export function FacilitySearch({
             : p.name;
       const haystack = [
         name,
-        mapEnglish(name),mapEnglish(zone(p)),mapEnglish(p.label||""),
+        mapEnglish(name),
+        mapEnglish(zone(p)),
+        mapEnglish(p.label || ""),
         p.label || "",
         aliases[p.kind] ?? "",
         p.f,
@@ -268,7 +273,7 @@ export function FacilitySearch({
       <header className="poi-heading">
         <div>
           <small>CAN &nbsp; / &nbsp; TERMINAL 2</small>
-          <h2>{tr("机场设施","Airport facilities")}</h2>
+          <h2>{tr("机场设施", "Airport facilities")}</h2>
         </div>
         <button
           type="button"
@@ -328,7 +333,7 @@ export function FacilitySearch({
             return (
               <button
                 type="button"
-                key={label(name)}
+                key={name}
                 aria-pressed={group === name}
                 onClick={() => filter(name)}
               >
@@ -340,9 +345,14 @@ export function FacilitySearch({
         </nav>
         <section className="poi-results" aria-label={tr("设施列表", "Results")}>
           <div className="poi-count" role="status">
-            <b>{results.length}{tr(" 个地点", " places")}</b>
+            <b>
+              {results.length}
+              {tr(" 个地点", " places")}
+            </b>
             <span>
-              {level ? label(titles[level as Floor]) : floor + tr(" 当前楼层优先", " first")}
+              {level
+                ? label(titles[level as Floor])
+                : floor + tr(" 当前楼层优先", " first")}
             </span>
             {group === "取还设备" && tr(" · 演示库存", " · Demo stock")}
           </div>
@@ -411,7 +421,7 @@ function Station({
     <>
       <div className="poi-inventory">
         <Stock count={count} error={error} />
-        {tr("演示库存","Demo inventory")}
+        {tr("演示库存", "Demo inventory")}
         <button
           type="button"
           className="t2-quiet"
@@ -424,7 +434,8 @@ function Station({
         </button>
         {held && (
           <span>
-            {tr("持有", "In use · ")}{label(heldName)} <b>{held.id}</b>
+            {tr("持有", "In use · ")}
+            {label(heldName)} <b>{held.id}</b>
           </span>
         )}
       </div>
@@ -432,12 +443,15 @@ function Station({
         {tr("请到站后再确认。", "Confirm when you reach the station. ")}
         {point.kind === "trolley"
           ? tr("行李车请在安检前归还。", "Return trolleys before security.")
-          : tr("轮椅服务请在现场联系航司。", "Contact your airline for wheelchair service.")}
+          : tr(
+              "轮椅服务请在现场联系航司。",
+              "Contact your airline for wheelchair service.",
+            )}
       </p>
       {error ? (
-        <p role="alert">{error}</p>
+        <p role="alert">{equipmentMessage(error)}</p>
       ) : (
-        notice && <p role="status">{notice}</p>
+        notice && <p role="status">{equipmentMessage(notice)}</p>
       )}
       <button
         type="button"
@@ -502,7 +516,8 @@ export function FacilityPreview({
       )}
       {bank && chooseIsland && (
         <button className="apply-bank" onClick={() => chooseIsland(bank)}>
-          {tr("改走 "+bank+" 岛，重新规划","Replan via island "+bank)} <ChevronRight />
+          {tr("改走 " + bank + " 岛，重新规划", "Replan via island " + bank)}{" "}
+          <ChevronRight />
         </button>
       )}
       {returnToAdvisor && (
