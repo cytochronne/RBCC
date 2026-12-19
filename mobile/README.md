@@ -6,10 +6,18 @@ From the repository root, run `./Yuntu-App.command`. Your existing Node.js 22.19
 
 1. Install a compatible version of Expo Go on your iPhone or Android phone. Use Python 3.11+ and npm on the Mac. The launcher installs missing project dependencies.
 2. Log in to Expo on the Mac if prompted. A hidden prompt for a model key can be skipped by pressing Return to use local guidance.
-3. Scan the terminal QR with Camera on iPhone or **Scan QR code** in Expo Go on Android. Keep the terminal open. Participants need Internet access to the Expo tunnel and may use different networks.
+3. On a physical iPhone, sign in to Expo Go with [the same Expo account as the Mac CLI](https://docs.expo.dev/troubleshooting/expo-go-sign-in-required/). Team membership alone does not satisfy this check. Do not share passwords. Scan the current terminal QR with Camera on iPhone or **Scan QR code** in Expo Go on Android. Keep the terminal open. Participants need Internet access to the Expo tunnel and may use different networks.
 4. For online answers, use **Assistant → Connect AI** and enter the six-digit code from the Mac. Use **AI on** to disconnect. Press **Control + C** on the Mac when finished.
 
 For a recording without a server, download the separate [offline Android trial](../releases/Yuntu-Offline.apk). It supports manual ticket entry and local guidance only. [Installation and signing notes](offline-android/README.md)
+
+### If the screen stays blank after sign-in
+
+Return to Expo Go's home screen and scan the current QR again. If the CLI account changed, stop the Mac launcher with Control + C and start it again first. A terminal message saying **iOS Bundled** means Metro built the code. It does not confirm that the phone finished opening it.
+
+Look for **[Yuntu] app mounted** (native startup), **[Yuntu] page loaded** (local document) and **[Yuntu] planner ready** (first trip screen). If startup fails, use **Reload app**. When reporting a failure, include only the last stage or error and leave out the QR, connection code and account details.
+
+Expo Go downloads the airport model when you first open 3D. Keep the tunnel running during that step. Standalone builds include the model locally.
 
 ## Standalone installs
 

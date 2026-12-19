@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
+  Dimensions,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,7 +14,11 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  SafeAreaView,
+} from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Map from "lucide-react-native/icons/map";
@@ -30,16 +35,54 @@ const labels = {
 type Language = keyof typeof labels;
 const pref = "yuntu.language";
 const blue = "#205be5";
+// Allow the first paint even when Expo Go hasn't delivered iOS window insets
+// yet. The provider replaces this snapshot as soon as the native event arrives.
+const initialMetrics = initialWindowMetrics ?? {
+  frame: { x: 0, y: 0, ...Dimensions.get("window") },
+  insets: { top: 0, left: 0, bottom: 0, right: 0 },
+};
 
-// Send the compressed airport only on demand. Each frame transfers a small
-// base64 slice to keep individual native WebView messages bounded.
+// Report only a stage, never the error text, URL, ticket or chat contents.
+const watchDocument = `
+  window.addEventListener("error", function () {
+    if (!window.yuntuTab || !document.querySelector("#app > *")) {
+      window.ReactNativeWebView?.postMessage('{"action":"renderError"}');
+    }
+  });
+  true;
+`;
+const failures = {
+  timeout: ["The planner took too long to start.", "行程页面启动超时。"],
+  script: ["The planner could not open.", "行程页面启动失败。"],
+  load: ["The app page failed to load.", "未能加载应用页面。"],
+  process: ["The system closed the app page.", "系统已关闭应用页面。"],
+};
+type Failure = keyof typeof failures;
+
+// A static require, even inside a function, puts the whole airport in Metro's
+// startup response. Dynamic import splits it in Expo Go and stays local in
+// standalone builds. Transfer bounded slices only to the requesting document.
 function sendModel(web: WebView<object>, finished: () => void) {
   const part = 128 * 1024;
   let frame = 0,
     offset = 0;
-  function pump() {
+  let cancelled = false;
+  function cancel() {
+    cancelled = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timeout);
+  }
+  function fail() {
+    if (cancelled) return;
+    cancel();
+    finished();
+    web.injectJavaScript("window.yuntuModelPart?.('',true);true;");
+  }
+  // Release a stalled transfer before the document's 40-second timeout.
+  const timeout = setTimeout(fail, 38000);
+  function pump(data: string) {
+    if (cancelled) return;
     try {
-      const { data } = require("./bundle/t2-model.json") as { data: string };
       const chunk = data.slice(offset, offset + part);
       offset += chunk.length;
       const last = offset >= data.length;
@@ -50,15 +93,18 @@ function sendModel(web: WebView<object>, finished: () => void) {
           last +
           ");true;",
       );
-      if (last) finished();
-      else frame = requestAnimationFrame(pump);
+      if (last) {
+        cancel();
+        finished();
+      } else frame = requestAnimationFrame(() => pump(data));
     } catch {
-      finished();
-      web.injectJavaScript("window.yuntuModelPart?.('',true);true;");
+      fail();
     }
   }
-  frame = requestAnimationFrame(pump);
-  return () => cancelAnimationFrame(frame);
+  void import("./bundle/t2-model.json")
+    .then((model) => pump(model.default.data))
+    .catch(fail);
+  return cancel;
 }
 
 function Yuntu() {
@@ -69,6 +115,13 @@ function Yuntu() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  const [failure, setFailure] = useState<Failure>("timeout");
+  const [documentLoaded, setDocumentLoaded] = useState(false);
+  function failed(reason: Failure) {
+    if (__DEV__) console.info("[Yuntu] startup failed", reason);
+    setFailure(reason);
+    setStatus("error");
+  }
   const [generation, restart] = useState(0);
   const en = language === "en";
   const [setup, showSetup] = useState(false);
@@ -79,25 +132,32 @@ function Yuntu() {
   const session = useRef(0);
   const send = (js: string) => page.current?.injectJavaScript(js + ";true;");
   useEffect(() => {
+    if (__DEV__) console.info("[Yuntu] app mounted");
     let active = true;
-    AsyncStorage.getItem(pref)
-      .catch(() => null)
-      .then((value) => {
-        if (!active) return;
-        const locale = value === "zh" ? "zh" : "en";
-        setLanguage(locale);
-        load({
-          html:
-            locale === "en" ? html : html.replace('lang="en"', 'lang="zh-CN"'),
-        });
+    function start(value: string | null) {
+      if (!active) return;
+      active = false;
+      clearTimeout(fallback);
+      const locale = value === "zh" ? "zh" : "en";
+      setLanguage(locale);
+      load({
+        html:
+          locale === "en" ? html : html.replace('lang="en"', 'lang="zh-CN"'),
       });
+    }
+    // A delayed preference read must not block startup or replace a live trip.
+    const fallback = setTimeout(() => start(null), 1500);
+    void AsyncStorage.getItem(pref)
+      .catch(() => null)
+      .then(start);
     return () => {
       active = false;
+      clearTimeout(fallback);
     };
   }, [generation]);
   useEffect(() => {
     if (status !== "loading" || !source) return;
-    const timer = setTimeout(() => setStatus("error"), 20000);
+    const timer = setTimeout(() => failed("timeout"), 20000);
     return () => clearTimeout(timer);
   }, [status, source]);
   useEffect(() => {
@@ -229,8 +289,10 @@ function Yuntu() {
     }
     if (action === "setup") showSetup(value === "open");
     if (action === "tab" && /^[0-3]$/.test(value)) setTab(Number(value));
-    if (action === "ready") {
-      setStatus("ready");
+    if (action === "renderError") failed("script");
+    if (action === "ready" && status === "loading") {
+      if (__DEV__) console.info("[Yuntu] planner ready");
+      setStatus((current) => (current === "loading" ? "ready" : current));
       setTab(0);
     }
     if (action === "share" && typeof value === "string")
@@ -265,15 +327,20 @@ function Yuntu() {
               url === "about:blank" || url.startsWith("data:text/html")
             }
             onMessage={receive}
+            injectedJavaScriptBeforeContentLoaded={watchDocument}
+            onLoad={() => {
+              if (__DEV__) console.info("[Yuntu] page loaded");
+              setDocumentLoaded(true);
+            }}
             bounces={false}
             overScrollMode="never"
             contentInsetAdjustmentBehavior="never"
             allowFileAccess={false}
             androidLayerType="hardware"
             javaScriptCanOpenWindowsAutomatically={false}
-            onRenderProcessGone={() => setStatus("error")}
-            onContentProcessDidTerminate={() => setStatus("error")}
-            onError={() => setStatus("error")}
+            onRenderProcessGone={() => failed("process")}
+            onContentProcessDidTerminate={() => failed("process")}
+            onError={() => failed("load")}
           />
         )}
         {finishPair && <PairRelay en={en} finish={finishPair} />}
@@ -316,6 +383,17 @@ function Yuntu() {
           <View style={styles.splash}>
             <PlaneTakeoff size={44} color={blue} />
             <Text style={styles.brand}>{en ? "Yuntu" : "云途 Yuntu"}</Text>
+            <Text style={styles.hint}>
+              {status === "error"
+                ? failures[failure][en ? 0 : 1]
+                : documentLoaded
+                  ? en
+                    ? "Preparing your trip…"
+                    : "正在准备行程…"
+                  : en
+                    ? "Opening the planner…"
+                    : "正在打开行程页面…"}
+            </Text>
             {status === "loading" ? (
               <ActivityIndicator color={blue} />
             ) : (
@@ -323,6 +401,7 @@ function Yuntu() {
                 style={styles.retry}
                 onPress={() => {
                   load(undefined);
+                  setDocumentLoaded(false);
                   setStatus("loading");
                   restart(generation + 1);
                 }}
@@ -349,6 +428,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#f3f6fb",
   },
   brand: { fontWeight: "700", fontSize: 26, color: "#152745" },
+  hint: { color: "#536580", textAlign: "center", paddingHorizontal: 24 },
   retry: {
     backgroundColor: blue,
     paddingHorizontal: 18,
@@ -375,7 +455,7 @@ const styles = StyleSheet.create({
 });
 function Root() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialMetrics}>
       <Yuntu />
     </SafeAreaProvider>
   );
