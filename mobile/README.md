@@ -19,6 +19,20 @@ Look for **[Yuntu] app mounted** (native startup), **[Yuntu] page loaded** (loca
 
 Expo Go downloads the airport model when you first open 3D. Keep the tunnel running during that step. Standalone builds include the model locally.
 
+### If iOS says “Could not connect to development server”
+
+If the URL ends in `index.tsx.bundle` plus parameters, the phone failed to download the startup code. Stop the old process with Control + C. Choose one of these commands in the project root and scan the **new** QR code.
+
+| Connection | Mac command | What to expect |
+| --- | --- | --- |
+| Private hotspot | `./Yuntu-App.command lan` | Connect the Mac to the iPhone's Personal Hotspot first. The QR should start with `exp://` and the private Mac IP printed by the launcher. Allow Expo Go Local Network access and accept the Mac firewall prompt for Node if shown. |
+| Alternative tunnel | `./Yuntu-App.command ngrok` | For separate networks. Expo may prompt to install `@expo/ngrok` on first use. |
+| Default Expo tunnel | `./Yuntu-App.command` | Uses the normal Expo hosted URL. |
+
+For a LAN connection check, take the host and port from the new QR address and open `http://HOST:PORT/status` in iPhone Safari. A reachable Metro server returns `packager-status:running`. A campus Wi-Fi network can block device-to-device traffic even when both devices use the same network name.
+
+Each mode keeps the optional AI relay on the Mac. Use LAN only on a trusted private network. Its local HTTP traffic, including the pairing code, questions and any submitted ticket image, is unencrypted. Use sample data. The model API key stays on the Mac. Tunnel mode and manually entered relay addresses continue to use HTTPS for online requests.
+
 ## Standalone installs
 
 The commands below start internal builds on Expo Application Services (EAS). They upload the mobile client. They do not submit the app to public stores. The host needs a team Expo account with build access. Follow the prompts to link the Expo project and configure signing.

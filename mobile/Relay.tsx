@@ -31,6 +31,19 @@ export function expoRelay() {
     Constants.expoConfig?.hostUri ?? NativeModules.SourceCode?.scriptURL;
   if (typeof host !== "string") return;
   const authority = host.replace(/^[a-z]+:\/\//i, "").split("/")[0];
+  // Only an explicit LAN launch may pair over HTTP, and only to the
+  // private IPv4 host serving this preview. Manually entered hosts stay HTTPS.
+  const lan = process.env.EXPO_PUBLIC_YUNTU_LAN_HOST;
+  const [address, port, extra] = authority.split(":");
+  if (
+    lan === address &&
+    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(address) &&
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address) &&
+    /^[1-9]\d{0,4}$/.test(port) &&
+    Number(port) <= 65535 &&
+    extra === undefined
+  )
+    return "http://" + authority + "/_yuntu/";
   return relayRoot("https://" + authority);
 }
 

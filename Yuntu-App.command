@@ -21,8 +21,8 @@ unset PYTHONHOME PYTHONPATH OPENAI_API_KEY DEEPSEEK_API_KEY AMAP_WEB_SERVICE_KEY
 export EXPO_NO_DOTENV=1
 action="${1:-preview}"
 case "$action" in
-    preview|apk|ios|ios-simulator|relay) ;;
-    *) fail '用法  ./Yuntu-App.command [preview|apk|ios|ios-simulator|relay]' ;;
+    preview|lan|ngrok|apk|ios|ios-simulator|relay) ;;
+    *) fail '用法  ./Yuntu-App.command [preview|lan|ngrok|apk|ios|ios-simulator|relay]' ;;
 esac
 
 # Use the same Node engine ranges as Expo SDK 58, RN 0.88 and Metro.
@@ -61,7 +61,7 @@ if [ "$action" != relay ]; then
         (cd mobile && npm ci --no-fund --no-audit && cp package-lock.json node_modules/.yuntu-lock) ||
             fail 'Expo 安装失败，请检查 npm 网络连接。'
     fi
-    if [ "$action" != preview ]; then
+    if [ "$action" != preview ] && [ "$action" != lan ] && [ "$action" != ngrok ]; then
         printf '%s\n' '将上传手机端工程到 Expo EAS 云构建。请使用团队的 Expo 账号，iOS 真机需要 Apple 签名。'
         (cd mobile && npm run "build:$action") ||
             fail 'EAS 构建未完成，请查看上方的 Expo 登录、项目和签名提示。'
@@ -95,8 +95,8 @@ fi
 (
     cd mobile
     if ! node_modules/.bin/expo whoami >/dev/null 2>&1; then
-        printf '%s\n' 'Expo 跨网预览需要登录 Expo 账号。请按提示登录，勿在此输入模型 Key。'
+        printf '%s\n' '请登录 Expo 账号，iPhone 上的 Expo Go 也要登录同一账号。勿在此输入模型 Key。'
         node_modules/.bin/expo login
     fi
 ) || fail 'Expo 未能登录。'
-"$python" -B -m deploy.expo || fail 'Expo 启动失败，请查看上面的提示。'
+"$python" -B -m deploy.expo --transport "$action" || fail 'Expo 启动失败，请查看上面的提示。'

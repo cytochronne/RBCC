@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import threading
 from collections import deque
+from ipaddress import IPv4Address
 from pathlib import Path
 from time import monotonic
 from typing import Literal
@@ -22,7 +23,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from .mac import ConfigurationError, model_settings
+from .mac import PRIVATE, ConfigurationError, model_settings, network
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,11 +173,49 @@ def make_app(code, config):
     return app
 
 
-def launch(*, relay=False):
+def lan_host() -> str:
+    # On Apple Silicon Wi-Fi is usually en0. Prefer it to a VPN's default
+    # route, then let the existing Mac network detector handle other adapters.
+    try:
+        address = IPv4Address(subprocess.check_output(
+            ["/usr/sbin/ipconfig", "getifaddr", "en0"], text=True,
+            stderr=subprocess.DEVNULL, timeout=4, env={},
+        ).strip())
+        if any(address in block for block in PRIVATE):
+            return str(address)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    try:
+        return str(network()[1].ip)
+    except (ConfigurationError, ValueError, OSError, subprocess.SubprocessError):
+        raise ConfigurationError("未找到内网地址。请先让 Mac 连上手机热点，再运行 ./Yuntu-App.command lan。") from None
+
+
+def preview_command(transport, environment):
+    environment.pop("EXPO_PUBLIC_YUNTU_LAN_HOST", None)
+    if transport == "preview":
+        print("云途 · Expo 隧道。若扫码后下载失败，可按 Control + C 后运行 ./Yuntu-App.command lan。", flush=True)
+        return ["npm", "start"]
+    command = ["node_modules/.bin/expo", "start", "--go"]
+    if transport == "ngrok":
+        print("云途 · ngrok 跨网预览。首次使用 Expo 可能提示安装 @expo/ngrok。", flush=True)
+        return command + ["--tunnel", "ngrok"]
+    host = lan_host()
+    environment.pop("EXPO_PACKAGER_PROXY_URL", None)
+    environment["REACT_NATIVE_PACKAGER_HOSTNAME"] = host
+    environment["EXPO_PUBLIC_YUNTU_LAN_HOST"] = host
+    print(f"云途 · 热点直连 {host}。请扫本次 exp://{host} 开头的新码，允许 Expo Go 访问本地网络。"
+          "\n仅在可信私人热点使用。连接码和对话通过本地 HTTP 传输，模型密钥留在 Mac。", flush=True)
+    return command + ["--lan"]
+
+
+def launch(*, relay=False, transport="preview"):
     # Do not allow Expo's dotenv loader or exported model credentials into Metro.
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(("RBCC_", "OPENAI_", "DEEPSEEK_", "AMAP_", "YUNTU_"))}
     environment["EXPO_NO_DOTENV"] = "1"
+    if not relay:
+        command = preview_command(transport, environment)
     for key in set(os.environ) - set(environment):
         os.environ.pop(key)
     os.environ.update(model_settings())
@@ -213,7 +252,7 @@ def launch(*, relay=False):
     else:
         print("本次仅使用本地助手。", flush=True)
     try:
-        return subprocess.call(["npm", "start"], cwd=ROOT / "mobile", env=environment)
+        return subprocess.call(command, cwd=ROOT / "mobile", env=environment)
     finally:
         if server:
             server.should_exit = True
@@ -223,8 +262,11 @@ def launch(*, relay=False):
 if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--relay", action="store_true", help="Only serve local chat on 127.0.0.1:8781")
-        raise SystemExit(launch(relay=parser.parse_args().relay))
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--relay", action="store_true", help="Only serve local chat on 127.0.0.1:8781")
+        mode.add_argument("--transport", choices=("preview", "lan", "ngrok"), default="preview")
+        args = parser.parse_args()
+        raise SystemExit(launch(relay=args.relay, transport=args.transport))
     except KeyboardInterrupt:
         pass
     except ConfigurationError as error:
